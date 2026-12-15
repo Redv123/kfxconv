@@ -1196,6 +1196,19 @@ impl ExportContext {
         self.register_ir_style_with_hint(&s, None)
     }
 
+    /// Register the bare `nobreak: true` (`white-space: nowrap`) style and
+    /// return its symbol, for inline `style_events` gluing a character to a
+    /// following vertical ellipsis (`……`).
+    pub fn register_nobreak_style(&mut self) -> u64 {
+        let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::new();
+        kfx_style.set(
+            KfxSymbol::Nobreak,
+            crate::formats::kfx::style_schema::KfxValue::Bool(true),
+        );
+        self.style_registry
+            .register_with_hint(kfx_style, None, &mut self.symbols)
+    }
+
     /// Register a Link element's style by StyleId, through
     /// `register_link_ir_style_with_hint`.
     pub fn register_link_style_id_with_hint(

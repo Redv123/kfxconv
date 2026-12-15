@@ -243,6 +243,7 @@ pub enum IrField {
     BorderCollapse,
     BorderSpacing,
     WritingMode,
+    LineBreak,
     TextEmphasisStyle,
     TextEmphasisColor,
     TextCombineUpright,
@@ -634,6 +635,20 @@ impl StyleSchema {
                 ),
             ]),
             context: StyleContext::BlockOnly,
+        });
+
+        // CSS line-break → KFX line_break ($780) kinsoku strictness.
+        schema.register(StylePropertyRule {
+            ir_key: "line-break",
+            ir_field: Some(IrField::LineBreak),
+            kfx_symbol: KfxSymbol::LineBreak,
+            transform: ValueTransform::Map(vec![
+                ("auto".into(), KfxValue::Symbol(KfxSymbol::Auto)),
+                ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
+                ("strict".into(), KfxValue::Symbol(KfxSymbol::Strict)),
+                ("loose".into(), KfxValue::Symbol(KfxSymbol::Loose)),
+            ]),
+            context: StyleContext::InlineSafe,
         });
 
         // CSS text-emphasis-style → KFX text_emphasis_style symbol. The CSS
@@ -2184,6 +2199,13 @@ pub fn extract_ir_field(
                 None
             }
         }
+        IrField::LineBreak => {
+            if ir_style.line_break != default.line_break {
+                Some(ir_style.line_break.to_css_string())
+            } else {
+                None
+            }
+        }
         IrField::TextEmphasisStyle => {
             if ir_style.text_emphasis_style != default.text_emphasis_style {
                 Some(ir_style.text_emphasis_style.to_css_string())
@@ -2754,6 +2776,14 @@ pub fn apply_ir_field(ir_style: &mut ir_style::ComputedStyle, field: IrField, cs
                 "vertical-rl" => ir_style::WritingMode::VerticalRl,
                 "vertical-lr" => ir_style::WritingMode::VerticalLr,
                 _ => ir_style::WritingMode::HorizontalTb,
+            };
+        }
+        IrField::LineBreak => {
+            ir_style.line_break = match css_value {
+                "normal" => ir_style::LineBreak::Normal,
+                "strict" => ir_style::LineBreak::Strict,
+                "loose" => ir_style::LineBreak::Loose,
+                _ => ir_style::LineBreak::Auto,
             };
         }
         IrField::TextEmphasisStyle => {

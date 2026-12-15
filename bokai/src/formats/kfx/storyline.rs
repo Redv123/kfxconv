@@ -1889,6 +1889,73 @@ fn is_short_ascii_digit_run(text: &str) -> bool {
     matches!(text.len(), 1 | 2) && text.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Emit a plain (non-tate-chu-yoko) vertical text slice. In Traditional Chinese
+/// (`zh-tw`) vertical text, Kindle's line breaker allows breaking before
+/// `U+2026` (`…`), stranding `……` at the start of the next line. Wrapping the
+/// preceding non-opening, non-whitespace character together with the `…+` run
+/// in a native KFX `nobreak: true` (`$45`) inline `style_event` keeps them
+/// together without inserting any extra characters.
+fn emit_vertical_plain_slice(text: &str, ctx: &mut ExportContext, stream: &mut TokenStream) {
+    if ctx.content_language != "zh-tw" || !text.contains('\u{2026}') {
+        stream.push(KfxToken::Text(text.to_string()));
+        return;
+    }
+
+    let mut emitted_to = 0usize;
+    let mut prev: Option<(usize, char)> = None;
+    let mut iter = text.char_indices().peekable();
+    while let Some((at, ch)) = iter.next() {
+        if ch == '\u{2026}' {
+            // Advance across the whole contiguous `…+` run.
+            let mut run_end = at + ch.len_utf8();
+            while let Some(&(next_at, next_ch)) = iter.peek() {
+                if next_ch == '\u{2026}' {
+                    run_end = next_at + next_ch.len_utf8();
+                    iter.next();
+                } else {
+                    break;
+                }
+            }
+            if let Some((prev_at, p)) = prev
+                && prev_at >= emitted_to
+                && !p.is_whitespace()
+                && !matches!(
+                    p,
+                    '「' | '『'
+                        | '（'
+                        | '［'
+                        | '｛'
+                        | '〈'
+                        | '《'
+                        | '【'
+                        | '〔'
+                        | '〖'
+                        | '〘'
+                        | '〚'
+                        | '('
+                        | '['
+                )
+            {
+                if emitted_to < prev_at {
+                    stream.push(KfxToken::Text(text[emitted_to..prev_at].to_string()));
+                }
+                let mut span = SpanStart::new(Role::Inline, 0, 0);
+                span.style_symbol = Some(ctx.register_nobreak_style());
+                stream.push(KfxToken::StartSpan(span));
+                stream.push(KfxToken::Text(text[prev_at..run_end].to_string()));
+                stream.push(KfxToken::EndSpan);
+                emitted_to = run_end;
+            }
+            prev = Some((at, ch));
+        } else {
+            prev = Some((at, ch));
+        }
+    }
+    if emitted_to < text.len() {
+        stream.push(KfxToken::Text(text[emitted_to..].to_string()));
+    }
+}
+
 /// Emit a vertically set text run, each tate-chu-yoko (縦中横) candidate inside it
 /// as its own inline element carrying the combine style
 /// [`ExportContext::register_tatechuyoko_style`] registers.
@@ -1907,7 +1974,7 @@ fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut 
         }
         if is_short_ascii_digit_run(&text[at..end]) {
             if plain_from < at {
-                stream.push(KfxToken::Text(text[plain_from..at].to_string()));
+                emit_vertical_plain_slice(&text[plain_from..at], ctx, stream);
             }
             stream.push(KfxToken::InlineElement(InlineElement {
                 text: text[at..end].to_string(),
@@ -1918,7 +1985,7 @@ fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut 
         at = end;
     }
     if plain_from < bytes.len() {
-        stream.push(KfxToken::Text(text[plain_from..].to_string()));
+        emit_vertical_plain_slice(&text[plain_from..], ctx, stream);
     }
 }
 
@@ -2148,7 +2215,11 @@ fn walk_node_for_export(
     if !node.text.is_empty() {
         let text = chapter.text(node.text);
         if !text.is_empty() {
-            stream.push(KfxToken::Text(text.to_string()));
+            if sets_vertically(chapter, node.style, ctx) {
+                emit_vertical_plain_slice(text, ctx, stream);
+            } else {
+                stream.push(KfxToken::Text(text.to_string()));
+            }
         }
     }
 
@@ -2492,6 +2563,20 @@ fn push_anchor_marker(state: &InlineState, stream: &mut TokenStream) {
     stream.push(KfxToken::EndSpan);
 }
 
+/// Map a two-character exclamation/question tate-chu-yoko run to its native
+/// Unicode upright combined punctuation character (`U` vertical orientation +
+/// `NS` line-break class), so Kindle enforces line-start kinsoku natively
+/// without wrapping it in an atomic `render: inline` box.
+fn combined_punctuation_char(text: &str) -> Option<&'static str> {
+    match text {
+        "!!" | "！！" => Some("\u{203C}"), // ‼
+        "!?" | "！？" => Some("\u{2049}"), // ⁉
+        "?!" | "？！" => Some("\u{2048}"), // ⁈
+        "??" | "？？" => Some("\u{2047}"), // ⁇
+        _ => None,
+    }
+}
+
 /// Convert flattened segments into `KfxToken`s: the text, and a `SpanStart`
 /// per styled run for its style_event.
 fn emit_flattened_segments(
@@ -2530,6 +2615,12 @@ fn emit_flattened_segments(
                 {
                     if state.element_id.is_some() {
                         push_anchor_marker(&state, stream);
+                    }
+                    if ctx.content_language == "zh-tw"
+                        && let Some(combined) = combined_punctuation_char(&text)
+                    {
+                        stream.push(KfxToken::Text(combined.to_string()));
+                        continue;
                     }
                     let style_symbol = ctx.register_style_id_with_hint(
                         style_id,
@@ -3573,6 +3664,78 @@ mod tests {
 
         assert_eq!(stream.len(), 1);
         assert!(matches!(stream.iter().next(), Some(KfxToken::Text(t)) if t == "平成100年"));
+    }
+
+    #[test]
+    fn zh_tw_punctuation_tcy_emits_native_combined_unicode_char() {
+        let mut chapter = Chapter::new();
+        let p = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(chapter.root(), p);
+        let before = chapter.append_text("夢想喔");
+        let before = chapter.alloc_node(Node::text(before));
+        chapter.append_child(p, before);
+
+        let mut tcy_style = crate::style::ComputedStyle::default();
+        tcy_style.writing_mode = crate::style::WritingMode::VerticalRl;
+        tcy_style.text_combine_upright = crate::style::TextCombineUpright::All;
+        let tcy_id = chapter.styles.intern(tcy_style);
+
+        for punct in ["!!", "!?"] {
+            let mut span = Node::new(Role::Inline);
+            span.style = tcy_id;
+            let span = chapter.alloc_node(span);
+            chapter.append_child(p, span);
+            let run = chapter.append_text(punct);
+            let run = chapter.alloc_node(Node::text(run));
+            chapter.append_child(span, run);
+        }
+
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.content_language = "zh-tw".to_string();
+        let tokens = ir_to_tokens(&chapter, &mut ctx);
+
+        assert!(
+            !tokens.iter().any(|t| matches!(t, KfxToken::InlineElement(_))),
+            "punctuation tcy should emit inline text rather than atomic box"
+        );
+        let texts: Vec<&str> = tokens
+            .iter()
+            .filter_map(|t| match t {
+                KfxToken::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["夢想喔", "\u{203C}", "\u{2049}"]);
+    }
+
+    #[test]
+    fn zh_tw_vertical_ellipsis_wraps_prev_char_and_ellipsis_in_nobreak_span() {
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.content_language = "zh-tw".to_string();
+        let mut stream = TokenStream::new();
+        emit_text_with_tatechuyoko("　　「……所以說，沒事了……」", &mut ctx, &mut stream);
+
+        let mut parts = Vec::new();
+        let mut in_nobreak = false;
+        for tok in stream.iter() {
+            match tok {
+                KfxToken::StartSpan(_) => in_nobreak = true,
+                KfxToken::EndSpan => in_nobreak = false,
+                KfxToken::Text(s) => parts.push((in_nobreak, s.as_str())),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            parts,
+            vec![
+                (false, "　　「……所以說，沒事"),
+                (true, "了……"),
+                (false, "」"),
+            ]
+        );
     }
 
     /// `word_boundaries` survive KFX → IR → KFX where they sum to the element's
