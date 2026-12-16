@@ -3484,11 +3484,37 @@ impl IonBuilder {
                 );
             }
 
-            // Re-emit the source's word segmentation where it sums to the span.
+            // Re-emit the source's word segmentation where it sums to the span;
+            // otherwise, for Japanese content, derive IPADIC word boundaries.
             let span = self.accumulated_char_count as i64;
-            if !self.word_boundaries.is_empty() && self.word_boundaries.iter().sum::<i64>() == span
+            let boundaries = if !self.word_boundaries.is_empty() {
+                (self.word_boundaries.iter().sum::<i64>() == span)
+                    .then(|| std::mem::take(&mut self.word_boundaries))
+            } else if crate::text::ja_segment::is_japanese_lang(&ctx.content_language)
+                && (!self.accumulated_text.is_empty() || !self.inline_runs.is_empty())
             {
-                let list = std::mem::take(&mut self.word_boundaries);
+                let generated = if self.inline_runs.is_empty() {
+                    crate::text::ja_segment::word_boundaries(&self.accumulated_text)
+                } else {
+                    let runs = self
+                        .inline_runs
+                        .iter()
+                        .map(|v| match v {
+                            IonValue::String(s) => Some(s.as_str()),
+                            _ => None,
+                        })
+                        .chain(
+                            (!self.accumulated_text.is_empty())
+                                .then_some(Some(self.accumulated_text.as_str())),
+                        );
+                    crate::text::ja_segment::word_boundaries_for_runs(runs)
+                };
+                (!generated.is_empty() && generated.iter().sum::<i64>() <= span)
+                    .then_some(generated)
+            } else {
+                None
+            };
+            if let Some(list) = boundaries {
                 self.fields.push((
                     sym!(WordBoundaryList),
                     IonValue::List(list.into_iter().map(IonValue::Int).collect()),

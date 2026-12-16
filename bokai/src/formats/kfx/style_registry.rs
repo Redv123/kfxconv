@@ -277,10 +277,18 @@ impl StyleRegistry {
         let style_id = self.next_style_id;
         self.next_style_id += 1;
 
-        let synthesized = format!("s{:X}", style_id);
-        let style_name = usable
-            .filter(|n| !self.taken_names.contains(n))
-            .unwrap_or(synthesized);
+        let style_name = match usable.filter(|n| !self.taken_names.contains(n)) {
+            Some(name) => name,
+            None => {
+                let mut cand = format!("s{:X}", style_id);
+                while self.taken_names.contains(&cand) {
+                    let next = self.next_style_id;
+                    self.next_style_id += 1;
+                    cand = format!("s{:X}", next);
+                }
+                cand
+            }
+        };
 
         let name_symbol = symbols.get_or_intern(&style_name);
         self.taken_names.insert(style_name.clone());
@@ -678,5 +686,29 @@ mod tests {
             "expected Symbol(VerticalRl), got {:?}",
             value
         );
+    }
+
+    #[test]
+    fn synthesized_style_name_skips_already_taken_hint() {
+        let mut symbols = crate::formats::kfx::context::SymbolTable::new();
+        let default_sym = symbols.get_or_intern("s0");
+        let mut registry = StyleRegistry::new(default_sym);
+
+        let mut hinted = ComputedStyle::new();
+        hinted.set(KfxSymbol::FontWeight, KfxValue::Integer(700));
+        let hinted_sym = registry.register_with_hint(hinted, Some("s2"), &mut symbols);
+
+        let mut unhinted = ComputedStyle::new();
+        unhinted.set(KfxSymbol::FontWeight, KfxValue::Integer(400));
+        let unhinted_sym = registry.register(unhinted, &mut symbols);
+
+        assert_ne!(hinted_sym, unhinted_sym);
+        let drained = registry.drain_to_ion("ja");
+        let names: Vec<&str> = drained.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&"s2"));
+        assert!(!names.windows(2).any(|w| w[0] == w[1]));
+        let unique: std::collections::HashSet<&str> = names.into_iter().collect();
+        assert_eq!(unique.len(), 2);
     }
 }

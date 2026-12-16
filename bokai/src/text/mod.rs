@@ -2,6 +2,7 @@
 //! words.
 
 pub mod hyphenation;
+pub mod ja_segment;
 
 /// Whether `c` is in a CJK ideograph, kana or Hangul block, or is a full/halfwidth
 /// form.

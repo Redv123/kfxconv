@@ -2820,7 +2820,7 @@ fn build_position_map_fragment(
 
     // Build entries for spine chapters (skip cover section if present)
     let mut chapter_entries: Vec<_> = ctx.chapter_fragments.iter().collect();
-    chapter_entries.sort_by_key(|(_, fid)| **fid);
+    chapter_entries.sort_by_key(|(cid, _)| **cid);
 
     for (idx, &section_sym) in ctx.section_ids.iter().skip(section_offset).enumerate() {
         if let Some(&(chapter_id, fragment_id)) = chapter_entries.get(idx) {
@@ -2890,9 +2890,9 @@ fn section_positions(ctx: &ExportContext, section_names: &[String]) -> Vec<Secti
         0
     };
 
-    // Spine chapters in fragment-id order, a first-spine-doc cover included
+    // Spine chapters in chapter-id (spine) order, a first-spine-doc cover included
     let mut chapters: Vec<_> = ctx.chapter_fragments.iter().collect();
-    chapters.sort_by_key(|(_, fid)| **fid);
+    chapters.sort_by_key(|(cid, _)| **cid);
     for (idx, &sym) in ctx.section_ids.iter().skip(section_offset).enumerate() {
         let Some(&(chapter_id, &root)) = chapters.get(idx) else {
             continue;
@@ -7025,6 +7025,51 @@ mod tests {
         assert_eq!(walk[2].as_int(), Some(1)); // 101 == 100+1 → bare advance
         assert_eq!(walk[3].as_int(), Some(1)); // 102 == 101+1 → bare advance
         expect_pair(&walk[4], 1, 0); // terminator at pid == length
+    }
+
+    #[test]
+    fn position_maps_preserve_spine_order_over_non_monotonic_fids() {
+        use crate::ChapterId;
+        use crate::formats::kfx::fragment::FragmentData;
+
+        let mut ctx = ExportContext::new();
+        let c0 = ctx.register_section("c0");
+        let c1 = ctx.register_section("c1");
+        let chapter0 = ChapterId(0);
+        let chapter1 = ChapterId(1);
+        // Simulate KFX→KFX preserving source EIDs where ChapterId(0) has a higher
+        // fragment id than ChapterId(1).
+        ctx.chapter_fragments.insert(chapter0, 500);
+        ctx.chapter_fragments.insert(chapter1, 100);
+        ctx.content_ids_by_chapter.insert(chapter0, vec![501]);
+        ctx.content_ids_by_chapter.insert(chapter1, vec![101]);
+
+        let names = vec!["c0".to_string(), "c1".to_string()];
+        let secs = section_positions(&ctx, &names);
+        assert_eq!(secs[0].sym, c0);
+        assert_eq!(secs[0].eids, vec![(500, 1), (501, 1)]);
+        assert_eq!(secs[1].sym, c1);
+        assert_eq!(secs[1].eids, vec![(100, 1), (101, 1)]);
+
+        let pos_map = build_position_map_fragment(&ctx, &HashMap::new());
+        let FragmentData::Ion(IonValue::List(entries)) = &pos_map.data else {
+            panic!("position_map should be a list");
+        };
+        let contains_of = |entry: &IonValue| -> Vec<i64> {
+            let IonValue::Struct(fields) = entry else {
+                panic!()
+            };
+            fields
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Contains as u64)
+                .and_then(|(_, v)| v.as_list())
+                .unwrap()
+                .iter()
+                .filter_map(|i| i.as_int())
+                .collect()
+        };
+        assert_eq!(contains_of(&entries[0]), vec![500, 501]);
+        assert_eq!(contains_of(&entries[1]), vec![100, 101]);
     }
 
     /// Location boundaries walk the pid axis at a fixed character stride and resolve

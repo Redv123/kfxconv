@@ -77,6 +77,9 @@ precomputed-hash = "0.1"
 # Encoding detection and conversion (UTF-8, CP1252, etc.)
 encoding_rs = "0.8"
 
+# Japanese morphological segmentation (IPADIC) for KFX `$696 word_boundary_list`.
+lindera = { version = "7.4", default-features = false, features = ["embed-ipadic"] }
+
 # Regex engine, behind `aozora` and `validate`: the Aozora Bunko TXT parser
 # (annotations.rs, parser_txt.rs) and the Schematron half of the EPUB
 # validator, whose assertions call `matches`, `replace` and `tokenize`.
