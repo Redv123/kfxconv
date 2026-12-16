@@ -142,6 +142,13 @@ impl LibraryPaths {
         self.root.join("library.db")
     }
 
+    /// Kindle Japanese dictionaries (`.azw`/`.mobi`) the user drops in. Their
+    /// headwords guide how an EPUB→KFX conversion segments Japanese text, so a
+    /// tap on the device selects a word its dictionary has.
+    pub fn dictionaries_dir(&self) -> PathBuf {
+        self.root.join("dictionaries")
+    }
+
     /// Per-book directory: holds the EPUB, KFX, and cover for one sha.
     pub fn book_dir(&self, sha: &str) -> PathBuf {
         self.root.join("books").join(sha)

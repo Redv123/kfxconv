@@ -139,7 +139,7 @@ pub fn binary() -> Result<PathBuf> {
 
 /// The checkout this crate was built from, found by walking up to the manifest
 /// that declares the workspace.
-fn workspace_root() -> Result<PathBuf> {
+pub(crate) fn workspace_root() -> Result<PathBuf> {
     let start = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut p = start.as_path();
     loop {

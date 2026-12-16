@@ -30,3 +30,8 @@ vendor/
 # CI packaging output (the release zip + its checksum). Made by the release
 # workflow from device/extensions/bokai; never committed.
 dist/
+
+# Kindle dictionaries whose headwords guide Japanese segmentation (see
+# sidle/core/src/library/convert.rs `sync_lookup_dictionary`). The user's own
+# purchased files: never committed.
+/dictionaries/

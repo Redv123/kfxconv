@@ -255,6 +255,65 @@ fn run_direction(
     }
 }
 
+/// What [`sync_lookup_dictionary`] last loaded: each dictionary file with its
+/// size and modification time, sorted by path.
+type DictionarySignature = Vec<(PathBuf, u64, Option<std::time::SystemTime>)>;
+
+static LOOKUP_SIGNATURE: std::sync::Mutex<Option<DictionarySignature>> =
+    std::sync::Mutex::new(None);
+
+/// Point bokai's Japanese segmentation at the Japanese dictionaries in
+/// [`LibraryPaths::dictionaries_dir`] and in the checkout's own `dictionaries/`
+/// (gitignored: a dictionary is the user's, never committed), reloading only
+/// when those files change. A dictionary with no kana headwords (an English
+/// one) is skipped; no dictionary at all leaves segmentation unguided.
+fn sync_lookup_dictionary(paths: &LibraryPaths) {
+    use bokai::text::ja_segment::set_lookup_dictionary;
+    use bokai::text::lookup_dict::LookupDict;
+
+    let dirs = std::iter::once(paths.dictionaries_dir()).chain(
+        crate::library::daemon::workspace_root()
+            .ok()
+            .map(|root| root.join("dictionaries")),
+    );
+    let mut signature: DictionarySignature = dirs
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .filter_map(|entry| {
+            let path = entry.path();
+            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+            if !matches!(ext.as_str(), "azw" | "azw3" | "mobi" | "prc") {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            meta.is_file()
+                .then(|| (path, meta.len(), meta.modified().ok()))
+        })
+        .collect();
+    signature.sort();
+
+    let mut last = LOOKUP_SIGNATURE.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() == Some(&signature) {
+        return;
+    }
+
+    let mut merged: Option<LookupDict> = None;
+    for (path, _, _) in &signature {
+        match LookupDict::open(path) {
+            Ok(dict) if dict.is_japanese() => match merged.as_mut() {
+                Some(m) => m.extend(dict),
+                None => merged = Some(dict),
+            },
+            Ok(_) => {}
+            Err(e) => eprintln!("[sidle] lookup dictionary {}: {e}", path.display()),
+        }
+    }
+    if let Some(dict) = &merged {
+        eprintln!("[sidle] lookup dictionary: {} headwords", dict.len());
+    }
+    set_lookup_dictionary(merged);
+    *last = Some(signature);
+}
+
 fn convert_epub_to_kfx(
     paths: &LibraryPaths,
     book: &BookRow,
@@ -272,6 +331,7 @@ fn convert_epub_to_kfx(
     let out_path = dir.join(format!("{base}.kfx"));
     let tmp_path = dir.join(format!("{base}.kfx.partial"));
 
+    sync_lookup_dictionary(paths);
     let mut handle = bokai::Book::open(source_path)
         .map_err(|e| anyhow::anyhow!("bokai epub→kfx (load {}): {e}", source_path.display()))?;
     handle.set_metadata_override(book_metadata_override(handle.metadata(), book));
