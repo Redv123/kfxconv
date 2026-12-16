@@ -162,7 +162,7 @@ fn emit_unknown_hiragana(seg: &Segmenter, slice: &str, out: &mut Vec<i64>, pendi
 enum Kind {
     /// `助詞`: merges only with particles (`に|は`, `と|も`), as Amazon does.
     Particle,
-    /// `助動詞` and `記号`: never merge. A run like `ま|し|た` spells a
+    /// `助動詞`, `記号` and a katakana `助詞`: never merge. A run like `ま|し|た` spells a
     /// reading (`ま‐した`, 真下) of an unrelated headword.
     Fixed,
     /// Everything else: merges only with content morphemes, so `今日|は`
@@ -282,6 +282,10 @@ fn emit_segment(
             }
         } else if clen > 0 {
             let kind = match tok.get_detail(0).unwrap_or("") {
+                // A particle written in katakana is no modern particle: it is
+                // IPADIC reading a name's tail as kanbun `ノ` (`ベン|ノ|の` for
+                // `ベンノの`), and `ノ|の` folds to the headword `のの`.
+                "助詞" if !is_all_hiragana(s) => Kind::Fixed,
                 "助詞" => Kind::Particle,
                 "助動詞" | "記号" => Kind::Fixed,
                 _ => Kind::Content,
@@ -465,6 +469,14 @@ mod tests {
                 .any(|w| w == "ました" || w == "どうし" || w == "はは"),
             "{words:?}"
         );
+    }
+
+    #[test]
+    fn never_merges_a_katakana_particle() {
+        // IPADIC reads `ベンノの` as `ベン|ノ(助詞)|の`; `のの` is a headword.
+        let dict = LookupDict::from_words(["のの"]);
+        let words = words_with("ベンノの言葉", &dict);
+        assert!(!words.iter().any(|w| w == "ノの"), "{words:?}");
     }
 
     #[test]
