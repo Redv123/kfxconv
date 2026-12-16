@@ -300,6 +300,21 @@ enum KfxOp {
         #[arg(long)]
         strict: bool,
     },
+
+    /// Recompute the Japanese word boundaries (`$696 word_boundary_list`) a container
+    /// already carries, leaving every other entity, and so a device's reading position
+    /// and annotations, untouched.
+    #[cfg(feature = "ja-segment")]
+    Resegment {
+        /// KFX file to read.
+        input: String,
+        /// KFX file to write (may be the input).
+        output: String,
+        /// Kindle dictionary (`.azw`/`.mobi`) whose headwords guide merging. Defaults to
+        /// `$BOKAI_JA_LOOKUP_DICT`; without either, plain IPADIC.
+        #[arg(long)]
+        dict: Option<String>,
+    },
 }
 
 #[cfg(feature = "validate")]
@@ -2942,7 +2957,44 @@ fn kfx_cmd(op: KfxOp) -> Result<(), String> {
             details,
             strict,
         } => kfx_diff(&a, &b, json, details, strict),
+        #[cfg(feature = "ja-segment")]
+        KfxOp::Resegment {
+            input,
+            output,
+            dict,
+        } => kfx_resegment(&input, &output, dict.as_deref()),
     }
+}
+
+#[cfg(feature = "ja-segment")]
+fn kfx_resegment(input: &str, output: &str, dict: Option<&str>) -> Result<(), String> {
+    use bokai::text::lookup_dict::LookupDict;
+
+    let bytes = std::fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
+    let dict = match dict {
+        Some(path) => Some(std::sync::Arc::new(
+            LookupDict::open(path).map_err(|e| format!("{path}: {e}"))?,
+        )),
+        None => bokai::text::ja_segment::lookup_dictionary(),
+    };
+    let (out, report) = bokai::formats::kfx::resegment::resegment(&bytes, dict.as_deref())
+        .map_err(|e| e.to_string())?;
+    // Written beside the target and renamed over it, so a failed write never
+    // leaves half a book where the input was.
+    let tmp = format!("{output}.partial");
+    std::fs::write(&tmp, &out).map_err(|e| format!("write {tmp}: {e}"))?;
+    std::fs::rename(&tmp, output).map_err(|e| format!("rename {tmp} -> {output}: {e}"))?;
+    println!(
+        "{} elements with word boundaries: {} changed, {} kept as they were ({})",
+        report.elements,
+        report.changed,
+        report.kept,
+        match &dict {
+            Some(d) => format!("lookup dictionary, {} headwords", d.len()),
+            None => "no lookup dictionary".to_string(),
+        }
+    );
+    Ok(())
 }
 
 fn kfx_ls(file: &str, type_filter: Option<&str>, json: bool) -> Result<(), String> {

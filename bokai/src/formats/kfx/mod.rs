@@ -26,6 +26,8 @@ pub mod package;
 pub mod pdf_container;
 pub mod pdf_pages;
 pub mod position;
+#[cfg(feature = "ja-segment")]
+pub mod resegment;
 pub mod resource_index;
 pub mod schema;
 pub mod serialization;
