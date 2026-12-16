@@ -3292,6 +3292,14 @@ fn is_image_struct(value: &IonValue) -> bool {
     }))
 }
 
+fn valid_word_boundaries(list: &[i64], span: i64, trimmed_span: i64) -> bool {
+    if list.is_empty() || !list.len().is_multiple_of(2) || list.iter().any(|&n| n < 0) {
+        return false;
+    }
+    let sum: i64 = list.iter().sum();
+    sum == span || sum == trimmed_span
+}
+
 struct IonBuilder {
     fields: Vec<(u64, IonValue)>,
     children: Vec<IonValue>,
@@ -3484,35 +3492,54 @@ impl IonBuilder {
                 );
             }
 
-            // Re-emit the source's word segmentation where it sums to the span;
-            // otherwise, for Japanese content, derive IPADIC word boundaries.
+            // Re-emit the source's word segmentation where it matches the span
+            // (or the span excluding trailing newlines); otherwise, for Japanese
+            // content, derive IPADIC word boundaries.
             let span = self.accumulated_char_count as i64;
-            let boundaries = if !self.word_boundaries.is_empty() {
-                (self.word_boundaries.iter().sum::<i64>() == span)
-                    .then(|| std::mem::take(&mut self.word_boundaries))
-            } else if crate::text::ja_segment::is_japanese_lang(&ctx.content_language)
-                && (!self.accumulated_text.is_empty() || !self.inline_runs.is_empty())
-            {
-                let generated = if self.inline_runs.is_empty() {
-                    crate::text::ja_segment::word_boundaries(&self.accumulated_text)
-                } else {
-                    let runs = self
-                        .inline_runs
-                        .iter()
-                        .map(|v| match v {
-                            IonValue::String(s) => Some(s.as_str()),
-                            _ => None,
-                        })
-                        .chain(
-                            (!self.accumulated_text.is_empty())
-                                .then_some(Some(self.accumulated_text.as_str())),
-                        );
-                    crate::text::ja_segment::word_boundaries_for_runs(runs)
-                };
-                (!generated.is_empty() && generated.iter().sum::<i64>() <= span)
-                    .then_some(generated)
+            let trailing_nl = if !self.accumulated_text.is_empty() {
+                let trimmed = self.accumulated_text.trim_end_matches(['\n', '\r']);
+                self.accumulated_text[trimmed.len()..].chars().count() as i64
+            } else if let Some(IonValue::String(last)) = self.inline_runs.last() {
+                let trimmed = last.trim_end_matches(['\n', '\r']);
+                last[trimmed.len()..].chars().count() as i64
             } else {
-                None
+                0
+            };
+            let trimmed_span = span - trailing_nl;
+
+            let boundaries = if valid_word_boundaries(&self.word_boundaries, span, trimmed_span) {
+                Some(std::mem::take(&mut self.word_boundaries))
+            } else {
+                #[cfg(feature = "ja-segment")]
+                {
+                    if crate::text::ja_segment::is_japanese_lang(&ctx.content_language)
+                        && (!self.accumulated_text.is_empty() || !self.inline_runs.is_empty())
+                    {
+                        let generated = if self.inline_runs.is_empty() {
+                            crate::text::ja_segment::word_boundaries(&self.accumulated_text)
+                        } else {
+                            let runs = self
+                                .inline_runs
+                                .iter()
+                                .map(|v| match v {
+                                    IonValue::String(s) => Some(s.as_str()),
+                                    _ => None,
+                                })
+                                .chain(
+                                    (!self.accumulated_text.is_empty())
+                                        .then_some(Some(self.accumulated_text.as_str())),
+                                );
+                            crate::text::ja_segment::word_boundaries_for_runs(runs)
+                        };
+                        valid_word_boundaries(&generated, span, trimmed_span).then_some(generated)
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(feature = "ja-segment"))]
+                {
+                    None
+                }
             };
             if let Some(list) = boundaries {
                 self.fields.push((
@@ -3764,8 +3791,30 @@ mod tests {
         );
     }
 
+    fn first_word_boundaries(v: &IonValue) -> Option<Vec<i64>> {
+        fn find(v: &IonValue, out: &mut Option<Vec<i64>>) {
+            match v.unwrap_annotated() {
+                IonValue::Struct(fields) => {
+                    for (k, val) in fields {
+                        if *k == sym!(WordBoundaryList)
+                            && let Some(items) = val.as_list()
+                        {
+                            *out = Some(items.iter().filter_map(|i| i.as_int()).collect());
+                        }
+                        find(val, out);
+                    }
+                }
+                IonValue::List(items) => items.iter().for_each(|i| find(i, out)),
+                _ => {}
+            }
+        }
+        let mut out = None;
+        find(v, &mut out);
+        out
+    }
+
     /// `word_boundaries` survive KFX → IR → KFX where they sum to the element's
-    /// span.
+    /// span (or span excluding trailing newlines).
     #[test]
     fn word_boundaries_are_carried_through_and_dropped_when_stale() {
         fn emit(boundaries: Vec<i64>) -> Option<Vec<i64>> {
@@ -3778,25 +3827,7 @@ mod tests {
 
             let mut ctx = ExportContext::new();
             let ion = tokens_to_ion(&stream, &mut ctx);
-            fn find(v: &IonValue, out: &mut Option<Vec<i64>>) {
-                match v.unwrap_annotated() {
-                    IonValue::Struct(fields) => {
-                        for (k, val) in fields {
-                            if *k == sym!(WordBoundaryList)
-                                && let Some(items) = val.as_list()
-                            {
-                                *out = Some(items.iter().filter_map(|i| i.as_int()).collect());
-                            }
-                            find(val, out);
-                        }
-                    }
-                    IonValue::List(items) => items.iter().for_each(|i| find(i, out)),
-                    _ => {}
-                }
-            }
-            let mut out = None;
-            find(&ion, &mut out);
-            out
+            first_word_boundaries(&ion)
         }
 
         // Sums to the element's 5 characters — re-emitted verbatim.
@@ -3806,6 +3837,39 @@ mod tests {
         assert_eq!(emit(vec![0, 1]), None);
         // No source list, nothing invented.
         assert_eq!(emit(Vec::new()), None);
+    }
+
+    #[test]
+    fn word_boundaries_excluding_trailing_newline_are_preserved() {
+        let mut stream = TokenStream::new();
+        let mut elem = ElementStart::new(Role::Paragraph);
+        elem.word_boundaries = vec![0, 5];
+        stream.push(KfxToken::start_element(elem));
+        stream.text("hello\n"); // 6 characters, trailing '\n' excluded
+        stream.end_element();
+
+        let mut ctx = ExportContext::new();
+        let ion = tokens_to_ion(&stream, &mut ctx);
+        assert_eq!(first_word_boundaries(&ion), Some(vec![0, 5]));
+    }
+
+    #[cfg(feature = "ja-segment")]
+    #[test]
+    fn stale_japanese_word_boundaries_fall_back_to_ipadic() {
+        let mut stream = TokenStream::new();
+        let mut elem = ElementStart::new(Role::Paragraph);
+        elem.word_boundaries = vec![0, 99]; // stale / invalid for "私は猫です"
+        stream.push(KfxToken::start_element(elem));
+        stream.text("私は猫です");
+        stream.end_element();
+
+        let mut ctx = ExportContext::new();
+        ctx.content_language = "ja".to_string();
+        let ion = tokens_to_ion(&stream, &mut ctx);
+        let list = first_word_boundaries(&ion)
+            .expect("stale Japanese boundaries should fall back to IPADIC");
+        assert_eq!(list.iter().sum::<i64>(), 5);
+        assert_ne!(list, vec![0, 99]);
     }
 
     #[test]

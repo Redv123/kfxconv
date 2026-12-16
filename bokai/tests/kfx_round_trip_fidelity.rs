@@ -92,9 +92,9 @@ fn a_round_trip_keeps_the_position_fragments() {
         p.locations.b
     );
 
-    // A `word_boundary_list` is a run-length walk of the element's offset space, so
-    // one that does not sum to the span must be dropped. This fixture's lists sum
-    // one short, so most are refused; none may be invented.
+    // A `word_boundary_list` is a run-length walk of the element's offset space
+    // (excluding any trailing newlines), so source lists matching the full or
+    // newline-trimmed span survive, and none are invented beyond the source's.
     assert!(
         p.word_boundaries.b <= p.word_boundaries.a,
         "no word_boundary_list may be invented: {} → {}",

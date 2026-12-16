@@ -37,7 +37,7 @@ native = ["bin"]
 
 # --- capabilities: bundled by the install targets above --------------------
 # `cli`: every subcommand over every format.
-cli = ["bin", "aozora", "pdf", "validate"]
+cli = ["bin", "aozora", "pdf", "validate", "ja-segment"]
 # `bin` is what a `bokai` binary needs before any format capability: a command
 # line to parse, a JSON writer to report through.
 bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs"]
@@ -58,6 +58,11 @@ svg = ["dep:resvg"]
 # `nbk`: Kindle Scribe handwritten-notebook (.nbk) decode → SVG, through
 # `rusqlite` (bundled C SQLite). Off by default.
 nbk = ["dep:rusqlite"]
+# `ja-segment`: Japanese morphological segmentation via `lindera` + embedded
+# IPADIC for KFX `$696 word_boundary_list`. Excluded from `native` because
+# `liblindera_ipadic` embeds ~47 MB of dictionary data and `lindera-ipadic`'s
+# `build.rs` fetches the dictionary archive over the network at compile time.
+ja-segment = ["dep:lindera"]
 
 [dependencies]
 quick-xml = "0.39"
@@ -77,8 +82,9 @@ precomputed-hash = "0.1"
 # Encoding detection and conversion (UTF-8, CP1252, etc.)
 encoding_rs = "0.8"
 
-# Japanese morphological segmentation (IPADIC) for KFX `$696 word_boundary_list`.
-lindera = { version = "7.4", default-features = false, features = ["embed-ipadic"] }
+# Japanese morphological segmentation (IPADIC) for KFX `$696 word_boundary_list`,
+# behind `ja-segment`.
+lindera = { version = "7.4", default-features = false, features = ["embed-ipadic"], optional = true }
 
 # Regex engine, behind `aozora` and `validate`: the Aozora Bunko TXT parser
 # (annotations.rs, parser_txt.rs) and the Schematron half of the EPUB

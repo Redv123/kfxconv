@@ -274,7 +274,7 @@ impl StyleRegistry {
             return entry.1;
         }
 
-        let style_id = self.next_style_id;
+        let mut style_id = self.next_style_id;
         self.next_style_id += 1;
 
         let style_name = match usable.filter(|n| !self.taken_names.contains(n)) {
@@ -282,9 +282,9 @@ impl StyleRegistry {
             None => {
                 let mut cand = format!("s{:X}", style_id);
                 while self.taken_names.contains(&cand) {
-                    let next = self.next_style_id;
+                    style_id = self.next_style_id;
                     self.next_style_id += 1;
-                    cand = format!("s{:X}", next);
+                    cand = format!("s{:X}", style_id);
                 }
                 cand
             }
@@ -707,7 +707,6 @@ mod tests {
         let names: Vec<&str> = drained.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names.len(), 2);
         assert!(names.contains(&"s2"));
-        assert!(!names.windows(2).any(|w| w[0] == w[1]));
         let unique: std::collections::HashSet<&str> = names.into_iter().collect();
         assert_eq!(unique.len(), 2);
     }
