@@ -1,11 +1,20 @@
 //! Japanese morphological segmentation for KFX `$696 word_boundary_list`.
 //!
 //! Amazon's own Japanese KFX files populate `$696 word_boundary_list` with
-//! IPADIC-granularity morpheme lengths encoded as `(gap, length)` pairs over
+//! morpheme lengths encoded as `(gap, length)` pairs over
 //! the element's base-text character space (excluding trailing newlines).
+//!
+//! The base is IPADIC: measured against the `$696` lists of Amazon's own
+//! store books it agrees with Amazon far better than SudachiDict, whose long
+//! units (`魔法少女`, `東京特許許可局`) a device can only look up by their
+//! first part. With a [`LookupDict`] set, adjacent morphemes are merged into a
+//! single unit wherever the merge is a headword of the reader's own
+//! dictionary, so `魔法使い` or `可能性` is one tap and one lookup.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use super::lookup_dict::LookupDict;
 
 use lindera::dictionary::load_dictionary;
 use lindera::mode::Mode;
@@ -16,12 +25,56 @@ const MAX_UNKNOWN_HIRAGANA_RESEGMENT_CHARS: usize = 32;
 fn segmenter() -> &'static Segmenter {
     static SEG: OnceLock<Segmenter> = OnceLock::new();
     SEG.get_or_init(|| {
-        let dict = load_dictionary("embedded://ipadic")
-            .expect("embedded IPADIC dictionary should load");
-        // Amazon's native Japanese KFX files emit `(0, 1)` for full-width spaces
-        // (U+3000, verified against `tests/fixtures/[太宰 治] 人間失格.kfx`).
+        let dict =
+            load_dictionary("embedded://ipadic").expect("embedded IPADIC dictionary should load");
+        // Amazon's native Japanese KFX files emit `(0, 1)` for each full-width
+        // space (U+3000, verified against `tests/fixtures/[太宰 治] 人間失格.kfx`),
+        // while ASCII spaces are skipped via `gap`. Keep whitespace tokens from
+        // lindera so `U+3000` is emitted and ASCII whitespace runs feed `pending_gap`.
         Segmenter::new(Mode::Normal, dict, None).keep_whitespace(true)
     })
+}
+
+/// The environment variable naming a Kindle dictionary (`.azw`/`.mobi`) whose
+/// headwords guide merging, read once when no dictionary was set in code.
+pub const LOOKUP_DICT_ENV: &str = "BOKAI_JA_LOOKUP_DICT";
+
+/// The longest run of morphemes, and of characters, a merge may join.
+const MAX_MERGE_TOKENS: usize = 6;
+const MAX_MERGE_CHARS: usize = 16;
+
+struct LookupState {
+    env_read: bool,
+    dict: Option<Arc<LookupDict>>,
+}
+
+static LOOKUP: Mutex<LookupState> = Mutex::new(LookupState {
+    env_read: false,
+    dict: None,
+});
+
+/// Set, or with `None` clear, the dictionary whose headwords guide merging.
+/// Overrides [`LOOKUP_DICT_ENV`].
+pub fn set_lookup_dictionary(dict: Option<LookupDict>) {
+    let mut state = LOOKUP.lock().unwrap_or_else(|e| e.into_inner());
+    state.env_read = true;
+    state.dict = dict.map(Arc::new);
+}
+
+/// The dictionary in force: the one set in code, else the one
+/// [`LOOKUP_DICT_ENV`] names, else none.
+pub fn lookup_dictionary() -> Option<Arc<LookupDict>> {
+    let mut state = LOOKUP.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.env_read {
+        state.env_read = true;
+        if let Some(path) = std::env::var_os(LOOKUP_DICT_ENV).filter(|p| !p.is_empty()) {
+            match LookupDict::open(&path) {
+                Ok(d) => state.dict = Some(Arc::new(d)),
+                Err(e) => eprintln!("bokai: {LOOKUP_DICT_ENV}={}: {e}", path.to_string_lossy()),
+            }
+        }
+    }
+    state.dict.clone()
 }
 
 /// True when a BCP-47 / ISO-639 language tag names Japanese (`ja`, `ja-JP`, `jpn`).
@@ -42,6 +95,10 @@ pub fn word_boundaries(text: &str) -> Vec<i64> {
 
 fn is_all_hiragana(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c))
+}
+
+fn is_ascii_whitespace_run(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn emit_unknown_hiragana(seg: &Segmenter, slice: &str, out: &mut Vec<i64>, pending_gap: &mut i64) {
@@ -100,44 +157,140 @@ fn emit_unknown_hiragana(seg: &Segmenter, slice: &str, out: &mut Vec<i64>, pendi
     }
 }
 
-fn emit_segment(seg: &Segmenter, slice: &str, out: &mut Vec<i64>, pending_gap: &mut i64) {
+/// The part of speech that decides what a morpheme may merge with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `助詞`: merges only with particles (`に|は`, `と|も`), as Amazon does.
+    Particle,
+    /// `助動詞` and `記号`: never merge. A run like `ま|し|た` spells a
+    /// reading (`ま‐した`, 真下) of an unrelated headword.
+    Fixed,
+    /// Everything else: merges only with content morphemes, so `今日|は`
+    /// never becomes the greeting `今日は`.
+    Content,
+}
+
+/// One morpheme waiting to be emitted, possibly merged with its neighbours.
+struct Piece<'a> {
+    text: &'a str,
+    kind: Kind,
+}
+
+/// Whether merging content morphemes into `joined` is safe. A dictionary's
+/// kana labels are readings, so an all-hiragana join (`どう|し`, `は|は`)
+/// matches unrelated words (同士, 母); a join that keeps a kanji or katakana
+/// is matched by how it is written.
+fn content_join_is_written(joined: &str) -> bool {
+    joined
+        .chars()
+        .any(|c| !('\u{3041}'..='\u{309F}').contains(&c))
+}
+
+fn push_unit(out: &mut Vec<i64>, pending_gap: &mut i64, len: usize) {
+    out.push(*pending_gap);
+    out.push(len as i64);
+    *pending_gap = 0;
+}
+
+/// Emit `run`, merging, leftmost-longest, each stretch of morphemes that
+/// together spell a headword of `dict`.
+fn flush_run(
+    run: &mut Vec<Piece<'_>>,
+    dict: Option<&LookupDict>,
+    out: &mut Vec<i64>,
+    pending_gap: &mut i64,
+) {
+    let mut i = 0;
+    while i < run.len() {
+        let mut end = i;
+        let kind = run[i].kind;
+        if let Some(dict) = dict.filter(|_| kind != Kind::Fixed) {
+            let mut joined = String::from(run[i].text);
+            for j in i + 1..run.len().min(i + MAX_MERGE_TOKENS) {
+                if run[j].kind != kind {
+                    break;
+                }
+                joined.push_str(run[j].text);
+                if joined.chars().count() > MAX_MERGE_CHARS {
+                    break;
+                }
+                // A particle repeated is laughter (`は|は`), not a compound particle.
+                let safe = match kind {
+                    Kind::Particle => run[j].text != run[j - 1].text,
+                    _ => content_join_is_written(&joined),
+                };
+                if safe && dict.contains(&joined) {
+                    end = j;
+                }
+            }
+        }
+        let len = run[i..=end].iter().map(|p| p.text.chars().count()).sum();
+        push_unit(out, pending_gap, len);
+        i = end + 1;
+    }
+    run.clear();
+}
+
+fn emit_segment(
+    seg: &Segmenter,
+    dict: Option<&LookupDict>,
+    slice: &str,
+    out: &mut Vec<i64>,
+    pending_gap: &mut i64,
+) {
     let Ok(tokens) = seg.segment(Cow::Borrowed(slice)) else {
         *pending_gap += slice.chars().count() as i64;
         return;
     };
 
+    let mut run: Vec<Piece<'_>> = Vec::new();
     let mut prev_byte = 0;
-    for tok in tokens {
+    for mut tok in tokens {
         if tok.byte_start < prev_byte || tok.byte_end > slice.len() {
             continue;
         }
         if tok.byte_start > prev_byte {
+            flush_run(&mut run, dict, out, pending_gap);
             *pending_gap += slice[prev_byte..tok.byte_start].chars().count() as i64;
         }
-        let s = &slice[tok.byte_start..tok.byte_end];
+        let (start, end) = (tok.byte_start, tok.byte_end);
+        let s = &slice[start..end];
         let clen = s.chars().count();
-        // IPADIC groups consecutive unknown hiragana without bound (`HIRAGANA GROUP=1`),
-        // which can swallow an entire clause after a stray kana (e.g. `ゃ...`, `ぎて...`).
-        // Peel off the leading character and re-segment the tail iteratively (up to a cap,
-        // beyond which we emit 1-char tokens directly in O(n)) while leaving known
-        // dictionary words and katakana names untouched.
-        if tok.word_id.is_unknown() && clen >= 4 && is_all_hiragana(s) {
+        if is_ascii_whitespace_run(s) {
+            flush_run(&mut run, dict, out, pending_gap);
+            *pending_gap += clen as i64;
+        } else if s.chars().all(|c| c == '\u{3000}') {
+            // Amazon KFX emits one `(gap, 1)` per full-width space, however
+            // many the dictionary groups into one token.
+            flush_run(&mut run, dict, out, pending_gap);
+            for _ in 0..clen {
+                push_unit(out, pending_gap, 1);
+            }
+        } else if tok.word_id.is_unknown() && clen >= 4 && is_all_hiragana(s) {
+            // IPADIC groups consecutive unknown hiragana without bound (`HIRAGANA GROUP=1`),
+            // which can swallow an entire clause after a stray kana (e.g. `ゃ...`, `ぎて...`).
+            // Peel off the leading character and re-segment the tail iteratively (up to a cap,
+            // beyond which we emit 1-char tokens directly in O(n)) while leaving known
+            // dictionary words and katakana names untouched.
+            flush_run(&mut run, dict, out, pending_gap);
             if clen > MAX_UNKNOWN_HIRAGANA_RESEGMENT_CHARS {
                 for _ in 0..clen {
-                    out.push(*pending_gap);
-                    out.push(1);
-                    *pending_gap = 0;
+                    push_unit(out, pending_gap, 1);
                 }
             } else {
                 emit_unknown_hiragana(seg, s, out, pending_gap);
             }
         } else if clen > 0 {
-            out.push(*pending_gap);
-            out.push(clen as i64);
-            *pending_gap = 0;
+            let kind = match tok.get_detail(0).unwrap_or("") {
+                "助詞" => Kind::Particle,
+                "助動詞" | "記号" => Kind::Fixed,
+                _ => Kind::Content,
+            };
+            run.push(Piece { text: s, kind });
         }
-        prev_byte = tok.byte_end;
+        prev_byte = end;
     }
+    flush_run(&mut run, dict, out, pending_gap);
     if prev_byte < slice.len() {
         *pending_gap += slice[prev_byte..].chars().count() as i64;
     }
@@ -147,6 +300,15 @@ fn emit_segment(seg: &Segmenter, slice: &str, out: &mut Vec<i64>, pending_gap: &
 /// `(gap, length)` pairs. `Some(s)` is a text run; `None` is a single-character
 /// inline element slot (such as an inline glyph image) that is skipped via `gap`.
 pub fn word_boundaries_for_runs<'a>(runs: impl Iterator<Item = Option<&'a str>>) -> Vec<i64> {
+    word_boundaries_for_runs_with(runs, lookup_dictionary().as_deref())
+}
+
+/// [`word_boundaries_for_runs`] against an explicit lookup dictionary rather
+/// than the one in force.
+pub fn word_boundaries_for_runs_with<'a>(
+    runs: impl Iterator<Item = Option<&'a str>>,
+    dict: Option<&LookupDict>,
+) -> Vec<i64> {
     let seg = segmenter();
     let mut out = Vec::new();
     let mut pending_gap: i64 = 0;
@@ -169,7 +331,7 @@ pub fn word_boundaries_for_runs<'a>(runs: impl Iterator<Item = Option<&'a str>>)
             continue;
         }
 
-        emit_segment(seg, trimmed, &mut out, &mut pending_gap);
+        emit_segment(seg, dict, trimmed, &mut out, &mut pending_gap);
         pending_gap += trailing_nl;
     }
 
@@ -204,7 +366,9 @@ mod tests {
         let words = slice_words(text, &b);
         assert_eq!(
             words,
-            vec!["　", "恥", "の", "多い", "生涯", "を", "送っ", "て", "来", "まし", "た", "。"]
+            vec![
+                "　", "恥", "の", "多い", "生涯", "を", "送っ", "て", "来", "まし", "た", "。"
+            ]
         );
     }
 
@@ -236,6 +400,78 @@ mod tests {
             let b = word_boundaries(word);
             assert_eq!(slice_words(word, &b), vec![word]);
         }
+    }
+
+    #[test]
+    fn skips_ascii_spaces_via_gap_while_keeping_fullwidth_spaces() {
+        let text = "ＧＡ文庫編集部 気付";
+        let b = word_boundaries(text);
+        let words = slice_words(text, &b);
+        assert!(!words.iter().any(|w| w.contains(' ')));
+        assert_eq!(words.last().map(String::as_str), Some("気付"));
+        assert_eq!(b.iter().sum::<i64>() as usize, text.chars().count());
+
+        let text2 = "© Jougi Shiraishi　　ISBN 978";
+        let b2 = word_boundaries(text2);
+        let words2 = slice_words(text2, &b2);
+        assert!(!words2.iter().any(|w| w.contains(' ')));
+        assert_eq!(words2.iter().filter(|w| w.as_str() == "　").count(), 2);
+        assert_eq!(b2.iter().sum::<i64>() as usize, text2.chars().count());
+
+        let text3 = "  私  ";
+        let b3 = word_boundaries(text3);
+        assert_eq!(b3, vec![2, 1]);
+        assert_eq!(slice_words(text3, &b3), vec!["私"]);
+    }
+
+    fn words_with(text: &str, dict: &LookupDict) -> Vec<String> {
+        let b = word_boundaries_for_runs_with(std::iter::once(Some(text)), Some(dict));
+        assert_eq!(b.iter().sum::<i64>() as usize, text.chars().count());
+        slice_words(text, &b)
+    }
+
+    #[test]
+    fn merges_morphemes_into_a_headword_of_the_lookup_dictionary() {
+        let dict = LookupDict::from_words(["魔法少女", "可能性", "×食べ放題"]);
+        let words = words_with("魔法少女の可能性と食べ放題", &dict);
+        assert!(words.contains(&"魔法少女".to_string()), "{words:?}");
+        assert!(words.contains(&"可能性".to_string()), "{words:?}");
+        assert!(words.contains(&"食べ放題".to_string()), "{words:?}");
+    }
+
+    #[test]
+    fn leaves_morphemes_split_where_no_headword_spans_them() {
+        let dict = LookupDict::from_words(["まほう"]);
+        let words = words_with("魔法少女", &dict);
+        assert_eq!(words, vec!["魔法", "少女"]);
+    }
+
+    #[test]
+    fn never_merges_content_with_a_particle() {
+        // `今日は` is a headword (the greeting); `今日|は` in prose must stay apart.
+        let dict = LookupDict::from_words(["こんにち‐は", "今日は"]);
+        let words = words_with("今日は晴れ", &dict);
+        assert_eq!(&words[..2], ["今日", "は"]);
+    }
+
+    #[test]
+    fn never_merges_auxiliaries_or_all_hiragana_content() {
+        // `ました` and `どうし` are readings of 真下 and 同士.
+        let dict = LookupDict::from_words(["ま‐した", "どう‐し", "はは"]);
+        let words = words_with("来ました。どうしよう。ははは", &dict);
+        assert!(
+            !words
+                .iter()
+                .any(|w| w == "ました" || w == "どうし" || w == "はは"),
+            "{words:?}"
+        );
+    }
+
+    #[test]
+    fn merges_particle_runs_that_are_headwords() {
+        let dict = LookupDict::from_words(["に‐は"]);
+        let words = words_with("町には", &dict);
+        assert_eq!(words.last().map(String::as_str), Some("には"));
     }
 
     #[test]

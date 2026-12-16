@@ -4,6 +4,8 @@
 pub mod hyphenation;
 #[cfg(feature = "ja-segment")]
 pub mod ja_segment;
+#[cfg(feature = "ja-segment")]
+pub mod lookup_dict;
 
 /// Whether `c` is in a CJK ideograph, kana or Hangul block, or is a full/halfwidth
 /// form.

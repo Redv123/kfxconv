@@ -3496,16 +3496,18 @@ impl IonBuilder {
             // (or the span excluding trailing newlines); otherwise, for Japanese
             // content, derive IPADIC word boundaries.
             let span = self.accumulated_char_count as i64;
-            let trailing_nl = if !self.accumulated_text.is_empty() {
-                let trimmed = self.accumulated_text.trim_end_matches(['\n', '\r']);
+            let trailing_ws = if !self.accumulated_text.is_empty() {
+                let trimmed = self
+                    .accumulated_text
+                    .trim_end_matches([' ', '\t', '\n', '\r']);
                 self.accumulated_text[trimmed.len()..].chars().count() as i64
             } else if let Some(IonValue::String(last)) = self.inline_runs.last() {
-                let trimmed = last.trim_end_matches(['\n', '\r']);
+                let trimmed = last.trim_end_matches([' ', '\t', '\n', '\r']);
                 last[trimmed.len()..].chars().count() as i64
             } else {
                 0
             };
-            let trimmed_span = span - trailing_nl;
+            let trimmed_span = span - trailing_ws;
 
             let boundaries = if valid_word_boundaries(&self.word_boundaries, span, trimmed_span) {
                 Some(std::mem::take(&mut self.word_boundaries))
@@ -3750,7 +3752,9 @@ mod tests {
         let tokens = ir_to_tokens(&chapter, &mut ctx);
 
         assert!(
-            !tokens.iter().any(|t| matches!(t, KfxToken::InlineElement(_))),
+            !tokens
+                .iter()
+                .any(|t| matches!(t, KfxToken::InlineElement(_))),
             "punctuation tcy should emit inline text rather than atomic box"
         );
         let texts: Vec<&str> = tokens
