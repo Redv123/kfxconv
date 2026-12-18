@@ -132,6 +132,9 @@ pub struct Positions {
     pub pids_ordered: Pair<bool>,
     /// Elements carrying a `word_boundary_list` ($696).
     pub word_boundaries: Pair<usize>,
+    /// Of `word_boundaries`, the `render: inline` runs inside a paragraph's
+    /// `content_list`, such as a tate-chu-yoko (縦中横) element.
+    pub inline_word_boundaries: Pair<usize>,
     /// `style_events` ($142) entries across every storyline.
     pub style_events: Pair<usize>,
 }
@@ -482,6 +485,10 @@ fn position_delta(a: &BookData, b: &BookData) -> Positions {
         location_pids: Pair::new(pa, pb),
         pids_ordered: Pair::new(oa, ob),
         word_boundaries: Pair::new(count_word_boundaries(a), count_word_boundaries(b)),
+        inline_word_boundaries: Pair::new(
+            count_inline_word_boundaries(a),
+            count_inline_word_boundaries(b),
+        ),
         style_events: Pair::new(count_style_events(a), count_style_events(b)),
     }
 }
@@ -489,6 +496,50 @@ fn position_delta(a: &BookData, b: &BookData) -> Positions {
 /// Elements carrying a `word_boundary_list`, across every storyline.
 fn count_word_boundaries(book: &BookData) -> usize {
     count_field(book, KfxSymbol::WordBoundaryList as u64, |_| 1)
+}
+
+/// `render: inline` elements carrying a `word_boundary_list`, across every
+/// storyline.
+fn count_inline_word_boundaries(book: &BookData) -> usize {
+    use crate::formats::kfx::ion::IonValue;
+
+    fn walk(value: &IonValue, total: &mut usize) {
+        match value.unwrap_annotated() {
+            IonValue::Struct(fields) => {
+                let inline = fields.iter().any(|(k, v)| {
+                    *k == KfxSymbol::Render as u64
+                        && matches!(v, IonValue::Symbol(s) if *s == KfxSymbol::Inline as u64)
+                });
+                if inline
+                    && fields
+                        .iter()
+                        .any(|(k, _)| *k == KfxSymbol::WordBoundaryList as u64)
+                {
+                    *total += 1;
+                }
+                for (_, v) in fields {
+                    walk(v, total);
+                }
+            }
+            IonValue::List(items) => {
+                for item in items {
+                    walk(item, total);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut total = 0;
+    let mut seen: HashSet<&str> = HashSet::new();
+    if let Some(storylines) = book.by_type.get(&(KfxSymbol::Storyline as u64)) {
+        for (name, story) in storylines {
+            if seen.insert(name.as_str()) {
+                walk(story, &mut total);
+            }
+        }
+    }
+    total
 }
 
 /// `style_events` entries, across every storyline.

@@ -95,10 +95,21 @@ fn a_round_trip_keeps_the_position_fragments() {
     // A `word_boundary_list` is a run-length walk of the element's offset space
     // (excluding any trailing newlines), so source lists matching the full or
     // newline-trimmed span survive, and none are invented beyond the source's.
+    // An inline run the exporter adds (a short digit run set tate-chu-yoko)
+    // states its own list, as Kindle's conversions do, so only block-level
+    // lists are held to the source's count.
+    let blocks = |all: usize, inline: usize| all - inline;
     assert!(
-        p.word_boundaries.b <= p.word_boundaries.a,
-        "no word_boundary_list may be invented: {} → {}",
-        p.word_boundaries.a,
-        p.word_boundaries.b
+        blocks(p.word_boundaries.b, p.inline_word_boundaries.b)
+            <= blocks(p.word_boundaries.a, p.inline_word_boundaries.a),
+        "no block word_boundary_list may be invented: {} → {}",
+        blocks(p.word_boundaries.a, p.inline_word_boundaries.a),
+        blocks(p.word_boundaries.b, p.inline_word_boundaries.b)
+    );
+    assert!(
+        p.inline_word_boundaries.b >= p.inline_word_boundaries.a,
+        "the source's inline runs (tate-chu-yoko) must survive: {} → {}",
+        p.inline_word_boundaries.a,
+        p.inline_word_boundaries.b
     );
 }

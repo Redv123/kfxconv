@@ -2768,7 +2768,14 @@ fn emit_flattened_segments(
     for segment in segments {
         let vertical = match &segment {
             FlatSegment::Text { state, .. } => {
-                sets_vertically(chapter, state.style.unwrap_or(block_style), ctx)
+                let style = state.style.unwrap_or(block_style);
+                // A tate-chu-yoko run sets its own glyphs horizontally (its
+                // style often says `writing-mode: horizontal-tb`) but combines
+                // into the paragraph's line, so a vertical paragraph counts.
+                sets_vertically(chapter, style, ctx)
+                    || (chapter.styles.get(style).is_some_and(|s| {
+                        s.text_combine_upright == crate::style::TextCombineUpright::All
+                    }) && sets_vertically(chapter, block_style, ctx))
             }
             _ => false,
         };
@@ -2813,6 +2820,20 @@ fn emit_flattened_segments(
                     continue;
                 }
 
+                // A tate-chu-yoko run inside a link: Kindle's own conversions
+                // keep it a `render: inline` element and lay the link's
+                // style_event over it, styled as the link itself.
+                let tcy_in_link = state
+                    .style
+                    .filter(|_| {
+                        state.link_to.is_some() && state.ruby_annotation.is_none() && vertical
+                    })
+                    .filter(|&id| {
+                        chapter.styles.get(id).is_some_and(|s| {
+                            s.text_combine_upright == crate::style::TextCombineUpright::All
+                        })
+                    });
+
                 let needs_style_event = state.link_to.is_some()
                     || state.style.is_some()
                     || state.ruby_annotation.is_some();
@@ -2831,7 +2852,19 @@ fn emit_flattened_segments(
 
                     // Register the innermost style under `state.class_hint`,
                     // through `register_link_style_id_with_parent` inside a link.
-                    if let Some(style_id) = state.style {
+                    // A tate-chu-yoko run's span takes its link's own style.
+                    if tcy_in_link.is_some() {
+                        let link_style = state
+                            .link_node
+                            .and_then(|id| chapter.node(id))
+                            .map_or(block_style, |n| n.style);
+                        span.style_symbol = Some(ctx.register_link_style_id_with_parent(
+                            link_style,
+                            block_style,
+                            &chapter.styles,
+                            None,
+                        ));
+                    } else if let Some(style_id) = state.style {
                         let style_symbol = if state.link_to.is_some() {
                             ctx.register_link_style_id_with_parent(
                                 style_id,
@@ -2884,7 +2917,24 @@ fn emit_flattened_segments(
                     span.node_id = state.node_id;
 
                     stream.push(KfxToken::StartSpan(span));
-                    if vertical {
+                    if let Some(tcy_style) = tcy_in_link {
+                        if ctx.content_language == "zh-tw"
+                            && let Some(combined) = combined_punctuation_char(&text)
+                        {
+                            stream.push(KfxToken::Text(combined.to_string()));
+                        } else {
+                            let style_symbol = ctx.register_style_id_with_parent(
+                                tcy_style,
+                                block_style,
+                                &chapter.styles,
+                                state.class_hint.as_deref(),
+                            );
+                            stream.push(KfxToken::InlineElement(InlineElement {
+                                text,
+                                style_symbol,
+                            }));
+                        }
+                    } else if vertical {
                         emit_text_with_tatechuyoko(&text, ctx, stream);
                     } else {
                         stream.push(KfxToken::Text(text));
@@ -3962,6 +4012,111 @@ mod tests {
 
         assert_eq!(stream.len(), 1);
         assert!(matches!(stream.iter().next(), Some(KfxToken::Text(t)) if t == "平成100年"));
+    }
+
+    /// A tate-chu-yoko span authored `writing-mode: horizontal-tb` (as a KFX
+    /// round trip or a `.tcy` rule writes it) inside a vertical paragraph is
+    /// still an inline element in the paragraph's flow, as Kindle's own
+    /// conversions carry it, never a `style_event` Kindle lays sideways.
+    #[test]
+    fn horizontal_tcy_span_in_vertical_paragraph_emits_inline_element() {
+        let mut chapter = Chapter::new();
+        let mut para_style = crate::style::ComputedStyle::default();
+        para_style.writing_mode = crate::style::WritingMode::VerticalRl;
+        let para_id = chapter.styles.intern(para_style);
+        let mut p = Node::new(Role::Paragraph);
+        p.style = para_id;
+        let p = chapter.alloc_node(p);
+        chapter.append_child(chapter.root(), p);
+        let before = chapter.append_text("ア〝ッ");
+        let before = chapter.alloc_node(Node::text(before));
+        chapter.append_child(p, before);
+
+        let mut tcy_style = crate::style::ComputedStyle::default();
+        tcy_style.writing_mode = crate::style::WritingMode::HorizontalTb;
+        tcy_style.text_combine_upright = crate::style::TextCombineUpright::All;
+        let tcy_id = chapter.styles.intern(tcy_style);
+
+        for run in ["!!", "17"] {
+            let mut span = Node::new(Role::Inline);
+            span.style = tcy_id;
+            let span = chapter.alloc_node(span);
+            chapter.append_child(p, span);
+            let text = chapter.append_text(run);
+            let text = chapter.alloc_node(Node::text(text));
+            chapter.append_child(span, text);
+        }
+
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.content_language = "ja".to_string();
+        let tokens = ir_to_tokens(&chapter, &mut ctx);
+
+        let inline: Vec<&str> = tokens
+            .iter()
+            .filter_map(|t| match t {
+                KfxToken::InlineElement(e) => Some(e.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inline, vec!["!!", "17"]);
+        assert!(
+            !tokens.iter().any(|t| matches!(t, KfxToken::StartSpan(_))),
+            "tcy must not fall back to a style_event span"
+        );
+    }
+
+    /// A tate-chu-yoko span inside a link (a TOC's `<a><span class="tcy">!!</span>話</a>`)
+    /// is an inline element under the link's style_event, as Kindle's own
+    /// conversions carry it, never folded into the link's style_event.
+    #[test]
+    fn tcy_span_inside_link_emits_inline_element_under_link_span() {
+        let mut chapter = Chapter::new();
+        let mut vertical = crate::style::ComputedStyle::default();
+        vertical.writing_mode = crate::style::WritingMode::VerticalRl;
+        let vertical_id = chapter.styles.intern(vertical.clone());
+        let mut p = Node::new(Role::Paragraph);
+        p.style = vertical_id;
+        let p = chapter.alloc_node(p);
+        chapter.append_child(chapter.root(), p);
+
+        let mut link = Node::new(Role::Link);
+        link.style = vertical_id;
+        let link = chapter.alloc_node(link);
+        chapter.append_child(p, link);
+        chapter.semantics.set_href(link, "#c1");
+
+        let mut tcy = vertical;
+        tcy.text_combine_upright = crate::style::TextCombineUpright::All;
+        let tcy_id = chapter.styles.intern(tcy);
+        let mut span = Node::new(Role::Inline);
+        span.style = tcy_id;
+        let span = chapter.alloc_node(span);
+        chapter.append_child(link, span);
+        let digit = chapter.append_text("!!");
+        let digit = chapter.alloc_node(Node::text(digit));
+        chapter.append_child(span, digit);
+        let rest = chapter.append_text("話");
+        let rest = chapter.alloc_node(Node::text(rest));
+        chapter.append_child(link, rest);
+
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.content_language = "ja".to_string();
+        let tokens: Vec<KfxToken> = ir_to_tokens(&chapter, &mut ctx).iter().cloned().collect();
+
+        let at = tokens
+            .iter()
+            .position(|t| matches!(t, KfxToken::InlineElement(e) if e.text == "!!"))
+            .expect("the tcy run is an inline element");
+        assert!(
+            matches!(&tokens[at - 1], KfxToken::StartSpan(s) if s.role == Role::Link),
+            "a link span opens over the tcy element, got {:?}",
+            tokens[at - 1]
+        );
+        assert!(matches!(tokens[at + 1], KfxToken::EndSpan));
     }
 
     #[test]
