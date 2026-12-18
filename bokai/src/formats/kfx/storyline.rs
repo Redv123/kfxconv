@@ -3493,21 +3493,35 @@ impl IonBuilder {
             }
 
             // Re-emit the source's word segmentation where it matches the span
-            // (or the span excluding trailing newlines); otherwise, for Japanese
-            // content, derive IPADIC word boundaries.
+            // (or the span excluding trailing newlines and trailing inline
+            // elements); otherwise, for Japanese content, derive IPADIC word
+            // boundaries.
             let span = self.accumulated_char_count as i64;
-            let trailing_ws = if !self.accumulated_text.is_empty() {
-                let trimmed = self
-                    .accumulated_text
-                    .trim_end_matches([' ', '\t', '\n', '\r']);
-                self.accumulated_text[trimmed.len()..].chars().count() as i64
-            } else if let Some(IonValue::String(last)) = self.inline_runs.last() {
-                let trimmed = last.trim_end_matches([' ', '\t', '\n', '\r']);
-                last[trimmed.len()..].chars().count() as i64
-            } else {
-                0
-            };
-            let trimmed_span = span - trailing_ws;
+            let mut trailing_skipped: i64 = 0;
+            let trailing_runs = self
+                .inline_runs
+                .iter()
+                .map(|v| match v {
+                    IonValue::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .chain(
+                    (!self.accumulated_text.is_empty())
+                        .then_some(Some(self.accumulated_text.as_str())),
+                );
+            for run in trailing_runs.rev() {
+                match run {
+                    Some(text) => {
+                        let trimmed = text.trim_end_matches(['\n', '\r']);
+                        trailing_skipped += text[trimmed.len()..].chars().count() as i64;
+                        if !trimmed.is_empty() {
+                            break;
+                        }
+                    }
+                    None => trailing_skipped += 1,
+                }
+            }
+            let trimmed_span = span - trailing_skipped;
 
             let boundaries = if valid_word_boundaries(&self.word_boundaries, span, trimmed_span) {
                 Some(std::mem::take(&mut self.word_boundaries))
@@ -3752,9 +3766,7 @@ mod tests {
         let tokens = ir_to_tokens(&chapter, &mut ctx);
 
         assert!(
-            !tokens
-                .iter()
-                .any(|t| matches!(t, KfxToken::InlineElement(_))),
+            !tokens.iter().any(|t| matches!(t, KfxToken::InlineElement(_))),
             "punctuation tcy should emit inline text rather than atomic box"
         );
         let texts: Vec<&str> = tokens
@@ -3797,6 +3809,9 @@ mod tests {
 
     fn first_word_boundaries(v: &IonValue) -> Option<Vec<i64>> {
         fn find(v: &IonValue, out: &mut Option<Vec<i64>>) {
+            if out.is_some() {
+                return;
+            }
             match v.unwrap_annotated() {
                 IonValue::Struct(fields) => {
                     for (k, val) in fields {
@@ -3804,11 +3819,22 @@ mod tests {
                             && let Some(items) = val.as_list()
                         {
                             *out = Some(items.iter().filter_map(|i| i.as_int()).collect());
+                            return;
                         }
                         find(val, out);
+                        if out.is_some() {
+                            return;
+                        }
                     }
                 }
-                IonValue::List(items) => items.iter().for_each(|i| find(i, out)),
+                IonValue::List(items) => {
+                    for item in items {
+                        find(item, out);
+                        if out.is_some() {
+                            return;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -3874,6 +3900,35 @@ mod tests {
             .expect("stale Japanese boundaries should fall back to IPADIC");
         assert_eq!(list.iter().sum::<i64>(), 5);
         assert_ne!(list, vec![0, 99]);
+    }
+
+    #[cfg(feature = "ja-segment")]
+    #[test]
+    fn japanese_word_boundaries_kept_when_ending_with_inline_element() {
+        let emit_with_tail = |trailing_newline: bool| -> Option<Vec<i64>> {
+            let mut stream = TokenStream::new();
+            stream.start_element(Role::Paragraph);
+            stream.text("私は");
+            stream.push(KfxToken::InlineElement(InlineElement {
+                text: "12".to_string(),
+                style_symbol: 0,
+            }));
+            if trailing_newline {
+                stream.text("\n");
+            }
+            stream.end_element();
+
+            let mut ctx = ExportContext::new();
+            ctx.content_language = "ja".to_string();
+            let ion = tokens_to_ion(&stream, &mut ctx);
+            first_word_boundaries(&ion)
+        };
+
+        for trailing_newline in [false, true] {
+            let list = emit_with_tail(trailing_newline)
+                .expect("trailing inline element must not drop paragraph word_boundary_list");
+            assert_eq!(list, vec![0, 1, 0, 1]);
+        }
     }
 
     #[test]
