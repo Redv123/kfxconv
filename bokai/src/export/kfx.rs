@@ -576,7 +576,7 @@ fn build_kfx_container(
     let symtab_ion = build_symbol_table_ion(local_syms);
 
     // Build format capabilities ION
-    let format_caps_ion = build_format_capabilities_ion();
+    let format_caps_ion = build_format_capabilities_ion(&fragments);
 
     // Serialize fragments to entities
     let entities = serialize_fragments(&fragments, ctx.symbols.local_symbols())?;
@@ -2458,20 +2458,30 @@ fn build_symbol_table_ion(local_symbols: &[String]) -> Vec<u8> {
     writer.into_bytes()
 }
 
-/// Build format capabilities ION.
-fn build_format_capabilities_ion() -> Vec<u8> {
-    let caps = IonValue::Struct(vec![
-        (
-            KfxSymbol::Namespace as u64,
-            IonValue::String("yj".to_string()),
-        ),
-        (KfxSymbol::MajorVersion as u64, IonValue::Int(1)),
-        (KfxSymbol::MinorVersion as u64, IonValue::Int(0)),
-        (KfxSymbol::Features as u64, IonValue::List(vec![])),
-    ]);
-
-    // Annotate with $593 (format_capabilities)
-    serialize_annotated_ion(KfxSymbol::FormatCapabilities as u64, &caps)
+/// Build format capabilities ION ($593).
+///
+/// The shape Amazon's tooling writes, in store books and Kindle Previewer
+/// output alike: a LIST of `{$492: <capability key>, version: <int>}` structs,
+/// which readers walk with per-entry key lookups. `kfxgen.textBlock 1` says the
+/// text lives in $145 content fragments, so a book with none (image-only)
+/// declares nothing. The flat $264/$265 position maps this exporter writes
+/// carry no eid offsets, so neither `kfxgen.positionMaps` nor
+/// `kfxgen.pidMapWithOffset` applies.
+fn build_format_capabilities_ion(fragments: &[KfxFragment]) -> Vec<u8> {
+    let has_text_content = fragments
+        .iter()
+        .any(|f| f.ftype == KfxSymbol::Content as u64);
+    let mut caps = Vec::new();
+    if has_text_content {
+        caps.push(IonValue::Struct(vec![
+            (
+                KfxSymbol::Key as u64,
+                IonValue::String("kfxgen.textBlock".to_string()),
+            ),
+            (KfxSymbol::Version as u64, IonValue::Int(1)),
+        ]));
+    }
+    serialize_annotated_ion(KfxSymbol::FormatCapabilities as u64, &IonValue::List(caps))
 }
 
 /// Build an external_resource fragment ($164) - metadata about a resource.
@@ -3924,7 +3934,7 @@ fn image_fxl_to_kfx(
 
     // ---- Serialize ----
     let symtab_ion = build_symbol_table_ion(ctx.symbols.local_symbols());
-    let format_caps_ion = build_format_capabilities_ion();
+    let format_caps_ion = build_format_capabilities_ion(&fragments);
     let entities = serialize_fragments(&fragments, ctx.symbols.local_symbols())?;
     on_progress("finalize", 1, 1, "Finalizing");
     Ok(serialize_container(
@@ -5148,7 +5158,7 @@ pub fn pdf_to_kfx(
 
     // ---- Serialize ----
     let symtab_ion = build_symbol_table_ion(ctx.symbols.local_symbols());
-    let format_caps_ion = build_format_capabilities_ion();
+    let format_caps_ion = build_format_capabilities_ion(&fragments);
     let entities = serialize_fragments(&fragments, ctx.symbols.local_symbols())?;
     Ok(serialize_container(
         &container_id,
@@ -6324,11 +6334,44 @@ mod tests {
         assert_eq!(&ion[..4], &[0xe0, 0x01, 0x00, 0xea]);
     }
 
-    #[test]
-    fn test_build_format_capabilities_ion() {
-        let ion = build_format_capabilities_ion();
+    /// Decode a `build_format_capabilities_ion` result to its unannotated value.
+    fn decode_format_caps(ion: &[u8]) -> IonValue {
+        use crate::formats::kfx::ion::IonParser;
+        match IonParser::new(ion)
+            .parse()
+            .expect("format capabilities parse")
+        {
+            IonValue::Annotated(ann, inner) => {
+                assert_eq!(ann, vec![KfxSymbol::FormatCapabilities as u64]);
+                *inner
+            }
+            other => panic!("format capabilities not annotated: {other:?}"),
+        }
+    }
 
-        assert_eq!(&ion[..4], &[0xe0, 0x01, 0x00, 0xea]);
+    #[test]
+    fn format_capabilities_are_a_list_of_key_version_structs() {
+        // Store books and Kindle Previewer output alike: a list of
+        // {$492: key, version: n}, never a {namespace, major, minor} struct.
+        let content = KfxFragment::new(KfxSymbol::Content, "content_c0", IonValue::Null);
+        let caps = decode_format_caps(&build_format_capabilities_ion(&[content]));
+        let list = caps.as_list().expect("format capabilities must be a list");
+        assert_eq!(list.len(), 1);
+        let entry = list[0].as_struct().expect("entry struct");
+        assert_eq!(
+            get_field(entry, KfxSymbol::Key as u64).and_then(|v| v.as_string()),
+            Some("kfxgen.textBlock")
+        );
+        assert!(matches!(
+            get_field(entry, KfxSymbol::Version as u64),
+            Some(IonValue::Int(1))
+        ));
+    }
+
+    #[test]
+    fn format_capabilities_skip_text_block_without_content() {
+        let caps = decode_format_caps(&build_format_capabilities_ion(&[]));
+        assert_eq!(caps.as_list().map(<[IonValue]>::len), Some(0));
     }
 
     #[test]
