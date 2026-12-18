@@ -2108,8 +2108,16 @@ fn walk_node_for_export(
     let class_hint = chapter.semantics.class(node_id);
     // `spans`: a cell's span, carried in its style.
     let spans = cell_span_properties(chapter, node_id);
-    let style_symbol =
-        ctx.register_style_id_with_extras(node.style, &chapter.styles, class_hint, &spans);
+    // Lists shed their authored start-edge indent: the Kindle renderer supplies
+    // its own list gutter, so keeping margin/padding would double the indent.
+    let strip_list_indent = matches!(node.role, Role::UnorderedList | Role::OrderedList);
+    let style_symbol = ctx.register_style_id_with_options(
+        node.style,
+        &chapter.styles,
+        class_hint,
+        &spans,
+        strip_list_indent,
+    );
     elem.style_symbol = Some(style_symbol);
 
     // `needs_container_wrapper`: a bordered element other than a `Role::Rule`,
@@ -2928,9 +2936,13 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ctx.record_heading_with_id(level, outer_id);
                     }
 
-                    // Add list_style for ordered lists
+                    // Add list_style for ordered lists and list_style_position: outside for all lists
                     if elem.role == Role::OrderedList {
                         outer_fields.push((sym!(ListStyle), IonValue::Symbol(sym!(Numeric))));
+                    }
+                    if matches!(elem.role, Role::UnorderedList | Role::OrderedList) {
+                        outer_fields
+                            .push((sym!(ListStylePosition), IonValue::Symbol(sym!(Outside))));
                     }
 
                     // Add layout_hints
@@ -3092,9 +3104,12 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ctx.record_heading_with_id(level, container_id);
                     }
 
-                    // Add list_style for ordered lists
+                    // Add list_style for ordered lists and list_style_position: outside for all lists
                     if elem.role == Role::OrderedList {
                         fields.push((sym!(ListStyle), IonValue::Symbol(sym!(Numeric))));
+                    }
+                    if matches!(elem.role, Role::UnorderedList | Role::OrderedList) {
+                        fields.push((sym!(ListStylePosition), IonValue::Symbol(sym!(Outside))));
                     }
 
                     // Add layout_hints based on element role and semantics
@@ -6097,5 +6112,71 @@ mod tests {
         ] {
             assert_eq!(role_of(marker), Role::UnorderedList, "{marker:?}");
         }
+    }
+
+    #[test]
+    fn list_strips_authored_start_indent_and_marks_outside() {
+        use crate::style::{ComputedStyle, Length, WritingMode};
+
+        // Horizontal list strips margin-left & padding-left, keeps vertical margins.
+        let mut h_chap = Chapter::new();
+        let mut h_style = ComputedStyle::default();
+        h_style.margin_left = Length::Px(32.0);
+        h_style.padding_left = Length::Px(16.0);
+        h_style.margin_top = Length::Em(1.0);
+        let h_sid = h_chap.styles.intern(h_style);
+        let mut ul = Node::new(Role::UnorderedList);
+        ul.style = h_sid;
+        let ul_id = h_chap.alloc_node(ul);
+        h_chap.append_child(h_chap.root(), ul_id);
+
+        let mut h_ctx = ExportContext::new();
+        let h_ion = build_storyline_ion(&h_chap, &mut h_ctx);
+        let items = h_ion.as_list().expect("root content_list");
+        let fields = items[0].as_struct().expect("ul struct");
+        assert!(
+            fields.iter().any(|(k, v)| {
+                *k == KfxSymbol::ListStylePosition as u64
+                    && v.as_symbol() == Some(KfxSymbol::Outside as u64)
+            }),
+            "list must emit list_style_position: outside"
+        );
+        let sym = fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::Style as u64)
+            .and_then(|(_, v)| v.as_symbol())
+            .expect("style symbol");
+        let kfx_style = h_ctx.style_registry.style_by_symbol(sym).expect("style");
+        assert!(kfx_style.get(KfxSymbol::MarginLeft).is_none());
+        assert!(kfx_style.get(KfxSymbol::PaddingLeft).is_none());
+        assert!(kfx_style.get(KfxSymbol::MarginTop).is_some());
+
+        // Vertical-rl list strips margin-top & padding-top, keeps horizontal block margins.
+        let mut v_chap = Chapter::new();
+        let mut v_style = ComputedStyle::default();
+        v_style.writing_mode = WritingMode::VerticalRl;
+        v_style.margin_top = Length::Px(32.0);
+        v_style.padding_top = Length::Px(16.0);
+        v_style.margin_right = Length::Em(1.0);
+        let v_sid = v_chap.styles.intern(v_style);
+        let mut ol = Node::new(Role::OrderedList);
+        ol.style = v_sid;
+        let ol_id = v_chap.alloc_node(ol);
+        v_chap.append_child(v_chap.root(), ol_id);
+
+        let mut v_ctx = ExportContext::new();
+        v_ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        let v_ion = build_storyline_ion(&v_chap, &mut v_ctx);
+        let v_items = v_ion.as_list().expect("root content_list");
+        let v_fields = v_items[0].as_struct().expect("ol struct");
+        let v_sym = v_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::Style as u64)
+            .and_then(|(_, v)| v.as_symbol())
+            .expect("style symbol");
+        let v_kfx_style = v_ctx.style_registry.style_by_symbol(v_sym).expect("style");
+        assert!(v_kfx_style.get(KfxSymbol::MarginTop).is_none());
+        assert!(v_kfx_style.get(KfxSymbol::PaddingTop).is_none());
+        assert!(v_kfx_style.get(KfxSymbol::MarginRight).is_some());
     }
 }

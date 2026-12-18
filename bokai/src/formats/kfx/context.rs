@@ -1171,13 +1171,49 @@ impl ExportContext {
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
     ) -> u64 {
-        if extras.is_empty() {
+        self.register_style_id_with_options(style_id, style_pool, class_hint, extras, false)
+    }
+
+    /// Register an IR style with optional extra KFX properties and optional
+    /// list-indent stripping (the Kindle renderer supplies its own list gutter,
+    /// so authored start-edge margin/padding would double the indent).
+    pub fn register_style_id_with_options(
+        &mut self,
+        style_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+        extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
+        strip_list_indent: bool,
+    ) -> u64 {
+        if extras.is_empty() && !strip_list_indent {
             return self.register_style_id_with_hint(style_id, style_pool, class_hint);
         }
-        let mut kfx_style = match style_pool.get(style_id) {
-            Some(ir_style) => self.build_ir_style(ir_style),
-            None => crate::formats::kfx::style_registry::ComputedStyle::new(),
+        let Some(ir_style) = style_pool.get(style_id) else {
+            if extras.is_empty() {
+                return self.cite_default_style();
+            }
+            let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::new();
+            for (symbol, value) in extras {
+                kfx_style.set(*symbol, value.clone());
+            }
+            return self
+                .style_registry
+                .register_with_hint(kfx_style, class_hint, &mut self.symbols);
         };
+        let mut kfx_style = self.build_ir_style(ir_style);
+        if strip_list_indent {
+            match self.rendered_writing_mode(ir_style.writing_mode) {
+                crate::style::WritingMode::VerticalRl
+                | crate::style::WritingMode::VerticalLr => {
+                    kfx_style.unset(KfxSymbol::MarginTop);
+                    kfx_style.unset(KfxSymbol::PaddingTop);
+                }
+                crate::style::WritingMode::HorizontalTb => {
+                    kfx_style.unset(KfxSymbol::MarginLeft);
+                    kfx_style.unset(KfxSymbol::PaddingLeft);
+                }
+            }
+        }
         for (symbol, value) in extras {
             kfx_style.set(*symbol, value.clone());
         }

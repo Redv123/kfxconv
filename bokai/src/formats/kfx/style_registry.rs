@@ -308,6 +308,14 @@ impl StyleRegistry {
         self.styles.is_empty()
     }
 
+    /// Look up a registered style by its name symbol.
+    pub fn style_by_symbol(&self, name_symbol: u64) -> Option<&ComputedStyle> {
+        self.styles
+            .values()
+            .find(|(_, sym, _, _, _)| *sym == name_symbol)
+            .map(|(_, _, _, style, _)| style)
+    }
+
     /// Drain all styles into `(style_name, IonValue)` pairs. `style_name` is
     /// the symbol attached to the style: a source class name or `s<N>`.
     pub fn drain_to_ion(&mut self, language: &str) -> Vec<(String, IonValue)> {
