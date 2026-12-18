@@ -1216,11 +1216,13 @@ impl ExportContext {
             class_hint,
             extras,
             false,
+            crate::formats::kfx::collapse::MarginAdjust::default(),
         )
     }
 
     /// Register an IR style with parent diffing, optional extra KFX properties,
-    /// and optional list-indent stripping.
+    /// optional list-indent stripping, and static block-margin overrides.
+    #[allow(clippy::too_many_arguments)]
     pub fn register_style_id_with_options(
         &mut self,
         style_id: StyleId,
@@ -1229,18 +1231,55 @@ impl ExportContext {
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
         strip_list_indent: bool,
+        adjust: crate::formats::kfx::collapse::MarginAdjust,
     ) -> u64 {
-        if extras.is_empty() && !strip_list_indent {
+        if extras.is_empty() && !strip_list_indent && adjust.is_identity() {
             return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
         }
         let mut kfx_style = self
             .build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, false)
             .unwrap_or_default();
-        if strip_list_indent {
-            let wm = style_pool
+        let wm = style_pool
+            .get(style_id)
+            .map(|s| self.rendered_writing_mode(s.writing_mode))
+            .unwrap_or_else(|| self.ir_style_baseline_writing_mode());
+        if !adjust.is_identity() {
+            let (start_sym, end_sym) = match wm {
+                crate::style::WritingMode::HorizontalTb => {
+                    (KfxSymbol::MarginTop, KfxSymbol::MarginBottom)
+                }
+                crate::style::WritingMode::VerticalRl => {
+                    (KfxSymbol::MarginRight, KfxSymbol::MarginLeft)
+                }
+                crate::style::WritingMode::VerticalLr => {
+                    (KfxSymbol::MarginLeft, KfxSymbol::MarginRight)
+                }
+            };
+            let abs_font = style_pool
                 .get(style_id)
-                .map(|s| self.rendered_writing_mode(s.writing_mode))
-                .unwrap_or_else(|| self.ir_style_baseline_writing_mode());
+                .map(crate::formats::kfx::collapse::font_size_abs_em)
+                .unwrap_or(1.0);
+            for (sym, opt) in [
+                (start_sym, adjust.start_abs_em),
+                (end_sym, adjust.end_abs_em),
+            ] {
+                if let Some(v) = opt {
+                    if v == 0.0 {
+                        kfx_style.unset(sym);
+                    } else {
+                        let em = ((v / abs_font) as f64 * 1e5).round() / 1e5;
+                        kfx_style.set(
+                            sym,
+                            crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                                value: em,
+                                unit: KfxSymbol::Em,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if strip_list_indent {
             match wm {
                 crate::style::WritingMode::VerticalRl
                 | crate::style::WritingMode::VerticalLr => {

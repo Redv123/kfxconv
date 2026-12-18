@@ -1,0 +1,564 @@
+//! Static block-margin collapsing for KFX export.
+//!
+//! The Kindle renderer does not collapse adjoining block margins the way CSS
+//! engines do. Without this pre-pass, adjacent blocks carrying `margin: 1em 0`
+//! (horizontal) or `margin: 0 1em` (vertical-rl) render with double gaps.
+//!
+//! The pass follows CSS adjoining-margin rules along the element's
+//! block-progression axis (`top`/`bottom` for `horizontal-tb`, `right`/`left`
+//! for `vertical-rl`, `left`/`right` for `vertical-lr`), resolving magnitudes
+//! in root-relative `em` and stopping at borders, padding, inline content, or
+//! writing-mode axis boundaries.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::model::{Chapter, NodeId, Role};
+use crate::style::{BorderStyle, ComputedStyle, Display, Float, Length, WritingMode};
+
+/// Margin override for one node along its block-progression axis, in absolute
+/// em (multiples of the 16px root size). `Some(0.0)` removes the margin;
+/// `None` leaves the authored value intact.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MarginAdjust {
+    pub start_abs_em: Option<f32>,
+    pub end_abs_em: Option<f32>,
+}
+
+impl MarginAdjust {
+    pub fn is_identity(&self) -> bool {
+        self.start_abs_em.is_none() && self.end_abs_em.is_none()
+    }
+}
+
+/// Per-node margin overrides produced by [`compute_margin_collapse`].
+pub type MarginAdjustMap = HashMap<NodeId, MarginAdjust>;
+
+/// Which block-axis edge of a node participates in an adjoining set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Start,
+    End,
+}
+
+struct Collapser<'a> {
+    chapter: &'a Chapter,
+    baseline_wm: WritingMode,
+    doc_wm: WritingMode,
+    map: MarginAdjustMap,
+    /// Margins already consumed by a collapse (never touched twice).
+    done: HashSet<(NodeId, u8)>,
+}
+
+/// Compute static block-margin collapse overrides for a chapter.
+pub fn compute_margin_collapse(
+    chapter: &Chapter,
+    baseline_wm: WritingMode,
+    doc_wm: WritingMode,
+) -> MarginAdjustMap {
+    let mut c = Collapser {
+        chapter,
+        baseline_wm,
+        doc_wm,
+        map: MarginAdjustMap::new(),
+        done: HashSet::new(),
+    };
+    c.process_container(chapter.root());
+    c.map.retain(|_, adj| !adj.is_identity());
+    c.map
+}
+
+/// Resolve a style's `font_size` into a multiple of the 16px root default.
+pub(crate) fn font_size_abs_em(style: &ComputedStyle) -> f32 {
+    match style.font_size {
+        Length::Px(px) if px > 0.0 => px / 16.0,
+        Length::Rem(r) | Length::Em(r) if r > 0.0 => r,
+        Length::Percent(p) if p > 0.0 => p / 100.0,
+        _ => 1.0,
+    }
+}
+
+impl<'a> Collapser<'a> {
+    fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
+        let node = self.chapter.node(id)?;
+        self.chapter.styles.get(node.style)
+    }
+
+    fn rendered_wm(&self, id: NodeId) -> WritingMode {
+        let authored = self
+            .style(id)
+            .map_or(self.baseline_wm, |s| s.writing_mode);
+        if authored == self.baseline_wm {
+            self.doc_wm
+        } else {
+            authored
+        }
+    }
+
+    fn mark(&mut self, id: NodeId, side: Side) {
+        self.done.insert((id, side as u8));
+    }
+
+    fn is_done(&self, id: NodeId, side: Side) -> bool {
+        self.done.contains(&(id, side as u8))
+    }
+
+    /// The resolvable absolute margin (root-em) on the node's block-axis `side`,
+    /// `None` when the margin is `auto` or the style is missing.
+    fn abs_margin(&self, id: NodeId, side: Side) -> Option<f32> {
+        let style = self.style(id)?;
+        let len = match (style.writing_mode, side) {
+            (WritingMode::HorizontalTb, Side::Start) => style.margin_top,
+            (WritingMode::HorizontalTb, Side::End) => style.margin_bottom,
+            (WritingMode::VerticalRl, Side::Start) => style.margin_right,
+            (WritingMode::VerticalRl, Side::End) => style.margin_left,
+            (WritingMode::VerticalLr, Side::Start) => style.margin_left,
+            (WritingMode::VerticalLr, Side::End) => style.margin_right,
+        };
+        let abs = font_size_abs_em(style);
+        match len {
+            Length::Auto => None,
+            Length::Em(x) => Some(x * abs),
+            Length::Rem(x) => Some(x),
+            Length::Px(x) => Some(x / 16.0),
+            Length::Percent(p) => Some(p / 100.0 * 32.0),
+        }
+    }
+
+    /// Whether a node participates in block flow at all.
+    fn is_flow_block(&self, id: NodeId) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        let block = matches!(
+            node.role,
+            Role::Paragraph
+                | Role::Heading(_)
+                | Role::Container
+                | Role::BlockQuote
+                | Role::OrderedList
+                | Role::UnorderedList
+                | Role::ListItem
+                | Role::Table
+                | Role::Image
+                | Role::Figure
+                | Role::Sidebar
+                | Role::Footnote
+                | Role::DefinitionList
+                | Role::DefinitionTerm
+                | Role::DefinitionDescription
+                | Role::CodeBlock
+                | Role::Caption
+                | Role::Rule
+        );
+        if !block {
+            return false;
+        }
+        match self.style(id) {
+            Some(s) => s.display != Display::None && s.float == Float::None,
+            None => true,
+        }
+    }
+
+    /// Inline flow with visible content breaks margin adjacency. Empty
+    /// inline anchors (`<a id="..."/>`) render nothing and do not break it.
+    fn is_blocking_inline(&self, id: NodeId) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        match node.role {
+            Role::Text => !self.chapter.text(node.text).trim().is_empty(),
+            Role::Break => true,
+            Role::Link | Role::Inline => self.has_visible_content(id),
+            _ => false,
+        }
+    }
+
+    /// An empty plain block: no visible content at all. Its margins vanish.
+    fn is_empty_block(&self, id: NodeId) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        matches!(
+            node.role,
+            Role::Paragraph | Role::Container | Role::Heading(_) | Role::BlockQuote
+        ) && !self.has_visible_content(id)
+    }
+
+    /// Whether the subtree renders anything visible.
+    fn has_visible_content(&self, id: NodeId) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        match node.role {
+            Role::Break | Role::Image | Role::Rule | Role::Table => return true,
+            Role::Text => return !self.chapter.text(node.text).trim().is_empty(),
+            _ => {}
+        }
+        if !self.chapter.text(node.text).trim().is_empty() {
+            return true;
+        }
+        self.chapter
+            .children(id)
+            .any(|c| self.has_visible_content(c))
+    }
+
+    /// Whether collapsing may reach from `id` into its first/last child's
+    /// margins: plain grouping containers only, without an intervening barrier,
+    /// own text, or writing-mode axis change.
+    fn extends_into_children(&self, id: NodeId, side: Side) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        let grouping = matches!(
+            node.role,
+            Role::Container
+                | Role::BlockQuote
+                | Role::Figure
+                | Role::Sidebar
+                | Role::Footnote
+                | Role::DefinitionList
+                | Role::OrderedList
+                | Role::UnorderedList
+                | Role::ListItem
+                | Role::DefinitionDescription
+        );
+        if !grouping || !self.chapter.text(node.text).is_empty() {
+            return false;
+        }
+        let Some(style) = self.style(id) else {
+            return true;
+        };
+        let (border_style, border_width, padding) = match (style.writing_mode, side) {
+            (WritingMode::HorizontalTb, Side::Start) => (
+                style.border_style_top,
+                style.border_width_top,
+                style.padding_top,
+            ),
+            (WritingMode::HorizontalTb, Side::End) => (
+                style.border_style_bottom,
+                style.border_width_bottom,
+                style.padding_bottom,
+            ),
+            (WritingMode::VerticalRl, Side::Start) => (
+                style.border_style_right,
+                style.border_width_right,
+                style.padding_right,
+            ),
+            (WritingMode::VerticalRl, Side::End) => (
+                style.border_style_left,
+                style.border_width_left,
+                style.padding_left,
+            ),
+            (WritingMode::VerticalLr, Side::Start) => (
+                style.border_style_left,
+                style.border_width_left,
+                style.padding_left,
+            ),
+            (WritingMode::VerticalLr, Side::End) => (
+                style.border_style_right,
+                style.border_width_right,
+                style.padding_right,
+            ),
+        };
+        let has_border =
+            border_style != BorderStyle::None && !matches!(border_width, Length::Auto | Length::Px(0.0));
+        let has_padding = !matches!(padding, Length::Auto | Length::Px(0.0));
+        !(has_border || has_padding)
+    }
+
+    /// Chain of adjoining margins entering `id` from `side`.
+    fn margin_chain(&self, id: NodeId, side: Side, out: &mut Vec<NodeId>) {
+        out.push(id);
+        if !self.extends_into_children(id, side) {
+            return;
+        }
+        let flow = self.flow_children(id);
+        let next = match side {
+            Side::Start => flow.first(),
+            Side::End => flow.last(),
+        };
+        let kids: Vec<NodeId> = self.chapter.children(id).collect();
+        let edge_clear = match (side, next) {
+            (_, None) => false,
+            (Side::Start, Some(&f)) => kids
+                .iter()
+                .take_while(|&&k| k != f)
+                .all(|&k| !self.is_blocking_inline(k)),
+            (Side::End, Some(&l)) => kids
+                .iter()
+                .skip_while(|&&k| k != l)
+                .skip(1)
+                .all(|&k| !self.is_blocking_inline(k)),
+        };
+        if let Some(&child) = next
+            && edge_clear
+            && self.rendered_wm(child) == self.rendered_wm(id)
+        {
+            self.margin_chain(child, side, out);
+        }
+    }
+
+    fn flow_children(&self, id: NodeId) -> Vec<NodeId> {
+        self.chapter
+            .children(id)
+            .filter(|&c| self.is_flow_block(c))
+            .collect()
+    }
+
+    /// CSS adjoining-margin value: largest positive plus smallest negative.
+    fn collapse_value(&self, set: &[(NodeId, Side)]) -> f32 {
+        let mut max_pos = 0.0f32;
+        let mut min_neg = 0.0f32;
+        for &(id, side) in set {
+            if let Some(v) = self.abs_margin(id, side) {
+                if v > max_pos {
+                    max_pos = v;
+                }
+                if v < min_neg {
+                    min_neg = v;
+                }
+            }
+        }
+        max_pos + min_neg
+    }
+
+    fn zero(&mut self, id: NodeId, side: Side) {
+        if self.is_done(id, side) {
+            return;
+        }
+        self.mark(id, side);
+        if self.abs_margin(id, side).is_some_and(|v| v != 0.0) {
+            let adj = self.map.entry(id).or_default();
+            match side {
+                Side::Start => adj.start_abs_em = Some(0.0),
+                Side::End => adj.end_abs_em = Some(0.0),
+            }
+        }
+    }
+
+    fn assign(&mut self, id: NodeId, side: Side, value: f32) {
+        if self.is_done(id, side) {
+            return;
+        }
+        self.mark(id, side);
+        let authored = self.abs_margin(id, side).unwrap_or(0.0);
+        if (authored - value).abs() > 1e-4 {
+            let adj = self.map.entry(id).or_default();
+            match side {
+                Side::Start => adj.start_abs_em = Some(value),
+                Side::End => adj.end_abs_em = Some(value),
+            }
+        }
+    }
+
+    fn collapse_set(&mut self, set: Vec<(NodeId, Side)>, carrier: (NodeId, Side)) {
+        if set.iter().any(|&(id, side)| self.is_done(id, side)) {
+            return;
+        }
+        let value = self.collapse_value(&set);
+        for &(id, side) in &set {
+            if (id, side) != carrier {
+                self.zero(id, side);
+            }
+        }
+        self.assign(carrier.0, carrier.1, value);
+    }
+
+    fn process_container(&mut self, id: NodeId) {
+        let Some(node) = self.chapter.node(id) else {
+            return;
+        };
+        if matches!(node.role, Role::Image | Role::Rule) {
+            return;
+        }
+
+        let kids: Vec<NodeId> = self.chapter.children(id).collect();
+        let has_blocks = kids.iter().any(|&k| self.is_flow_block(k));
+        if has_blocks {
+            let mut pending: Vec<(NodeId, Side)> = Vec::new();
+            let mut pending_wm: Option<WritingMode> = None;
+            let mut first_at_level = true;
+
+            for &child in &kids {
+                if self.is_blocking_inline(child) {
+                    self.flush_pending(&mut pending);
+                    pending_wm = None;
+                    first_at_level = true;
+                    continue;
+                }
+                if !self.is_flow_block(child) {
+                    continue;
+                }
+                if self.is_empty_block(child) {
+                    self.zero(child, Side::Start);
+                    self.zero(child, Side::End);
+                    continue;
+                }
+
+                let child_wm = self.rendered_wm(child);
+                if pending_wm.is_some_and(|wm| wm != child_wm) {
+                    self.flush_pending(&mut pending);
+                    first_at_level = true;
+                }
+
+                let mut leading = Vec::new();
+                self.margin_chain(child, Side::Start, &mut leading);
+                if !pending.is_empty() {
+                    let mut set = std::mem::take(&mut pending);
+                    set.extend(leading.iter().map(|&n| (n, Side::Start)));
+                    self.collapse_set(set, (child, Side::Start));
+                } else if first_at_level && leading.len() > 1 {
+                    let set: Vec<_> = leading.iter().map(|&n| (n, Side::Start)).collect();
+                    self.collapse_set(set, (child, Side::Start));
+                }
+                first_at_level = false;
+
+                let mut trailing = Vec::new();
+                self.margin_chain(child, Side::End, &mut trailing);
+                pending = trailing.into_iter().map(|n| (n, Side::End)).collect();
+                pending_wm = Some(child_wm);
+            }
+            self.flush_pending(&mut pending);
+        }
+
+        for &child in &kids {
+            self.process_container(child);
+        }
+    }
+
+    fn flush_pending(&mut self, pending: &mut Vec<(NodeId, Side)>) {
+        let set = std::mem::take(pending);
+        if set.len() < 2 {
+            return;
+        }
+        let carrier = set[0];
+        self.collapse_set(set, carrier);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::kfx::context::ExportContext;
+    use crate::formats::kfx::storyline::build_storyline_ion;
+    use crate::formats::kfx::style_schema::KfxValue;
+    use crate::formats::kfx::symbols::KfxSymbol;
+    use crate::model::Node;
+
+    fn add_para(chapter: &mut Chapter, parent: NodeId, style: ComputedStyle, text: &str) -> NodeId {
+        let sid = chapter.styles.intern(style);
+        let mut p = Node::new(Role::Paragraph);
+        p.style = sid;
+        let pid = chapter.alloc_node(p);
+        chapter.append_child(parent, pid);
+        let tr = chapter.append_text(text);
+        let mut tn = Node::new(Role::Text);
+        tn.text = tr;
+        let tid = chapter.alloc_node(tn);
+        chapter.append_child(pid, tid);
+        pid
+    }
+
+    #[test]
+    fn horizontal_sibling_margins_collapse_to_larger_top() {
+        let mut chapter = Chapter::new();
+        let mut s1 = ComputedStyle::default();
+        s1.margin_top = Length::Em(1.0);
+        s1.margin_bottom = Length::Em(2.0);
+        let mut s2 = ComputedStyle::default();
+        s2.margin_top = Length::Em(1.0);
+        s2.margin_bottom = Length::Em(1.0);
+
+        let root = chapter.root();
+        let p1 = add_para(&mut chapter, root, s1, "one");
+        let p2 = add_para(&mut chapter, root, s2, "two");
+
+        let map = compute_margin_collapse(&chapter, WritingMode::HorizontalTb, WritingMode::HorizontalTb);
+        assert_eq!(
+            map.get(&p1),
+            Some(&MarginAdjust {
+                start_abs_em: None,
+                end_abs_em: Some(0.0),
+            })
+        );
+        assert_eq!(
+            map.get(&p2),
+            Some(&MarginAdjust {
+                start_abs_em: Some(2.0),
+                end_abs_em: None,
+            })
+        );
+    }
+
+    #[test]
+    fn vertical_rl_sibling_margins_collapse_along_horizontal_block_axis() {
+        let mut chapter = Chapter::new();
+        let mut s1 = ComputedStyle::default();
+        s1.writing_mode = WritingMode::VerticalRl;
+        s1.margin_right = Length::Em(1.0);
+        s1.margin_left = Length::Em(2.0);
+        let mut s2 = ComputedStyle::default();
+        s2.writing_mode = WritingMode::VerticalRl;
+        s2.margin_right = Length::Em(1.0);
+        s2.margin_left = Length::Em(1.0);
+
+        let root = chapter.root();
+        let p1 = add_para(&mut chapter, root, s1, "一");
+        let p2 = add_para(&mut chapter, root, s2, "二");
+
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+        let items = ion.as_list().unwrap();
+        let style_of = |i: usize| -> u64 {
+            items[i]
+                .as_struct()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Style as u64)
+                .and_then(|(_, v)| v.as_symbol())
+                .unwrap()
+        };
+
+        let k1 = ctx.style_registry.style_by_symbol(style_of(0)).unwrap();
+        assert!(k1.get(KfxSymbol::MarginLeft).is_none());
+        assert_eq!(
+            k1.get(KfxSymbol::MarginRight),
+            Some(&KfxValue::Dimensioned {
+                value: 1.0,
+                unit: KfxSymbol::Em,
+            })
+        );
+        let k2 = ctx.style_registry.style_by_symbol(style_of(1)).unwrap();
+        assert_eq!(
+            k2.get(KfxSymbol::MarginRight),
+            Some(&KfxValue::Dimensioned {
+                value: 2.0,
+                unit: KfxSymbol::Em,
+            })
+        );
+        let _ = (p1, p2);
+    }
+
+    #[test]
+    fn padding_barrier_prevents_parent_child_collapse() {
+        let mut chapter = Chapter::new();
+        let mut div_style = ComputedStyle::default();
+        div_style.margin_top = Length::Em(1.0);
+        div_style.padding_top = Length::Px(8.0);
+        let div_sid = chapter.styles.intern(div_style);
+        let mut div = Node::new(Role::Container);
+        div.style = div_sid;
+        let div_id = chapter.alloc_node(div);
+        chapter.append_child(chapter.root(), div_id);
+
+        let mut child_style = ComputedStyle::default();
+        child_style.margin_top = Length::Em(2.0);
+        let p_id = add_para(&mut chapter, div_id, child_style, "inner");
+
+        let map = compute_margin_collapse(&chapter, WritingMode::HorizontalTb, WritingMode::HorizontalTb);
+        assert!(map.get(&div_id).is_none());
+        assert!(map.get(&p_id).is_none());
+    }
+}

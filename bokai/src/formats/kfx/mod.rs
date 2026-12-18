@@ -4,6 +4,7 @@
 
 pub mod anchor_table;
 pub mod auxiliary;
+pub(crate) mod collapse;
 pub mod container;
 pub mod container_edit;
 pub mod context;

@@ -2004,10 +2004,17 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let sch = schema();
     let mut stream = TokenStream::new();
 
+    let adjust = crate::formats::kfx::collapse::compute_margin_collapse(
+        chapter,
+        ctx.ir_style_baseline_writing_mode(),
+        ctx.ir_document_writing_mode(),
+    );
+
     walk_node_for_export(
         chapter,
         chapter.root(),
         crate::style::StyleId::DEFAULT,
+        &adjust,
         sch,
         ctx,
         &mut stream,
@@ -2022,6 +2029,7 @@ fn walk_node_for_export(
     chapter: &Chapter,
     node_id: NodeId,
     parent_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2051,13 +2059,14 @@ fn walk_node_for_export(
                     chapter,
                     child_id,
                     crate::style::StyleId::DEFAULT,
+                    adjust,
                     sch,
                     ctx,
                     stream,
                 );
                 stream.push(KfxToken::EndElement);
             } else {
-                walk_node_for_export(chapter, child_id, parent_style, sch, ctx, stream);
+                walk_node_for_export(chapter, child_id, parent_style, adjust, sch, ctx, stream);
             }
         }
         return;
@@ -2090,14 +2099,14 @@ fn walk_node_for_export(
 
     // Definition lists: group dt+dd pairs into wrapper elements
     if node.role == Role::DefinitionList {
-        emit_definition_list(chapter, node_id, parent_style, sch, ctx, stream);
+        emit_definition_list(chapter, node_id, parent_style, adjust, sch, ctx, stream);
         return;
     }
 
     // Inline elements (Link, Inline, Ruby): `emit_inline_content_flat`, its
     // style_events never overlapping, each carrying its ancestors' state.
     if node.role == Role::Link || node.role == Role::Inline || node.role == Role::Ruby {
-        emit_inline_content_flat(chapter, node_id, parent_style, sch, ctx, stream);
+        emit_inline_content_flat(chapter, node_id, parent_style, adjust, sch, ctx, stream);
         return;
     }
 
@@ -2126,6 +2135,7 @@ fn walk_node_for_export(
     // Lists shed their authored start-edge indent: the Kindle renderer supplies
     // its own list gutter, so keeping margin/padding would double the indent.
     let strip_list_indent = matches!(node.role, Role::UnorderedList | Role::OrderedList);
+    let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
     let style_symbol = ctx.register_style_id_with_options(
         node.style,
         parent_style,
@@ -2133,6 +2143,7 @@ fn walk_node_for_export(
         class_hint,
         &spans,
         strip_list_indent,
+        node_adjust,
     );
     elem.style_symbol = Some(style_symbol);
 
@@ -2257,7 +2268,7 @@ fn walk_node_for_export(
         {
             continue;
         }
-        walk_node_for_export(chapter, child, node.style, sch, ctx, stream);
+        walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
     }
 
     stream.push(KfxToken::EndElement);
@@ -2607,6 +2618,7 @@ fn combined_punctuation_char(text: &str) -> Option<&'static str> {
 fn emit_flattened_segments(
     segments: Vec<FlatSegment>,
     block_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
     chapter: &Chapter,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
@@ -2624,7 +2636,7 @@ fn emit_flattened_segments(
                 // Inline image leaf (e.g. gaiji inside `<ruby>`):
                 // `walk_node_for_export` registers its src, alt, style and
                 // resource as for a block image.
-                walk_node_for_export(chapter, node_id, block_style, sch, ctx, stream);
+                walk_node_for_export(chapter, node_id, block_style, adjust, sch, ctx, stream);
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
             FlatSegment::Text { text, state } => {
@@ -2753,6 +2765,7 @@ fn emit_definition_list(
     chapter: &Chapter,
     node_id: NodeId,
     parent_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2836,7 +2849,7 @@ fn emit_definition_list(
             stream.push(KfxToken::start_element(dt_inner));
 
             for dt_child in chapter.children(child_id) {
-                walk_node_for_export(chapter, dt_child, child.style, sch, ctx, stream);
+                walk_node_for_export(chapter, dt_child, child.style, adjust, sch, ctx, stream);
             }
 
             stream.push(KfxToken::EndElement); // end dt inner Paragraph
@@ -2846,7 +2859,7 @@ fn emit_definition_list(
             if let Some((dd_id, dd_style_id)) = dd_info {
                 // Emit dd's children directly (each is a Paragraph)
                 for dd_child in chapter.children(dd_id) {
-                    walk_node_for_export(chapter, dd_child, dd_style_id, sch, ctx, stream);
+                    walk_node_for_export(chapter, dd_child, dd_style_id, adjust, sch, ctx, stream);
                 }
 
                 i += 1; // Skip the dd, we've processed it
@@ -2856,7 +2869,7 @@ fn emit_definition_list(
             stream.push(KfxToken::EndElement);
         } else {
             // Non-dt child (orphan dd or other), emit normally
-            walk_node_for_export(chapter, child_id, node.style, sch, ctx, stream);
+            walk_node_for_export(chapter, child_id, node.style, adjust, sch, ctx, stream);
         }
 
         i += 1;
@@ -2871,6 +2884,7 @@ fn emit_inline_content_flat(
     chapter: &Chapter,
     node_id: NodeId,
     parent_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2879,7 +2893,7 @@ fn emit_inline_content_flat(
     let mut segments = Vec::new();
     flatten_inline_content(chapter, node_id, InlineState::default(), &mut segments);
 
-    emit_flattened_segments(segments, parent_style, chapter, sch, ctx, stream);
+    emit_flattened_segments(segments, parent_style, adjust, chapter, sch, ctx, stream);
 }
 
 /// Convert a `TokenStream` into the KFX Ion a storyline's `content_list`
