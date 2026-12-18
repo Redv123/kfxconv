@@ -1,6 +1,6 @@
 //! Markup common in English EPUBs reaches the KFX it exports in the shape
 //! Kindle Previewer's own conversion of the same EPUB gives it: definition
-//! lists.
+//! lists and superscript note markers.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -176,8 +176,12 @@ impl Exported {
                 .and_then(|l| l.as_list())
                 .unwrap_or_default()
             {
-                let off = field(&self.pkg, ev, "offset").and_then(|x| x.as_int()).unwrap_or(0) as usize;
-                let len = field(&self.pkg, ev, "length").and_then(|x| x.as_int()).unwrap_or(0) as usize;
+                let off = field(&self.pkg, ev, "offset")
+                    .and_then(|x| x.as_int())
+                    .unwrap_or(0) as usize;
+                let len = field(&self.pkg, ev, "length")
+                    .and_then(|x| x.as_int())
+                    .unwrap_or(0) as usize;
                 let covered: String = text.chars().skip(off).take(len).collect();
                 let style = field(&self.pkg, ev, "style")
                     .map(|s| sym(&self.pkg, s))
@@ -252,11 +256,57 @@ fn definition_list_terms_and_descriptions_stay_in_order() {
     );
     let texts = ex.texts();
     let order: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
-    let pos = |s: &str| order.iter().position(|t| *t == s).unwrap_or_else(|| panic!("{s} missing: {order:?}"));
+    let pos = |s: &str| {
+        order
+            .iter()
+            .position(|t| *t == s)
+            .unwrap_or_else(|| panic!("{s} missing: {order:?}"))
+    };
     assert!(pos("Rating:") < pos("Teen And Up"), "{order:?}");
     assert!(pos("Teen And Up") < pos("Language:"), "{order:?}");
     assert!(pos("Language:") < pos("English"), "{order:?}");
     for t in &texts {
-        assert!(!t.has_text_children, "{:?} holds nested text: {texts:?}", t.text);
+        assert!(
+            !t.has_text_children,
+            "{:?} holds nested text: {texts:?}",
+            t.text
+        );
+    }
+}
+
+/// A link inside `<sup>` stays raised: `vertical-align` is not inherited, but
+/// the link's text sits in the superscript box all the same.
+#[test]
+fn link_inside_sup_keeps_superscript() {
+    let ex = Exported::new(
+        "sup { font-size: 75%; } a { text-decoration: none; }",
+        &[
+            (
+                "ch1.xhtml",
+                r#"<p>The tide turned.<sup><a href="notes.xhtml#n1" id="r1">1</a></sup> Then it rained.<sup>2</sup></p>"#,
+            ),
+            (
+                "notes.xhtml",
+                r#"<p id="n1"><a href="ch1.xhtml#r1">1</a> A note.</p>"#,
+            ),
+        ],
+    );
+    let texts = ex.texts();
+    let para = texts
+        .iter()
+        .find(|t| t.text.starts_with("The tide"))
+        .expect("paragraph");
+    for wanted in ["1", "2"] {
+        let (_, _, style) = para
+            .events
+            .iter()
+            .find(|(covered, _, _)| covered == wanted)
+            .unwrap_or_else(|| panic!("no event over {wanted}: {:?}", para.events));
+        assert_eq!(
+            style.get("baseline_style").map(String::as_str),
+            Some("superscript"),
+            "marker {wanted}: {:?}",
+            para.events
+        );
     }
 }

@@ -1382,6 +1382,28 @@ impl ExportContext {
             .register_with_hint(kfx_style, class_hint, &mut self.symbols)
     }
 
+    /// Register an inline run's style (a link's when `is_link`) diffed against
+    /// `parent_id`, with `extras` set on top: properties an outer inline
+    /// applies to the run without the run's own style inheriting them.
+    pub fn register_inline_style_with_extras(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+        is_link: bool,
+        extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
+    ) -> u64 {
+        let mut kfx_style = self
+            .build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, is_link)
+            .unwrap_or_default();
+        for (symbol, value) in extras {
+            kfx_style.set(*symbol, value.clone());
+        }
+        self.style_registry
+            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+    }
+
     /// Register a Link element's style by StyleId, through
     /// `register_link_ir_style_with_hint`.
     pub fn register_link_style_id_with_hint(

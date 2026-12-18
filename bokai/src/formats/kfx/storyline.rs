@@ -2536,6 +2536,10 @@ struct InlineState {
     /// Ruby annotation text from a Ruby ancestor (the `<rt>` content), emitted
     /// as a `ruby_name` + `ruby_id` style_event on each base segment.
     ruby_annotation: Option<String>,
+    /// `super` or `sub` from the nearest inline (self included) that sets it.
+    /// `vertical-align` is not inherited, but text nested in a raised inline
+    /// is raised with it: `<sup><a>1</a></sup>` keeps the link superscript.
+    raised: Option<crate::style::VerticalAlign>,
 }
 
 /// True when `state` names a `noteref` `epub:type` or a `NoteRole::Reference`.
@@ -2643,6 +2647,21 @@ fn flatten_inline_content(
         // Ruby annotation: set explicitly by the Role::Ruby arm below, and
         // inherited by a nested Inline inside a Ruby down to its Text leaves.
         ruby_annotation: state.ruby_annotation.clone(),
+        raised: if node.role == Role::Inline || node.role == Role::Link {
+            chapter
+                .styles
+                .get(node.style)
+                .map(|s| s.vertical_align)
+                .filter(|va| {
+                    matches!(
+                        va,
+                        crate::style::VerticalAlign::Super | crate::style::VerticalAlign::Sub
+                    )
+                })
+                .or(state.raised)
+        } else {
+            state.raised
+        },
     };
 
     match node.role {
@@ -2874,6 +2893,32 @@ fn emit_flattened_segments(
                             block_style,
                             &chapter.styles,
                             None,
+                        ));
+                    } else if let Some(style_id) = state.style
+                        && let Some(raised) = state.raised.filter(|_| {
+                            chapter.styles.get(style_id).is_none_or(|s| {
+                                s.vertical_align == crate::style::VerticalAlign::Baseline
+                            })
+                        })
+                    {
+                        // An outer `<sup>`/`<sub>` raises this run; its own
+                        // style, innermost, does not say so.
+                        let raise = crate::style::ComputedStyle {
+                            vertical_align: raised,
+                            ..Default::default()
+                        };
+                        let extras: Vec<_> = ctx
+                            .kfx_properties(&raise)
+                            .into_iter()
+                            .filter(|(sym, _)| *sym == KfxSymbol::BaselineStyle)
+                            .collect();
+                        span.style_symbol = Some(ctx.register_inline_style_with_extras(
+                            style_id,
+                            block_style,
+                            &chapter.styles,
+                            state.class_hint.as_deref(),
+                            state.link_to.is_some(),
+                            &extras,
                         ));
                     } else if let Some(style_id) = state.style {
                         let style_symbol = if state.link_to.is_some() {
