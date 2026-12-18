@@ -96,8 +96,23 @@ fn wrap_run(
     start_idx: usize,
     end_idx: usize,
 ) {
-    // Create wrapper Container
-    let wrapper_id = chapter.alloc_node(Node::new(Role::Container));
+    // Like a CSS anonymous box, the wrapper inherits the parent's heritable
+    // properties and has initial box properties. Left at the default style,
+    // the KFX exporter's parent-diff reads it as an explicit reset to root
+    // defaults (font size, style, alignment) for everything inside; given the
+    // parent's full style, its margins and borders would render twice.
+    let wrapper_style = chapter
+        .node(parent_id)
+        .and_then(|n| chapter.styles.get(n.style).cloned())
+        .map(|parent| {
+            chapter
+                .styles
+                .intern(crate::style::inherit_from_parent(&parent))
+        })
+        .unwrap_or_default();
+    let mut wrapper_node = Node::new(Role::Container);
+    wrapper_node.style = wrapper_style;
+    let wrapper_id = chapter.alloc_node(wrapper_node);
 
     // Set wrapper's parent
     if let Some(wrapper) = chapter.node_mut(wrapper_id) {
@@ -162,6 +177,44 @@ fn wrap_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrapper_inherits_like_an_anonymous_box() {
+        use crate::style::{ComputedStyle, FontStyle, Length, TextAlign};
+
+        // <div style="font-style: italic; text-align: justify; margin-left: 2em">
+        //   loose text <p>inner</p>
+        // </div>
+        let mut chapter = Chapter::new();
+        let div_style = chapter.styles.intern(ComputedStyle {
+            font_style: FontStyle::Italic,
+            text_align: TextAlign::Justify,
+            margin_left: Length::Em(2.0),
+            ..Default::default()
+        });
+        let mut div_node = Node::new(Role::Container);
+        div_node.style = div_style;
+        let div = chapter.alloc_node(div_node);
+        chapter.append_child(NodeId::ROOT, div);
+
+        let loose_range = chapter.append_text("loose text");
+        let loose = chapter.alloc_node(Node::text(loose_range));
+        chapter.append_child(div, loose);
+        let para = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(div, para);
+
+        wrap_mixed_content(&mut chapter);
+
+        let wrapper = chapter.children(div).next().unwrap();
+        let node = chapter.node(wrapper).unwrap();
+        assert_eq!(node.role, Role::Container);
+        let style = chapter.styles.get(node.style).unwrap();
+        // Heritable properties carry over; the box ones stay initial so the
+        // div's margin is not drawn a second time.
+        assert_eq!(style.font_style, FontStyle::Italic);
+        assert_eq!(style.text_align, TextAlign::Justify);
+        assert_eq!(style.margin_left, ComputedStyle::default().margin_left);
+    }
 
     #[test]
     fn test_wraps_mixed_content_in_blockquote() {
