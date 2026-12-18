@@ -973,6 +973,55 @@ mod tests {
     }
 
     #[test]
+    fn presentational_align_applies_under_author_rules() {
+        use crate::style::{TextAlign, VerticalAlign};
+
+        let style_of = |chapter: &Chapter, role: Role| {
+            let node = chapter
+                .iter_dfs()
+                .map(|id| chapter.node(id).unwrap())
+                .find(|n| n.role == role)
+                .unwrap();
+            chapter.styles.get(node.style).unwrap().clone()
+        };
+        let compile_with = |html: &str, css: &str| {
+            let dom = parse_html(html);
+            transform(
+                &dom,
+                &[
+                    (user_agent_stylesheet(), Origin::UserAgent),
+                    (Stylesheet::parse(css), Origin::Author),
+                ],
+            )
+        };
+
+        // `align=` alone centres; any matching author rule outranks it.
+        let chapter = compile_with(r#"<html><body><p align="center">x</p></body></html>"#, "");
+        assert_eq!(
+            style_of(&chapter, Role::Paragraph).text_align,
+            TextAlign::Center
+        );
+        let chapter = compile_with(
+            r#"<html><body><p align="center">x</p></body></html>"#,
+            "p { text-align: right }",
+        );
+        assert_eq!(
+            style_of(&chapter, Role::Paragraph).text_align,
+            TextAlign::Right
+        );
+
+        // `valign=` only on table parts.
+        let chapter = compile_with(
+            r#"<html><body><table><tr><td valign="middle">x</td></tr></table></body></html>"#,
+            "",
+        );
+        assert_eq!(
+            style_of(&chapter, Role::TableCell).vertical_align,
+            VerticalAlign::Middle
+        );
+    }
+
+    #[test]
     fn an_element_with_no_role_flows_inline_unless_a_rule_says_otherwise() {
         let roles = |chapter: &Chapter| -> Vec<Role> {
             chapter

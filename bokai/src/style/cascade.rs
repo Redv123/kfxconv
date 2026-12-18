@@ -20,21 +20,78 @@ struct MatchedRule<'a> {
     origin: Origin,
     /// From the element's `style=""` attribute.
     from_style_attr: bool,
+    /// Synthesized from a legacy presentational attribute (`align=`, ...).
+    presentational: bool,
     specificity: Specificity,
     order: usize,
     important: bool,
 }
 
 /// `rule`'s cascade precedence bucket, lowest first.
+///
+/// Presentational hints sit just above the user-agent sheet: any author rule
+/// overrides them, but they beat UA defaults and inherited values.
 fn cascade_bucket(rule: &MatchedRule) -> u8 {
+    if rule.presentational {
+        return 1;
+    }
     match (rule.important, rule.origin, rule.from_style_attr) {
         (false, Origin::UserAgent, _) => 0,
-        (false, Origin::Author, false) => 1,
-        (false, Origin::Author, true) => 2,
-        (true, Origin::Author, false) => 3,
-        (true, Origin::Author, true) => 4,
-        (true, Origin::UserAgent, _) => 5,
+        (false, Origin::Author, false) => 2,
+        (false, Origin::Author, true) => 3,
+        (true, Origin::Author, false) => 4,
+        (true, Origin::Author, true) => 5,
+        (true, Origin::UserAgent, _) => 6,
     }
+}
+
+/// CSS synthesized from `elem`'s legacy presentational attributes: `align=`
+/// on blocks and table parts, `valign=` on table cells and rows. Older
+/// EPUB/MOBI-derived books lay out with these, and Kindle Previewer honours
+/// them as CSS presentational hints.
+fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
+    let name = elem.dom.element_name(elem.id)?.as_ref();
+    let aligned = matches!(
+        name,
+        "p" | "div"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "td"
+            | "th"
+            | "tr"
+            | "table"
+            | "caption"
+            | "tbody"
+            | "thead"
+            | "tfoot"
+            | "center"
+    );
+    let cellish = matches!(name, "td" | "th" | "tr" | "tbody" | "thead" | "tfoot");
+    if !aligned && !cellish {
+        return None;
+    }
+    let mut css = String::new();
+    if aligned && let Some(v) = elem.dom.get_attr(elem.id, "align") {
+        let v = v.trim().to_ascii_lowercase();
+        if matches!(v.as_str(), "left" | "right" | "center" | "justify") {
+            css.push_str("text-align: ");
+            css.push_str(&v);
+            css.push(';');
+        }
+    }
+    if cellish && let Some(v) = elem.dom.get_attr(elem.id, "valign") {
+        let v = v.trim().to_ascii_lowercase();
+        if matches!(v.as_str(), "top" | "middle" | "bottom" | "baseline") {
+            css.push_str("vertical-align: ");
+            css.push_str(&v);
+            css.push(';');
+        }
+    }
+    (!css.is_empty()).then_some(css)
 }
 
 /// Copy the CSS-inherited properties of `parent` onto `ComputedStyle::default()`:
@@ -244,6 +301,7 @@ pub fn compute_styles_indexed(
                     declaration: decl,
                     origin: *origin,
                     from_style_attr: false,
+                    presentational: false,
                     specificity: rule.specificity,
                     order,
                     important: false,
@@ -256,6 +314,7 @@ pub fn compute_styles_indexed(
                     declaration: decl,
                     origin: *origin,
                     from_style_attr: false,
+                    presentational: false,
                     specificity: rule.specificity,
                     order,
                     important: true,
@@ -263,6 +322,23 @@ pub fn compute_styles_indexed(
                 order += 1;
             }
         }
+    }
+
+    // Presentational hints, bucketed between the UA sheet and author rules.
+    let hint_decls = presentational_hint_css(elem)
+        .map(|css| parse_declaration_list(&css).0)
+        .unwrap_or_default();
+    for decl in &hint_decls {
+        matched.push(MatchedRule {
+            declaration: decl,
+            origin: Origin::Author,
+            from_style_attr: false,
+            presentational: true,
+            specificity: Specificity::default(),
+            order,
+            important: false,
+        });
+        order += 1;
     }
 
     // `style=""` declarations take author origin and outrank every selector rule.
@@ -277,6 +353,7 @@ pub fn compute_styles_indexed(
                 declaration: decl,
                 origin: Origin::Author,
                 from_style_attr: true,
+                presentational: false,
                 specificity: Specificity::default(),
                 order,
                 important,
