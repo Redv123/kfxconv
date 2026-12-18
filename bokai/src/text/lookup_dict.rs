@@ -14,8 +14,10 @@
 //! ships with bokai: the file is the user's own, named at run time.
 
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
+
+use flate2::read::GzDecoder;
 
 /// Notation the dictionary writes into its labels that the device ignores when
 /// it compares a selection against them: 大辞泉's `×` (表外漢字) and `▽`
@@ -41,9 +43,43 @@ pub struct LookupDict {
 }
 
 impl LookupDict {
-    /// Read the headwords of the MOBI dictionary at `path`.
+    /// Read the headwords of a MOBI dictionary or headword list (`.gz`/`.txt`) at `path`.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::from_mobi(&std::fs::read(path)?)
+        let path = path.as_ref();
+        let data = std::fs::read(path)?;
+        if data.starts_with(&[0x1f, 0x8b]) {
+            return Self::from_headwords_gz(&data);
+        }
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("headwords"))
+        {
+            let text = std::str::from_utf8(&data).map_err(|_| bad("non-utf8 headword list"))?;
+            return Self::from_headwords_text(text);
+        }
+        Self::from_mobi(&data)
+    }
+
+    /// Read headwords from a newline-delimited UTF-8 text list.
+    pub fn from_headwords_text(text: &str) -> io::Result<Self> {
+        let keys: HashSet<String> = text
+            .lines()
+            .map(normalize)
+            .filter(|k| !k.is_empty())
+            .collect();
+        if keys.is_empty() {
+            return Err(bad("no headword index"));
+        }
+        Ok(Self { keys })
+    }
+
+    /// Read headwords from a gzip-compressed newline-delimited UTF-8 text list.
+    pub fn from_headwords_gz(data: &[u8]) -> io::Result<Self> {
+        let mut decoder = GzDecoder::new(data);
+        let mut text = String::new();
+        decoder.read_to_string(&mut text)?;
+        Self::from_headwords_text(&text)
     }
 
     /// Read the headwords of a MOBI dictionary held in memory.
@@ -247,5 +283,31 @@ mod tests {
     #[test]
     fn rejects_a_file_that_is_not_a_palm_database() {
         assert!(LookupDict::from_mobi(b"not a dictionary").is_err());
+    }
+
+    #[test]
+    fn loads_headwords_from_text_and_gzip() {
+        use std::io::Write;
+        let text = "×竦む\nマフラ\u{3095}\n\nまほう‐つかい\n";
+        let from_txt = LookupDict::from_headwords_text(text).unwrap();
+        assert_eq!(from_txt.len(), 3);
+        assert!(from_txt.contains("竦む"));
+        assert!(from_txt.contains("マフラー"));
+        assert!(from_txt.contains("マホウツカイ"));
+        assert!(!from_txt.contains("魔法少女"));
+
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(text.as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+        let from_gz = LookupDict::from_headwords_gz(&gz).unwrap();
+        assert_eq!(from_gz.len(), 3);
+        assert!(from_gz.contains("竦む"));
+        assert!(from_gz.contains("マフラー"));
+        assert!(from_gz.contains("マホウツカイ"));
+    }
+
+    #[test]
+    fn rejects_empty_headword_text() {
+        assert!(LookupDict::from_headwords_text("\n  \n×\n").is_err());
     }
 }

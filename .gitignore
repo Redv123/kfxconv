@@ -34,4 +34,7 @@ dist/
 # Kindle dictionaries whose headwords guide Japanese segmentation (see
 # sidle/core/src/library/convert.rs `sync_lookup_dictionary`). The user's own
 # purchased files: never committed.
-/dictionaries/
+/dictionaries/*.azw
+/dictionaries/*.azw3
+/dictionaries/*.mobi
+/dictionaries/*.prc

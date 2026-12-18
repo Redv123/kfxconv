@@ -281,7 +281,7 @@ fn sync_lookup_dictionary(paths: &LibraryPaths) {
         .filter_map(|entry| {
             let path = entry.path();
             let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-            if !matches!(ext.as_str(), "azw" | "azw3" | "mobi" | "prc") {
+            if !matches!(ext.as_str(), "azw" | "azw3" | "mobi" | "prc" | "gz" | "txt") {
                 return None;
             }
             let meta = entry.metadata().ok()?;
