@@ -247,6 +247,8 @@ pub enum IrField {
     TextEmphasisStyle,
     TextEmphasisColor,
     TextCombineUpright,
+    TextOrientation,
+    TextAlignLast,
 }
 
 /// Declarative definition for how a style property maps from IR to KFX.
@@ -719,6 +721,42 @@ impl StyleSchema {
                 ("all".into(), KfxValue::Symbol(KfxSymbol::All)),
             ]),
             context: StyleContext::InlineSafe,
+        });
+
+        // text-orientation → KFX text_orientation, the glyph orientation of a
+        // vertical line. `mixed` is KFX `auto`; the CSS3 draft's
+        // `sideways-right` is today's `sideways`.
+        schema.register(StylePropertyRule {
+            ir_key: "text-orientation",
+            ir_field: Some(IrField::TextOrientation),
+            kfx_symbol: KfxSymbol::TextOrientation,
+            transform: ValueTransform::Map(vec![
+                ("mixed".into(), KfxValue::Symbol(KfxSymbol::Auto)),
+                ("upright".into(), KfxValue::Symbol(KfxSymbol::Upright)),
+                ("sideways".into(), KfxValue::Symbol(KfxSymbol::Sideways)),
+                (
+                    "sideways-right".into(),
+                    KfxValue::Symbol(KfxSymbol::Sideways),
+                ),
+            ]),
+            context: StyleContext::InlineSafe,
+        });
+
+        // text-align-last → KFX text_alignment_last. Kindle's own conversions
+        // keep its logical `start`/`end`, unlike `text_alignment`.
+        schema.register(StylePropertyRule {
+            ir_key: "text-align-last",
+            ir_field: Some(IrField::TextAlignLast),
+            kfx_symbol: KfxSymbol::TextAlignmentLast,
+            transform: ValueTransform::Map(vec![
+                ("start".into(), KfxValue::Symbol(KfxSymbol::Start)),
+                ("end".into(), KfxValue::Symbol(KfxSymbol::End)),
+                ("left".into(), KfxValue::Symbol(KfxSymbol::Left)),
+                ("right".into(), KfxValue::Symbol(KfxSymbol::Right)),
+                ("center".into(), KfxValue::Symbol(KfxSymbol::Center)),
+                ("justify".into(), KfxValue::Symbol(KfxSymbol::Justify)),
+            ]),
+            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -2303,6 +2341,23 @@ pub fn extract_ir_field_with_parent(
                 None
             }
         }
+        IrField::TextOrientation => {
+            if ir_style.text_orientation != parent.text_orientation {
+                Some(ir_style.text_orientation.to_css_string())
+            } else {
+                None
+            }
+        }
+        // `auto` has no KFX value: the line's last row follows `text_alignment`.
+        IrField::TextAlignLast => {
+            if ir_style.text_align_last != parent.text_align_last
+                && ir_style.text_align_last != ir_style::TextAlignLast::Auto
+            {
+                Some(ir_style.text_align_last.to_css_string())
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -2886,6 +2941,24 @@ pub fn apply_ir_field(ir_style: &mut ir_style::ComputedStyle, field: IrField, cs
             ir_style.text_combine_upright = match css_value {
                 "all" => ir_style::TextCombineUpright::All,
                 _ => ir_style::TextCombineUpright::None,
+            };
+        }
+        IrField::TextOrientation => {
+            ir_style.text_orientation = match css_value {
+                "upright" => ir_style::TextOrientation::Upright,
+                "sideways" | "sideways-right" => ir_style::TextOrientation::Sideways,
+                _ => ir_style::TextOrientation::Mixed,
+            };
+        }
+        IrField::TextAlignLast => {
+            ir_style.text_align_last = match css_value {
+                "start" => ir_style::TextAlignLast::Start,
+                "end" => ir_style::TextAlignLast::End,
+                "left" => ir_style::TextAlignLast::Left,
+                "right" => ir_style::TextAlignLast::Right,
+                "center" => ir_style::TextAlignLast::Center,
+                "justify" => ir_style::TextAlignLast::Justify,
+                _ => ir_style::TextAlignLast::Auto,
             };
         }
     }

@@ -2018,6 +2018,12 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let sch = schema();
     let mut stream = TokenStream::new();
 
+    ctx.chapter_root_text_align = chapter
+        .node(chapter.root())
+        .and_then(|root| chapter.styles.get(root.style))
+        .map(|s| s.text_align)
+        .unwrap_or_default();
+
     let adjust = crate::formats::kfx::collapse::compute_margin_collapse(
         chapter,
         ctx.ir_style_baseline_writing_mode(),

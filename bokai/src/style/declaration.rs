@@ -334,7 +334,9 @@ impl Declaration {
 
             // Text properties
             "text-align" => parse_text_align(input).map(Self::TextAlign),
-            "text-align-last" => parse_text_align_last(input).map(Self::TextAlignLast),
+            "text-align-last" | "-epub-text-align-last" => {
+                parse_text_align_last(input).map(Self::TextAlignLast)
+            }
             "text-indent" => parse_length(input).map(Self::TextIndent),
             "line-height" => parse_line_height(input).map(Self::LineHeight),
             "letter-spacing" => parse_length_or_normal(input).map(Self::LetterSpacing),

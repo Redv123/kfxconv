@@ -32,7 +32,7 @@ pub use properties::ROOT_FONT_SIZE_PX;
 pub use properties::{
     BackgroundRepeat, BackgroundSize, BorderCollapse, BorderStyle, BoxAlign, BoxSizing, BreakValue,
     Clear, Color, DecorationStyle, Display, Float, FontStyle, FontVariant, FontWeight, Hyphens,
-    Length, LineBreak, ListStylePosition, ListStyleType, OverflowWrap, TextAlign,
+    Length, LineBreak, ListStylePosition, ListStyleType, OverflowWrap, TextAlign, TextAlignLast,
     TextCombineUpright, TextEmphasisOver, TextEmphasisPosition, TextEmphasisRight,
     TextEmphasisStyle, TextOrientation, TextTransform, VerticalAlign, Visibility, WhiteSpace,
     WordBreak, WritingMode,

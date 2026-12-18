@@ -685,6 +685,11 @@ pub struct ExportContext {
     /// `document_data` `direction`; a `-rl` writing mode overrides it. `Ltr`.
     pub document_direction: KfxSymbol,
 
+    /// The current chapter's `body` alignment. `body` is no KFX element, so a
+    /// top-level block diffs against the default style; where `body` is not
+    /// `start`, a block that resets to `start` must still say so.
+    pub chapter_root_text_align: crate::style::TextAlign,
+
     /// The SOURCE's dominant mode, which a per-style override is compared against
     pub style_writing_mode_baseline: KfxSymbol,
 
@@ -853,6 +858,7 @@ impl ExportContext {
             reader_font_family: None,
             publisher_default_font: None,
             document_direction: KfxSymbol::Ltr,
+            chapter_root_text_align: crate::style::TextAlign::Start,
             content_language: String::new(),
             note_roles: HashMap::new(),
             has_tables: false,
@@ -1095,6 +1101,13 @@ impl ExportContext {
         let parent_ref = parent_prepared.as_deref().unwrap_or(&default);
         builder.ingest_ir_style_with_parent(&ir_style, parent_ref, baseline_wm);
         let mut kfx_style = builder.build();
+        if parent.is_none()
+            && !is_link
+            && ir_style.text_align == crate::style::TextAlign::Start
+            && self.chapter_root_text_align != crate::style::TextAlign::Start
+        {
+            kfx_style.set(KfxSymbol::TextAlignment, KfxValue::Symbol(KfxSymbol::Start));
+        }
         if is_link && kfx_style.get(KfxSymbol::Underline).is_none() {
             kfx_style.set(
                 KfxSymbol::Underline,
@@ -1106,6 +1119,7 @@ impl ExportContext {
             );
         }
         finalize_tatechuyoko(&mut kfx_style);
+        resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
         kfx_style
     }
@@ -1597,6 +1611,49 @@ impl ExportContext {
         let gid = GlobalNodeId::new(chapter_id, node_id);
         self.anchor_registry.is_internal_target(gid)
     }
+}
+
+/// Resolve a logical `text_alignment` (`start`, `end`) to the physical side
+/// the document's inline direction puts it on, as Kindle's own conversions
+/// write it: `end` is `right` in an ltr book, `left` in an rtl one. In a
+/// vertical line `left`/`right` name the inline start/end. `text_alignment_last`
+/// keeps its logical value, as theirs does, and drops at the start side.
+fn resolve_logical_alignment(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    direction: KfxSymbol,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    let rtl = direction == KfxSymbol::Rtl;
+    // A last line set to the start side is how a justified line ends anyway;
+    // Kindle's own conversions drop it, keeping only a last line that moves.
+    let start_side = if rtl {
+        KfxSymbol::Right
+    } else {
+        KfxSymbol::Left
+    };
+    if let Some(KfxValue::Symbol(last)) = kfx_style.get(KfxSymbol::TextAlignmentLast)
+        && (*last == KfxSymbol::Start || *last == start_side)
+    {
+        kfx_style.unset(KfxSymbol::TextAlignmentLast);
+    }
+    let physical = match kfx_style.get(KfxSymbol::TextAlignment) {
+        Some(KfxValue::Symbol(KfxSymbol::Start)) => {
+            if rtl {
+                KfxSymbol::Right
+            } else {
+                KfxSymbol::Left
+            }
+        }
+        Some(KfxValue::Symbol(KfxSymbol::End)) => {
+            if rtl {
+                KfxSymbol::Left
+            } else {
+                KfxSymbol::Right
+            }
+        }
+        _ => return,
+    };
+    kfx_style.set(KfxSymbol::TextAlignment, KfxValue::Symbol(physical));
 }
 
 /// Complete a tate-chu-yoko (縦中横) style: `text_combine: all` takes
