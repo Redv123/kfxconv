@@ -162,6 +162,14 @@ name = "kfx-dump"
 path = "src/bin/kfx-dump.rs"
 required-features = ["bin"]
 
+# Compares a KFX with a reference encoding of the same book (Kindle
+# Previewer's KPF/KDF, or another KFX). Reads files only; `nbk` brings the
+# SQLite reader KDF needs, so a default build skips it.
+[[bin]]
+name = "kfx-compare"
+path = "src/bin/kfx-compare.rs"
+required-features = ["bin", "nbk"]
+
 # Integration tests that exercise an optional capability, each gated on its
 # feature.
 [[test]]

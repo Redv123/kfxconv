@@ -43,6 +43,27 @@ kfx-dump -s book.kfx                      # entity counts and sizes
 kfx-dump -r -f ruby book.kfx              # one report, entity ids resolved to names
 ```
 
+### Comparing against Kindle Previewer
+
+`kfx-compare` sets bokai's KFX beside Amazon's own encoding of the same EPUB,
+element by element: text, per-paragraph style properties, inline style events,
+nested elements. It only reads files, and is built only with the `nbk` feature
+(the SQLite reader KDF needs):
+
+```sh
+cargo build --release --features nbk --bin kfx-compare
+
+# On macOS or Windows, where Kindle Previewer runs (the output folder must exist):
+KindlePreviewer4CLI book.epub --convert --output out/   # → out/KPF/book_epub.kpf
+
+bokai convert book.epub book.kfx
+kfx-compare diff book.kfx out/KPF/book_epub.kpf          # --own: no ancestor folding
+kfx-compare dump out/KPF/book_epub.kpf > ref.jsonl       # one JSON line per fragment
+```
+
+Compare against the KPF (or its `resources/book.kdf`), not a KFX packaged from
+it by a third-party tool: such packagers rewrite styles on the way.
+
 ## Help
 
 ```

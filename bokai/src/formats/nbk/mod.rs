@@ -85,6 +85,54 @@ impl From<rusqlite::Error> for NbkError {
     }
 }
 
+/// Every fragment of a KDF store — Kindle Previewer's KPF holds one as
+/// `resources/book.kdf`, and a Scribe `.nbk` is one — with its symbols.
+pub struct KdfFragments {
+    /// `(fragment id, element type, value)`, the value with its type
+    /// annotation unwrapped. A payload that is no Ion (raw media) is absent.
+    pub fragments: Vec<(String, String, crate::formats::kfx::ion::IonValue)>,
+    symtab: symtab::SymTab,
+}
+
+impl KdfFragments {
+    /// The name of symbol `id`: the shared YJ table, then the store's own.
+    pub fn symbol_name(&self, id: u64) -> Option<&str> {
+        self.symtab.name(id)
+    }
+}
+
+/// Read every fragment of the KDF store at `path`, delta rows merged.
+pub fn read_kdf(path: &Path) -> Result<KdfFragments, NbkError> {
+    use crate::formats::kfx::ion::{IonParser, IonValue};
+    let raw = kdf::read_fragments(path)?;
+    let symtab = symtab::SymTab::from_fragment(
+        raw.get("$ion_symbol_table")
+            .ok_or_else(|| NbkError::Format("no $ion_symbol_table fragment".into()))?,
+    )?;
+    let mut fragments = Vec::new();
+    for (id, blob) in &raw {
+        if id == "$ion_symbol_table" {
+            continue;
+        }
+        let Ok(value) = IonParser::new(blob).parse() else {
+            continue;
+        };
+        let (ty, value) = match value {
+            IonValue::Annotated(anns, inner) => (
+                anns.first()
+                    .and_then(|a| symtab.name(*a))
+                    .unwrap_or_default()
+                    .to_string(),
+                *inner,
+            ),
+            other => (String::new(), other),
+        };
+        fragments.push((id.clone(), ty, value));
+    }
+    fragments.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(KdfFragments { fragments, symtab })
+}
+
 /// Open and fully decode a Scribe `.nbk` file into a [`Notebook`].
 pub fn open(nbk_path: &Path) -> Result<Notebook, NbkError> {
     let fragments = kdf::read_fragments(nbk_path)?;
