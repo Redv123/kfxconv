@@ -1892,10 +1892,12 @@ fn sets_vertically(chapter: &Chapter, style: crate::style::StyleId, ctx: &Export
     )
 }
 
-/// True for a tate-chu-yoko candidate: `text` of one or two ASCII digits,
-/// never `1999`.
-fn is_short_ascii_digit_run(text: &str) -> bool {
-    matches!(text.len(), 1 | 2) && text.bytes().all(|b| b.is_ascii_digit())
+/// True for a tate-chu-yoko candidate: `text` of one or two ASCII letters or
+/// digits, at least one a digit (`12`, `A1`, `4K`), never `1999` or `OK`.
+fn is_tatechuyoko_run(text: &str) -> bool {
+    matches!(text.len(), 1 | 2)
+        && text.bytes().all(|b| b.is_ascii_alphanumeric())
+        && text.bytes().any(|b| b.is_ascii_digit())
 }
 
 /// Emit a plain (non-tate-chu-yoko) vertical text slice. In Traditional Chinese
@@ -1973,20 +1975,20 @@ fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut 
     let mut plain_from = 0;
     let mut at = 0;
     while at < bytes.len() {
-        if !bytes[at].is_ascii_digit() {
+        if !bytes[at].is_ascii_alphanumeric() {
             at += 1;
             continue;
         }
         let mut end = at;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
+        while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
             end += 1;
         }
-        // Digits touching other ASCII text (`?s=46`, `v1.2`, `1/2`) belong to
+        // A run touching other ASCII text (`?s=46`, `v1.2`, `1/2`) belongs to
         // that Latin run, which the line lays sideways as a whole.
         let touches_latin = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_graphic());
         let isolated = !touches_latin(at.checked_sub(1).and_then(|i| bytes.get(i)))
             && !touches_latin(bytes.get(end));
-        if isolated && is_short_ascii_digit_run(&text[at..end]) {
+        if isolated && is_tatechuyoko_run(&text[at..end]) {
             if plain_from < at {
                 emit_vertical_plain_slice(&text[plain_from..at], ctx, stream);
             }
@@ -3947,17 +3949,20 @@ mod tests {
     use crate::style::BorderStyle;
 
     #[test]
-    fn test_is_short_ascii_digit_run() {
+    fn test_is_tatechuyoko_run() {
         // Chapter numbers / short counts → tate-chu-yoko candidates.
-        assert!(is_short_ascii_digit_run("1"));
-        assert!(is_short_ascii_digit_run("13"));
-        // Too long (years), non-digit, empty, or CJK → not combined.
-        assert!(!is_short_ascii_digit_run("100"));
-        assert!(!is_short_ascii_digit_run("1999"));
-        assert!(!is_short_ascii_digit_run("1a"));
-        assert!(!is_short_ascii_digit_run(""));
-        assert!(!is_short_ascii_digit_run("一")); // CJK numeral, upright in a vertical line
-        assert!(!is_short_ascii_digit_run(" 1")); // stray whitespace disqualifies
+        assert!(is_tatechuyoko_run("1"));
+        assert!(is_tatechuyoko_run("13"));
+        // A letter beside a digit (`A1`, `4K`) combines with it.
+        assert!(is_tatechuyoko_run("1a"));
+        assert!(is_tatechuyoko_run("A1"));
+        // Too long (years), letters alone, empty, or CJK → not combined.
+        assert!(!is_tatechuyoko_run("100"));
+        assert!(!is_tatechuyoko_run("1999"));
+        assert!(!is_tatechuyoko_run("OK"));
+        assert!(!is_tatechuyoko_run(""));
+        assert!(!is_tatechuyoko_run("一")); // CJK numeral, upright in a vertical line
+        assert!(!is_tatechuyoko_run(" 1")); // stray whitespace disqualifies
     }
 
     #[test]
@@ -4042,6 +4047,25 @@ mod tests {
             })
             .collect();
         assert_eq!(combined, ["12", "3"]);
+    }
+
+    /// `A1`, `4K` combine as one unit, as Japanese vertical typesetting sets
+    /// short alphanumerics; letters alone (`OK`) and longer runs (`A10`,
+    /// `B1F`) stay in the line.
+    #[test]
+    fn short_alphanumerics_with_a_digit_combine_whole() {
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        let mut stream = TokenStream::new();
+        emit_text_with_tatechuyoko("A1とB1、4K、OK、A10、B1F", &mut ctx, &mut stream);
+        let combined: Vec<&str> = stream
+            .iter()
+            .filter_map(|t| match t {
+                KfxToken::InlineElement(e) => Some(e.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(combined, ["A1", "B1", "4K"]);
     }
 
     #[test]
