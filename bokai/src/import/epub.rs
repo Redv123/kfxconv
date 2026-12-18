@@ -56,6 +56,10 @@ pub struct EpubImporter {
     /// Cached parsed stylesheets.
     css_cache: HashMap<String, Stylesheet>,
 
+    /// Fonts listed in `META-INF/encryption.xml` as obfuscated, keyed by
+    /// archive path. Deobfuscated transparently in [`load_asset`].
+    obfuscated_fonts: HashMap<String, FontObfuscation>,
+
     // --- Link resolution ---
     path_to_chapter: HashMap<String, ChapterId>,
 
@@ -134,8 +138,7 @@ impl Importer for EpubImporter {
     }
 
     fn load_asset(&mut self, path: &Path) -> io::Result<Vec<u8>> {
-        let key = path.to_string_lossy().replace('\\', "/");
-        self.read_entry(&key)
+        self.load_asset_immutable(path)
     }
 
     fn load_stylesheet(&mut self, path: &Path) -> Option<Stylesheet> {
@@ -476,6 +479,17 @@ impl EpubImporter {
             metadata.cover_image = Some(wrapped.unwrap_or(path));
         }
 
+        // Font obfuscation manifest (`META-INF/encryption.xml`), if any. Every
+        // `dc:identifier` is a key candidate: the obfuscation key derives from
+        // the package unique-identifier, which is not always the first (or
+        // only) identifier declared.
+        let obfuscated_fonts = read_entry(&source, &zip_index, "META-INF/encryption.xml")
+            .map(|xml| {
+                let identifiers = collect_identifiers(&opf_str);
+                parse_encryption_xml(&xml, &identifiers, &opf_base)
+            })
+            .unwrap_or_default();
+
         Ok(Self {
             source,
             zip_index,
@@ -489,6 +503,7 @@ impl EpubImporter {
             path_to_chapter,
             anchor_map: HashMap::new(),
             css_cache: HashMap::new(),
+            obfuscated_fonts,
             toc_heading_ids: HashMap::new(),
         })
     }
@@ -517,11 +532,15 @@ impl EpubImporter {
         }))
     }
 
-    /// `load_asset` over `&self`, for the recursive `@import` resolver. The
-    /// EPUB asset reader reads immutable state only.
+    /// `load_asset` over `&self`, for the recursive `@import` resolver and shared
+    /// asset loading. Reads immutable state only and deobfuscates listed fonts.
     fn load_asset_immutable(&self, path: &Path) -> io::Result<Vec<u8>> {
         let key = path.to_string_lossy().replace('\\', "/");
-        self.read_entry(&key)
+        let data = self.read_entry(&key)?;
+        if let Some(obfuscation) = self.obfuscated_fonts.get(&key) {
+            return Ok(deobfuscate_font(data, obfuscation));
+        }
+        Ok(data)
     }
 }
 
@@ -579,6 +598,183 @@ fn local_name_of(name: &[u8]) -> &[u8] {
         Some(cut) => &name[cut + 1..],
         None => name,
     }
+}
+
+// ----------------------------------------------------------------------------
+// Font deobfuscation (OCF §Resource Obfuscation)
+// ----------------------------------------------------------------------------
+
+/// How an asset is obfuscated: candidate XOR keys (one per identifier the
+/// key could derive from) and how many leading bytes they cover.
+struct FontObfuscation {
+    candidates: Vec<Vec<u8>>,
+    prefix_len: usize,
+}
+
+const IDPF_ALGORITHM: &str = "http://www.idpf.org/2008/embedding";
+const ADOBE_ALGORITHM: &str = "http://ns.adobe.com/pdf/enc#RC";
+
+/// Collect every `dc:identifier` value in the OPF as a deobfuscation key
+/// candidate (validated by font magic on use).
+fn collect_identifiers(opf_str: &str) -> Vec<String> {
+    let mut reader = Reader::from_str(opf_str);
+    let mut identifiers = Vec::new();
+    let mut in_identifier = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().local_name().as_ref() == b"identifier" => {
+                in_identifier = true;
+            }
+            Ok(Event::Text(t)) if in_identifier => {
+                let text = t.xml_content().unwrap_or_default().trim().to_string();
+                if !text.is_empty() {
+                    identifiers.push(text);
+                }
+            }
+            Ok(Event::End(e)) if e.name().local_name().as_ref() == b"identifier" => {
+                in_identifier = false;
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    identifiers
+}
+
+/// Parse `META-INF/encryption.xml` into a path → obfuscation map.
+fn parse_encryption_xml(
+    xml: &[u8],
+    identifiers: &[String],
+    opf_base: &str,
+) -> HashMap<String, FontObfuscation> {
+    let content = String::from_utf8_lossy(xml);
+    let mut reader = Reader::from_str(&content);
+
+    let mut fonts = HashMap::new();
+    let mut current_algorithm: Option<&'static str> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let name = e.name();
+                let local = name.local_name();
+                if local.as_ref() == b"EncryptionMethod" {
+                    current_algorithm = e.attributes().flatten().find_map(|a| {
+                        if a.key.local_name().as_ref() != b"Algorithm" {
+                            return None;
+                        }
+                        let value: &[u8] = &a.value;
+                        match value {
+                            v if v == IDPF_ALGORITHM.as_bytes() => Some(IDPF_ALGORITHM),
+                            v if v == ADOBE_ALGORITHM.as_bytes() => Some(ADOBE_ALGORITHM),
+                            _ => None,
+                        }
+                    });
+                } else if local.as_ref() == b"CipherReference"
+                    && let Some(algorithm) = current_algorithm
+                    && let Some(uri) = e.attributes().flatten().find_map(|a| {
+                        (a.key.local_name().as_ref() == b"URI")
+                            .then(|| String::from_utf8_lossy(&a.value).to_string())
+                    })
+                {
+                    let path = percent_encoding::percent_decode_str(&uri)
+                        .decode_utf8_lossy()
+                        .to_string();
+                    let (candidates, prefix_len): (Vec<Vec<u8>>, usize) = match algorithm {
+                        IDPF_ALGORITHM => {
+                            (identifiers.iter().map(|id| idpf_key(id)).collect(), 1040)
+                        }
+                        _ => (
+                            identifiers.iter().filter_map(|id| adobe_key(id)).collect(),
+                            1024,
+                        ),
+                    };
+                    let candidates: Vec<Vec<u8>> =
+                        candidates.into_iter().filter(|k| !k.is_empty()).collect();
+                    if !candidates.is_empty() {
+                        // Index both container-root-relative (spec) and OPF-relative
+                        // (real-world deviation).
+                        let opf_rel = resolve_href(opf_base, &path);
+                        for key_path in [path, opf_rel] {
+                            fonts.insert(
+                                key_path,
+                                FontObfuscation {
+                                    candidates: candidates.clone(),
+                                    prefix_len,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(e)) if e.name().local_name().as_ref() == b"EncryptedData" => {
+                current_algorithm = None;
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    fonts
+}
+
+/// IDPF key: SHA-1 of the unique identifier with whitespace removed.
+fn idpf_key(identifier: &str) -> Vec<u8> {
+    let cleaned: String = identifier
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'))
+        .collect();
+    if cleaned.is_empty() {
+        return Vec::new();
+    }
+    sha1_smol::Sha1::from(cleaned.as_bytes())
+        .digest()
+        .bytes()
+        .to_vec()
+}
+
+/// Adobe key: the 16 bytes of the identifier's UUID (hex digits only).
+fn adobe_key(identifier: &str) -> Option<Vec<u8>> {
+    let hex: String = identifier
+        .rsplit(':')
+        .next()
+        .unwrap_or(identifier)
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    (0..16)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+        .collect()
+}
+
+const FONT_MAGICS: [&[u8]; 6] = [
+    &[0x00, 0x01, 0x00, 0x00], // TrueType
+    b"OTTO",                   // CFF OpenType
+    b"true",                   // legacy TrueType
+    b"ttcf",                   // TrueType collection
+    b"wOFF",
+    b"wOF2",
+];
+
+/// XOR the obfuscated prefix back to plain bytes, trying each candidate key
+/// until the result looks like a font. Leaves bytes unchanged on mismatch.
+fn deobfuscate_font(data: Vec<u8>, obfuscation: &FontObfuscation) -> Vec<u8> {
+    if FONT_MAGICS.iter().any(|magic| data.starts_with(magic)) {
+        return data;
+    }
+    let end = obfuscation.prefix_len.min(data.len());
+    for key in &obfuscation.candidates {
+        let mut attempt = data.clone();
+        for (i, byte) in attempt[..end].iter_mut().enumerate() {
+            *byte ^= key[i % key.len()];
+        }
+        if FONT_MAGICS.iter().any(|magic| attempt.starts_with(magic)) {
+            return attempt;
+        }
+    }
+    data
 }
 
 // ----------------------------------------------------------------------------
@@ -1034,6 +1230,136 @@ mod tests {
         assert_eq!(
             result[0].children[0].children[0].href,
             "content/text/ch1.xhtml#sec1"
+        );
+    }
+
+    #[test]
+    fn obfuscated_fonts_are_deobfuscated_at_import() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        const UUID_ID: &str = "urn:uuid:12345678-1234-1234-1234-123456789abc";
+
+        let mut plain = vec![0x00, 0x01, 0x00, 0x00];
+        plain.extend((0..2000u32).map(|i| (i % 251) as u8));
+
+        let idpf_obfuscate = |mut data: Vec<u8>, id: &str| -> Vec<u8> {
+            let cleaned: String = id.split_whitespace().collect();
+            let key = sha1_smol::Sha1::from(cleaned.as_bytes()).digest().bytes();
+            let end = 1040.min(data.len());
+            for (i, b) in data[..end].iter_mut().enumerate() {
+                *b ^= key[i % key.len()];
+            }
+            data
+        };
+        let adobe_obfuscate = |mut data: Vec<u8>, id: &str| -> Vec<u8> {
+            let uuid = id.rsplit(':').next().unwrap();
+            let hex: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+            let key: Vec<u8> = (0..16)
+                .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+                .collect();
+            let end = 1024.min(data.len());
+            for (i, b) in data[..end].iter_mut().enumerate() {
+                *b ^= key[i % key.len()];
+            }
+            data
+        };
+
+        let build_epub = |idpf_font: &[u8], adobe_font: &[u8]| -> Vec<u8> {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            {
+                let mut zip = zip::ZipWriter::new(&mut buf);
+                let stored =
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+                let deflated = SimpleFileOptions::default();
+
+                zip.start_file("mimetype", stored).unwrap();
+                zip.write_all(b"application/epub+zip").unwrap();
+
+                zip.start_file("META-INF/container.xml", deflated).unwrap();
+                zip.write_all(br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#).unwrap();
+
+                zip.start_file("META-INF/encryption.xml", deflated).unwrap();
+                zip.write_all(br#"<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+            xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+    <enc:CipherData><enc:CipherReference URI="OEBPS/fonts/one.ttf"/></enc:CipherData>
+  </enc:EncryptedData>
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/>
+    <enc:CipherData><enc:CipherReference URI="fonts/two.ttf"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>"#).unwrap();
+
+                zip.start_file("OEBPS/content.opf", deflated).unwrap();
+                zip.write_all(
+                    format!(
+                        r#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier>urn:isbn:9999999999</dc:identifier>
+    <dc:identifier id="uid">{UUID_ID}</dc:identifier>
+    <dc:title>Font Book</dc:title>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="f1" href="fonts/one.ttf" media-type="font/ttf"/>
+    <item id="f2" href="fonts/two.ttf" media-type="font/ttf"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+
+                zip.start_file("OEBPS/text/ch1.xhtml", deflated).unwrap();
+                zip.write_all(br#"<?xml version="1.0"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>text</p></body></html>"#).unwrap();
+
+                zip.start_file("OEBPS/fonts/one.ttf", deflated).unwrap();
+                zip.write_all(idpf_font).unwrap();
+                zip.start_file("OEBPS/fonts/two.ttf", deflated).unwrap();
+                zip.write_all(adobe_font).unwrap();
+                zip.finish().unwrap();
+            }
+            buf.into_inner()
+        };
+
+        // 1. Both IDPF (container-root-relative) and Adobe (OPF-relative) deobfuscate.
+        let epub = build_epub(
+            &idpf_obfuscate(plain.clone(), UUID_ID),
+            &adobe_obfuscate(plain.clone(), UUID_ID),
+        );
+        let mut importer =
+            EpubImporter::from_source(Arc::new(MemorySource::new(epub))).expect("import epub");
+        assert_eq!(
+            importer.load_asset(Path::new("OEBPS/fonts/one.ttf")).unwrap(),
+            plain
+        );
+        assert_eq!(
+            importer.load_asset(Path::new("OEBPS/fonts/two.ttf")).unwrap(),
+            plain
+        );
+
+        // 2. Wrong key leaves obfuscated bytes untouched; plain font passes through.
+        let scrambled = idpf_obfuscate(plain.clone(), "urn:uuid:ffffffff-ffff-ffff-ffff-ffffffffffff");
+        let epub2 = build_epub(&scrambled, &plain);
+        let mut importer2 =
+            EpubImporter::from_source(Arc::new(MemorySource::new(epub2))).expect("import epub2");
+        assert_eq!(
+            importer2.load_asset(Path::new("OEBPS/fonts/one.ttf")).unwrap(),
+            scrambled
+        );
+        assert_eq!(
+            importer2.load_asset(Path::new("OEBPS/fonts/two.ttf")).unwrap(),
+            plain
         );
     }
 }
