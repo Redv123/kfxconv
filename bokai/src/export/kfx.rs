@@ -307,6 +307,15 @@ fn build_kfx_container(
     ctx.style_writing_mode_baseline = dominant_writing_mode_from_ir(book);
     // A `default`-headed stack defers the body font — see `reader_font_family`.
     ctx.reader_font_family = body_font_stack(book);
+    // A body set in the book's own typeface names it in `document_data`: that is
+    // what `default` resolves to under "Publisher Font".
+    ctx.publisher_default_font = ctx.reader_font_family.as_deref().and_then(|stack| {
+        let face = crate::style::preferred_font_face(stack);
+        book.font_faces()
+            .iter()
+            .any(|f| f.font_family.trim_matches('"').eq_ignore_ascii_case(face))
+            .then(|| face.to_lowercase())
+    });
     // A device-recognized content language on every reflowable style, Amazon's
     // own shape (`zh-tw`).
     ctx.content_language =
@@ -1202,7 +1211,7 @@ fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
     // Picked up by `build_style_fragments` ahead of the registry drain
     let document_writing_mode = ctx.document_writing_mode;
 
-    let document_data = IonValue::Struct(vec![
+    let mut document_data = vec![
         (
             KfxSymbol::Direction as u64,
             IonValue::Symbol(ctx.document_direction as u64),
@@ -1252,9 +1261,17 @@ fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
             KfxSymbol::ReadingOrders as u64,
             IonValue::List(vec![reading_order]),
         ),
-    ]);
+    ];
+    // The face `default` names under "Publisher Font", as Amazon's own books
+    // state it: the embedded family, lowercased.
+    if let Some(family) = &ctx.publisher_default_font {
+        document_data.push((
+            KfxSymbol::FontFamily as u64,
+            IonValue::String(family.clone()),
+        ));
+    }
 
-    KfxFragment::nameless(KfxSymbol::DocumentData, document_data)
+    KfxFragment::nameless(KfxSymbol::DocumentData, IonValue::Struct(document_data))
 }
 
 /// Resolve `document_data.direction` from the book's page-progression. A
@@ -6200,6 +6217,89 @@ mod tests {
         let mut kfx = std::io::Cursor::new(Vec::new());
         book.export(crate::Format::Kfx, &mut kfx).unwrap();
         crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap()
+    }
+
+    /// The raw KFX of a one-chapter Japanese EPUB whose body is set in
+    /// `body_stack`, with `face_css` (an `@font-face` rule or nothing) and a
+    /// font file at `fonts/f.otf`.
+    fn kfx_with_body_font(face_css: &str, body_stack: &str) -> Vec<u8> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut put = |name: &str, body: &[u8]| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body).unwrap();
+        };
+        put("mimetype", b"application/epub+zip");
+        put(
+            "META-INF/container.xml",
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        );
+        put(
+            "content.opf",
+            br#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier>
+    <dc:title>t</dc:title><dc:language>ja</dc:language>
+  </metadata>
+  <manifest>
+    <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+    <item id="s" href="s.css" media-type="text/css"/>
+    <item id="f" href="fonts/f.otf" media-type="font/otf"/>
+  </manifest>
+  <spine><itemref idref="c"/></spine>
+</package>"#,
+        );
+        put(
+            "s.css",
+            format!("{face_css}\nbody {{ font-family: {body_stack}; }}").as_bytes(),
+        );
+        put("fonts/f.otf", b"OTTO\0\0\0\0");
+        put(
+            "c.xhtml",
+            r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" href="s.css"/></head><body><p>吾輩は猫である。名前はまだ無い。</p></body></html>"#.as_bytes(),
+        );
+        let epub = zip.finish().unwrap().into_inner();
+        let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
+        let mut kfx = std::io::Cursor::new(Vec::new());
+        book.export(crate::Format::Kfx, &mut kfx).unwrap();
+        kfx.into_inner()
+    }
+
+    /// `document_data`'s `font_family`, if it states one.
+    fn document_font_family(kfx: &[u8]) -> Option<String> {
+        let data = crate::formats::kfx::loader::load(kfx).unwrap();
+        let (_, raw) = data.by_type[&(KfxSymbol::DocumentData as u64)].iter().next()?;
+        let fields = raw.unwrap_annotated().as_struct()?;
+        fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::FontFamily as u64)
+            .and_then(|(_, v)| v.as_string())
+            .map(str::to_string)
+    }
+
+    fn contains(haystack: &[u8], needle: &str) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
+    }
+
+    #[test]
+    fn a_body_set_in_an_embedded_face_names_it_as_the_publisher_default() {
+        // Amazon's shape: the body stays `default`-headed, so the reader's
+        // font choice still applies, and `document_data` names the embedded
+        // family `default` resolves to under "Publisher Font".
+        let kfx = kfx_with_body_font(
+            r#"@font-face { font-family: "Embedded"; src: url("fonts/f.otf"); }"#,
+            r#""Embedded", serif"#,
+        );
+        assert_eq!(document_font_family(&kfx).as_deref(), Some("embedded"));
+        assert!(contains(&kfx, "default,Embedded,serif"));
+    }
+
+    #[test]
+    fn a_body_set_in_a_face_the_book_lacks_names_no_publisher_default() {
+        let kfx = kfx_with_body_font("", r#""Hiragino Mincho ProN", serif"#);
+        assert_eq!(document_font_family(&kfx), None);
+        assert!(contains(&kfx, "default,Hiragino Mincho ProN,serif"));
     }
 
     #[test]

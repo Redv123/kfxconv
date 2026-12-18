@@ -694,6 +694,10 @@ pub struct ExportContext {
     /// The body-text `font-family` stack; `None` leaves every family untouched
     pub reader_font_family: Option<String>,
 
+    /// The embedded family the body is set in, lowercased: `document_data`
+    /// `font_family`, which `default` resolves to under "Publisher Font"
+    pub publisher_default_font: Option<String>,
+
     /// Content language stamped on every reflowable `$style` (`zh-tw`)
     pub content_language: String,
 
@@ -847,6 +851,7 @@ impl ExportContext {
             style_writing_mode_baseline: KfxSymbol::HorizontalTb,
             has_publisher_fonts: false,
             reader_font_family: None,
+            publisher_default_font: None,
             document_direction: KfxSymbol::Ltr,
             content_language: String::new(),
             note_roles: HashMap::new(),
