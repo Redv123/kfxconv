@@ -7561,7 +7561,7 @@ mod page_background_tests {
             Some("OEBPS/images/paper.jpg")
         );
         assert_eq!(page.background_size, BackgroundSize::Cover);
-        assert_eq!(page.margin_top, crate::style::Length::Auto);
+        assert_eq!(page.margin_top, ComputedStyle::default().margin_top);
     }
 
     #[test]

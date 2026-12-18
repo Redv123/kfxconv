@@ -12,7 +12,7 @@ impl StyleId {
 }
 
 /// Computed style for a node (all properties resolved).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ComputedStyle {
     // Font properties
     pub font_family: Option<String>,
@@ -47,6 +47,8 @@ pub struct ComputedStyle {
 
     // Box model
     pub display: Display,
+    /// Margins start at CSS's initial `Px(0)`; `Length::Auto` is an authored
+    /// `auto` (see the `Default` impl).
     pub margin_top: Length,
     pub margin_bottom: Length,
     pub margin_left: Length,
@@ -154,6 +156,99 @@ pub struct ComputedStyle {
     // Table properties
     pub border_collapse: BorderCollapse,
     pub border_spacing: Length,
+}
+
+impl Default for ComputedStyle {
+    /// Every field at its type's `Default` except the margins, which take CSS's
+    /// initial `0`: `Length::Auto` on a margin means the author wrote
+    /// `margin: auto`, never "unset". Conflating the two centred every
+    /// width-constrained block whose side margins were simply never stated.
+    fn default() -> Self {
+        Self {
+            font_family: Default::default(),
+            font_size: Default::default(),
+            font_weight: Default::default(),
+            font_style: Default::default(),
+            color: Default::default(),
+            background_color: Default::default(),
+            background_image: Default::default(),
+            background_repeat: Default::default(),
+            background_size: Default::default(),
+            background_position_x: Default::default(),
+            background_position_y: Default::default(),
+            text_align: Default::default(),
+            text_align_last: Default::default(),
+            text_indent: Default::default(),
+            line_height: Default::default(),
+            text_decoration_underline: Default::default(),
+            text_decoration_line_through: Default::default(),
+            display: Default::default(),
+            margin_top: Length::Px(0.0),
+            margin_bottom: Length::Px(0.0),
+            margin_left: Length::Px(0.0),
+            margin_right: Length::Px(0.0),
+            padding_top: Default::default(),
+            padding_bottom: Default::default(),
+            padding_left: Default::default(),
+            padding_right: Default::default(),
+            vertical_align: Default::default(),
+            writing_mode: Default::default(),
+            text_orientation: Default::default(),
+            line_break: Default::default(),
+            text_combine_upright: Default::default(),
+            text_emphasis_style: Default::default(),
+            text_emphasis_color: Default::default(),
+            text_emphasis_position: Default::default(),
+            list_style_type: Default::default(),
+            font_variant: Default::default(),
+            letter_spacing: Default::default(),
+            word_spacing: Default::default(),
+            text_transform: Default::default(),
+            hyphens: Default::default(),
+            white_space: Default::default(),
+            underline_style: Default::default(),
+            overline: Default::default(),
+            underline_color: Default::default(),
+            width: Default::default(),
+            height: Default::default(),
+            max_width: Default::default(),
+            min_height: Default::default(),
+            float: Default::default(),
+            box_align: Default::default(),
+            break_before: Default::default(),
+            break_after: Default::default(),
+            break_inside: Default::default(),
+            border_style_top: Default::default(),
+            border_style_right: Default::default(),
+            border_style_bottom: Default::default(),
+            border_style_left: Default::default(),
+            border_width_top: Default::default(),
+            border_width_right: Default::default(),
+            border_width_bottom: Default::default(),
+            border_width_left: Default::default(),
+            border_color_top: Default::default(),
+            border_color_right: Default::default(),
+            border_color_bottom: Default::default(),
+            border_color_left: Default::default(),
+            border_radius_top_left: Default::default(),
+            border_radius_top_right: Default::default(),
+            border_radius_bottom_left: Default::default(),
+            border_radius_bottom_right: Default::default(),
+            list_style_position: Default::default(),
+            language: Default::default(),
+            visibility: Default::default(),
+            box_sizing: Default::default(),
+            max_height: Default::default(),
+            min_width: Default::default(),
+            clear: Default::default(),
+            orphans: Default::default(),
+            widows: Default::default(),
+            word_break: Default::default(),
+            overflow_wrap: Default::default(),
+            border_collapse: Default::default(),
+            border_spacing: Default::default(),
+        }
+    }
 }
 
 impl ComputedStyle {

@@ -1733,6 +1733,12 @@ fn is_default_length(value: ir_style::Length, default: ir_style::Length) -> bool
     value == default || matches!(value, ir_style::Length::Px(v) if v == 0.0)
 }
 
+/// True for a margin the KFX style leaves out: the initial value, or an
+/// authored `auto`, whose only KFX form is `box_align` beside a width.
+fn is_unemitted_margin(value: ir_style::Length, default: ir_style::Length) -> bool {
+    value == ir_style::Length::Auto || is_default_length(value, default)
+}
+
 /// Half of what a `Percent` `width` leaves over, when `margin_left` and
 /// `margin_right` are both `Auto`.
 fn auto_centering_side_margin(ir_style: &ir_style::ComputedStyle) -> Option<String> {
@@ -1854,14 +1860,14 @@ pub fn extract_ir_field_with_parent(
             }
         }
         IrField::MarginTop => {
-            if !is_default_length(ir_style.margin_top, default.margin_top) {
+            if !is_unemitted_margin(ir_style.margin_top, default.margin_top) {
                 Some(ir_style.margin_top.to_css_string())
             } else {
                 None
             }
         }
         IrField::MarginBottom => {
-            if !is_default_length(ir_style.margin_bottom, default.margin_bottom) {
+            if !is_unemitted_margin(ir_style.margin_bottom, default.margin_bottom) {
                 Some(ir_style.margin_bottom.to_css_string())
             } else {
                 None
@@ -1870,7 +1876,7 @@ pub fn extract_ir_field_with_parent(
         IrField::MarginLeft => {
             if let Some(side) = auto_centering_side_margin(ir_style) {
                 Some(side)
-            } else if !is_default_length(ir_style.margin_left, default.margin_left) {
+            } else if !is_unemitted_margin(ir_style.margin_left, default.margin_left) {
                 Some(ir_style.margin_left.to_css_string())
             } else {
                 None
@@ -1879,7 +1885,7 @@ pub fn extract_ir_field_with_parent(
         IrField::MarginRight => {
             if let Some(side) = auto_centering_side_margin(ir_style) {
                 Some(side)
-            } else if !is_default_length(ir_style.margin_right, default.margin_right) {
+            } else if !is_unemitted_margin(ir_style.margin_right, default.margin_right) {
                 Some(ir_style.margin_right.to_css_string())
             } else {
                 None
@@ -4301,6 +4307,22 @@ mod tests {
 
         let result = extract_ir_field(&style, IrField::BoxAlign, ir_style::WritingMode::default());
         assert_eq!(result, Some("center".to_string()));
+    }
+
+    #[test]
+    fn a_width_without_authored_auto_margins_is_not_centred() {
+        use crate::style::{ComputedStyle, Length};
+
+        // `width: 50%` with the side margins never stated sits flush at the
+        // start edge, as Kindle Previewer leaves it: unset margins are CSS's
+        // initial 0, not `auto`.
+        let mut style = ComputedStyle::default();
+        style.width = Length::Percent(50.0);
+        let wm = ir_style::WritingMode::default();
+
+        assert_eq!(extract_ir_field(&style, IrField::BoxAlign, wm), None);
+        assert_eq!(extract_ir_field(&style, IrField::MarginLeft, wm), None);
+        assert_eq!(extract_ir_field(&style, IrField::MarginRight, wm), None);
     }
 
     #[test]
