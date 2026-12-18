@@ -217,17 +217,24 @@ impl Kf8Builder {
         }
         self.flows_length = all_flows.len();
 
-        // Split into records and PalmDoc-compress them, each record independently and in parallel.
-        fn compress_record(chunk: &[u8]) -> Vec<u8> {
-            let mut record = crate::formats::mobi::palmdoc::compress(chunk);
-            record.push(0); // multibyte indicator (0 = no UTF-8 overlap)
+        // Split into records and PalmDoc-compress them, each record independently.
+        //
+        // Records are cut every RECORD_SIZE bytes regardless of UTF-8
+        // boundaries. When a cut lands inside a multibyte character, append the
+        // bytes that complete it as the multibyte trailing entry so Kindle
+        // readers do not drop fragments spanning a split character.
+        let flows = &all_flows;
+        let compress_record = |i: usize| -> Vec<u8> {
+            let start = i * RECORD_SIZE;
+            let end = (start + RECORD_SIZE).min(flows.len());
+            let mut record = crate::formats::mobi::palmdoc::compress(&flows[start..end]);
+            let overlap = utf8_overlap(flows, end);
+            record.extend_from_slice(&flows[end..end + overlap]);
+            record.push(overlap as u8);
             record
-        }
-        // Sequential PalmDoc compression, the bulk of AZW3 export time on large
-        // books. Each `RECORD_SIZE` chunk compresses independently of its
-        // neighbours.
-        self.records
-            .extend(all_flows.chunks(RECORD_SIZE).map(compress_record));
+        };
+        let n_records = all_flows.len().div_ceil(RECORD_SIZE);
+        self.records.extend((0..n_records).map(compress_record));
 
         self.last_text_record = (self.records.len() - 1) as u16;
         // A zero-padding record after the text 4-byte aligns the next record.
@@ -579,8 +586,14 @@ impl Kf8Builder {
             record0.extend_from_slice(&0u32.to_be_bytes());
         }
 
-        // EXTH flags
-        record0.extend_from_slice(&0x50u32.to_be_bytes());
+        // EXTH flags: bit 12 advertises embedded FONT records to the reader,
+        // independently of OverrideKindleFonts (528).
+        let exth_flags: u32 = if self.font_hrefs.is_empty() {
+            0x50
+        } else {
+            0x1050
+        };
+        record0.extend_from_slice(&exth_flags.to_be_bytes());
 
         // Unknown
         record0.extend_from_slice(&[0u8; 32]);
@@ -924,6 +937,29 @@ pub(super) fn sanitize_title(title: &str) -> String {
         .replace(' ', "_")
 }
 
+/// Number of bytes after `end` needed to complete a UTF-8 character that a
+/// record boundary at `end` splits in half (0 if the cut is on a boundary).
+fn utf8_overlap(text: &[u8], end: usize) -> usize {
+    if end >= text.len() {
+        return 0;
+    }
+    let mut lead = end;
+    while lead > 0 && end - lead < 4 && text[lead - 1] & 0xC0 == 0x80 {
+        lead -= 1;
+    }
+    if lead == 0 {
+        return 0;
+    }
+    let char_len: usize = match text[lead - 1] {
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => return 0,
+    };
+    let have = end - (lead - 1);
+    char_len.saturating_sub(have).min(text.len() - end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,5 +968,18 @@ mod tests {
     fn test_sanitize_title() {
         assert_eq!(sanitize_title("Hello World"), "Hello_World");
         assert_eq!(sanitize_title("Test <Book>"), "Test_Book");
+    }
+
+    #[test]
+    fn utf8_overlap_completes_split_characters() {
+        let text = "a中文".as_bytes();
+        assert_eq!(utf8_overlap(text, 1), 0);
+        assert_eq!(utf8_overlap(text, 2), 2);
+        assert_eq!(utf8_overlap(text, 3), 1);
+        assert_eq!(utf8_overlap(text, 4), 0);
+        assert_eq!(utf8_overlap(text, text.len()), 0);
+        let emoji = "😀".as_bytes();
+        assert_eq!(utf8_overlap(emoji, 1), 3);
+        assert_eq!(utf8_overlap(emoji, 3), 1);
     }
 }

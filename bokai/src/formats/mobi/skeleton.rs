@@ -294,6 +294,9 @@ impl Chunker {
 
                 if quote == b'"' {
                     let aid = String::from_utf8_lossy(aid_bytes).to_string();
+                    // Link targets must point at the element's `<`, not at
+                    // the ` aid="` attribute inside the start tag.
+                    let offset = memchr::memrchr(b'<', &text[..offset]).unwrap_or(offset);
 
                     // `offset` is in reassembled coordinates.
                     let (seq_num, offset_in_chunk) = if chunk_table.is_empty() {
@@ -676,6 +679,25 @@ mod chunker_tests {
             "each spine file must have a distinct chunk selector; \
              got {:?}",
             all_selectors,
+        );
+    }
+
+    #[test]
+    fn aid_offset_points_at_tag_start() {
+        let html = b"<html><head></head><body><p>x</p>\
+            <p class=\"note\" id=\"target\">note</p></body></html>"
+            .to_vec();
+        let mut chunker = Chunker::new();
+        let result = chunker.process(&[("a.xhtml".to_string(), html)]);
+        let aid = &result.id_map[&("a.xhtml".to_string(), "target".to_string())];
+        let (seq, off, _) = result.aid_offset_map[aid];
+        let chunk = &result.chunk_table[seq];
+        let skel_len = result.skel_table[0].length;
+        let chunk_bytes = &result.text[skel_len..skel_len + chunk.length];
+        assert!(
+            chunk_bytes[off..].starts_with(b"<p class=\"note\""),
+            "offset {off} lands on {:?}",
+            String::from_utf8_lossy(&chunk_bytes[off..])
         );
     }
 }
