@@ -229,7 +229,58 @@ pub fn transform_mobi_html(
     // Step 9: The same treatment for whole elements HTML5 no longer defines
     // (`<font>`, `<center>`) and MOBI's periodical-only ones (`<block>`,
     // `<articlename>`, `<contributor>`), which were never HTML at all.
-    super::transform::convert_obsolete_elements(&output)
+    let mut output = super::transform::convert_obsolete_elements(&output);
+
+    // Step 10: Fix stray solidi between attributes (real AZW3/MOBI quirk).
+    fix_stray_attribute_solidus(&mut output);
+
+    output
+}
+
+/// Fix a misplaced self-closing solidus between a quoted attribute value
+/// and a following attribute: `<img src="x.gif"/ alt="">`. Left alone, the XML
+/// parser glues the next attribute into `src` or swallows following content.
+pub(crate) fn fix_stray_attribute_solidus(html: &mut Vec<u8>) {
+    let mut cleaned = Vec::with_capacity(html.len());
+    let mut in_tag = false;
+    let mut in_quote = false;
+    let mut relocate_solidus = false;
+    let mut i = 0;
+    while i < html.len() {
+        let b = html[i];
+        if in_tag && in_quote {
+            cleaned.push(b);
+            i += 1;
+            if b == b'"' {
+                in_quote = false;
+                if html.get(i) == Some(&b'/') && html.get(i + 1).is_some_and(|&n| n != b'>') {
+                    i += 1;
+                    relocate_solidus = true;
+                    if html.get(i).is_some_and(|n| !n.is_ascii_whitespace()) {
+                        cleaned.push(b' ');
+                    }
+                }
+            }
+            continue;
+        }
+        match b {
+            b'<' => in_tag = true,
+            b'>' => {
+                in_tag = false;
+                if relocate_solidus {
+                    relocate_solidus = false;
+                    if cleaned.last() != Some(&b'/') {
+                        cleaned.push(b'/');
+                    }
+                }
+            }
+            b'"' if in_tag => in_quote = true,
+            _ => {}
+        }
+        cleaned.push(b);
+        i += 1;
+    }
+    *html = cleaned;
 }
 
 /// Rewrite one `<img>` tag, turning its record references into a single `src`.
@@ -493,5 +544,39 @@ mod tests {
             "Whitespace-only filepos should be removed: {}",
             result_str
         );
+    }
+
+    #[test]
+    fn test_transform_stray_attribute_solidus() {
+        let assets = vec![PathBuf::from("images/image_0000.gif")];
+
+        let html = b"<img id=\"c1\" recindex=\"00001\"/ alt=\"\">";
+        let result = transform_mobi_html(html, &assets, &[]);
+        let result_str = String::from_utf8_lossy(&result);
+        assert!(
+            result_str.contains("<img id=\"c1\" alt=\"\" src=\"images/image_0000.gif\"/>"),
+            "solidus must be relocated: {result_str}"
+        );
+
+        let html = b"<img src=\"images/x.gif\"/ alt=\"\"><img src=\"images/y.gif\"/alt=\"a\">";
+        let result = transform_mobi_html(html, &[], &[]);
+        let result_str = String::from_utf8_lossy(&result);
+        assert!(
+            result_str.contains("src=\"images/x.gif\" alt=\"\"/>"),
+            "{result_str}"
+        );
+        assert!(
+            result_str.contains("src=\"images/y.gif\" alt=\"a\"/>"),
+            "{result_str}"
+        );
+
+        let html = b"<img src=\"images/x.gif\"/><p>a \"quoted\"/ thing</p>";
+        let result = transform_mobi_html(html, &[], &[]);
+        let result_str = String::from_utf8_lossy(&result);
+        assert!(
+            result_str.contains("src=\"images/x.gif\"/>"),
+            "{result_str}"
+        );
+        assert!(result_str.contains("\"quoted\"/ thing"), "{result_str}");
     }
 }

@@ -803,7 +803,10 @@ impl Azw3Importer {
 
         // Strip Amazon-specific attributes (aid, data-Amzn*) — except
         // link-target aids, which become `id="aid-{value}"` anchors.
-        let cleaned = transform::strip_kindle_attributes_fast(&delinked, linked_aids);
+        let mut cleaned = transform::strip_kindle_attributes_fast(&delinked, linked_aids);
+
+        // Fix stray solidi between attributes (`src="x.gif"/ alt=""`).
+        crate::formats::mobi::filepos::fix_stray_attribute_solidus(&mut cleaned);
 
         // Ensure the root `<html>` carries both `xml:lang` and `lang`.
         // Calibre's AZW3 exporter scrubs `xml:lang` and leaves only `lang=`,
