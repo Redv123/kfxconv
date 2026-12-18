@@ -1981,7 +1981,12 @@ fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut 
         while end < bytes.len() && bytes[end].is_ascii_digit() {
             end += 1;
         }
-        if is_short_ascii_digit_run(&text[at..end]) {
+        // Digits touching other ASCII text (`?s=46`, `v1.2`, `1/2`) belong to
+        // that Latin run, which the line lays sideways as a whole.
+        let touches_latin = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_graphic());
+        let isolated = !touches_latin(at.checked_sub(1).and_then(|i| bytes.get(i)))
+            && !touches_latin(bytes.get(end));
+        if isolated && is_short_ascii_digit_run(&text[at..end]) {
             if plain_from < at {
                 emit_vertical_plain_slice(&text[plain_from..at], ctx, stream);
             }
@@ -4001,6 +4006,36 @@ mod tests {
         };
         assert_eq!(combined(WritingMode::HorizontalTb), 0);
         assert_eq!(combined(WritingMode::VerticalRl), 2);
+    }
+
+    /// Digits inside a Latin run (a URL, `v1.2`, `1/2`) belong to that run,
+    /// which a vertical line lays sideways; combining them would stand a few
+    /// digits upright in the middle of it. Kindle's own conversions leave them.
+    #[test]
+    fn digits_touching_latin_text_stay_in_the_line() {
+        let mut ctx = ExportContext::new();
+        ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        let mut stream = TokenStream::new();
+        let url = "https://x.com/a/status/1?s=46&t=EO-Z25mFRRkE1REg";
+        emit_text_with_tatechuyoko(url, &mut ctx, &mut stream);
+        emit_text_with_tatechuyoko("v1.2と1/2", &mut ctx, &mut stream);
+        assert!(
+            !stream
+                .iter()
+                .any(|t| matches!(t, KfxToken::InlineElement(_))),
+            "no digit run touching ASCII text combines"
+        );
+
+        let mut stream = TokenStream::new();
+        emit_text_with_tatechuyoko("第12話「3」", &mut ctx, &mut stream);
+        let combined: Vec<&str> = stream
+            .iter()
+            .filter_map(|t| match t {
+                KfxToken::InlineElement(e) => Some(e.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(combined, ["12", "3"]);
     }
 
     #[test]
