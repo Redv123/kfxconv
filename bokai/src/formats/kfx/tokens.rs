@@ -100,6 +100,10 @@ pub struct ElementStart {
     /// `$104 list_start_offset` — the ordinal this list, or this item, counts
     /// from.
     pub list_start: Option<u32>,
+    /// Emit `yj.table_features` (`[pan_zoom, scale_fit]`) and `yj.table_selection_mode`.
+    pub table_features: bool,
+    /// Emit `table_border_collapse: true` and zero border spacing on the table.
+    pub table_border_collapse: bool,
 }
 
 /// One column-geometry entry of a table's `column_format`.
@@ -146,6 +150,8 @@ impl ElementStart {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }
     }
 
@@ -281,6 +287,8 @@ impl TokenStream {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
     }
 

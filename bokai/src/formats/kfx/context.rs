@@ -699,6 +699,23 @@ pub struct ExportContext {
 
     /// `NoteRole` per node, read through [`Self::note_role`].
     note_roles: HashMap<GlobalNodeId, NoteRole>,
+
+    /// Set when any exported storyline contains a `Role::Table`.
+    pub has_tables: bool,
+}
+
+/// Role-driven property strip applied when converting an IR style for a
+/// specific element role (see [`ExportContext::register_style_id_with_options`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RoleStrip {
+    /// No role-specific stripping.
+    #[default]
+    None,
+    /// Lists shed authored start-edge margin/padding (the renderer's native
+    /// gutter replaces them).
+    ListIndent,
+    /// Table cells shed authored min/max-width (column_format carries widths).
+    CellWidth,
 }
 
 /// Ruby annotation string → `(ruby_name, ruby_id)`. Annotations group into
@@ -833,6 +850,7 @@ impl ExportContext {
             document_direction: KfxSymbol::Ltr,
             content_language: String::new(),
             note_roles: HashMap::new(),
+            has_tables: false,
         }
     }
 
@@ -1215,13 +1233,13 @@ impl ExportContext {
             style_pool,
             class_hint,
             extras,
-            false,
+            RoleStrip::None,
             crate::formats::kfx::collapse::MarginAdjust::default(),
         )
     }
 
     /// Register an IR style with parent diffing, optional extra KFX properties,
-    /// optional list-indent stripping, and static block-margin overrides.
+    /// optional role-driven property stripping, and static block-margin overrides.
     #[allow(clippy::too_many_arguments)]
     pub fn register_style_id_with_options(
         &mut self,
@@ -1230,10 +1248,10 @@ impl ExportContext {
         style_pool: &crate::style::StylePool,
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
-        strip_list_indent: bool,
+        strip: RoleStrip,
         adjust: crate::formats::kfx::collapse::MarginAdjust,
     ) -> u64 {
-        if extras.is_empty() && !strip_list_indent && adjust.is_identity() {
+        if extras.is_empty() && strip == RoleStrip::None && adjust.is_identity() {
             return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
         }
         let mut kfx_style = self
@@ -1279,8 +1297,9 @@ impl ExportContext {
                 }
             }
         }
-        if strip_list_indent {
-            match wm {
+        match strip {
+            RoleStrip::None => {}
+            RoleStrip::ListIndent => match wm {
                 crate::style::WritingMode::VerticalRl
                 | crate::style::WritingMode::VerticalLr => {
                     kfx_style.unset(KfxSymbol::MarginTop);
@@ -1290,6 +1309,10 @@ impl ExportContext {
                     kfx_style.unset(KfxSymbol::MarginLeft);
                     kfx_style.unset(KfxSymbol::PaddingLeft);
                 }
+            },
+            RoleStrip::CellWidth => {
+                kfx_style.unset(KfxSymbol::MinWidth);
+                kfx_style.unset(KfxSymbol::MaxWidth);
             }
         }
         for (symbol, value) in extras {

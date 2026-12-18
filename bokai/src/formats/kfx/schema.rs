@@ -395,12 +395,13 @@ impl KfxSchema {
             },
             vec![],
         );
-        // Table cells → type: text (both th and td)
+        // Table cells → type: container (the shape Kindle Previewer emits and the
+        // device's table renderer lays out as cells; bare $269 text linearizes).
         self.export_strategy_table.insert(
             Role::TableCell,
             Strategy::Structure {
                 role: Role::TableCell,
-                kfx_type: KfxSymbol::Text,
+                kfx_type: KfxSymbol::Container,
             },
         );
 

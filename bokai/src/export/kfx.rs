@@ -994,6 +994,8 @@ struct ContentFacts {
     jxr_image: bool,
     /// A JPEG payload carrying restart markers — `yj_jpg_rst_marker_present`.
     jpeg_restart_markers: bool,
+    /// Any storyline holds a `table` ($278) — `yj_table` / `yj_table_viewer`.
+    has_tables: bool,
     /// Positions in the longest section, for `reflow-section-size`.
     max_section_pids: i64,
 }
@@ -1021,6 +1023,11 @@ impl ContentFacts {
                         facts.jxr_image = true;
                     }
                 }
+                (t, FragmentData::Ion(ion)) if t == KfxSymbol::Storyline as u64 => {
+                    if !facts.has_tables && ion_has_table(ion) {
+                        facts.has_tables = true;
+                    }
+                }
                 // Only JPEG payloads: `FF D0`-`FF D7` is a marker inside JPEG
                 // entropy-coded data, and a font may hold those bytes for
                 // unrelated reasons.
@@ -1045,6 +1052,21 @@ impl ContentFacts {
     fn reflow_section_size(&self) -> Option<i64> {
         (self.max_section_pids > SECTION_PID_BOUND)
             .then(|| (((self.max_section_pids - SECTION_PID_BOUND) / 16384) + 2).min(256))
+    }
+}
+
+fn ion_has_table(value: &IonValue) -> bool {
+    match value.unwrap_annotated() {
+        IonValue::Struct(fields) => {
+            if get_field(fields, KfxSymbol::Type as u64).and_then(|v| v.as_symbol())
+                == Some(KfxSymbol::Table as u64)
+            {
+                return true;
+            }
+            fields.iter().any(|(_, v)| ion_has_table(v))
+        }
+        IonValue::List(items) => items.iter().any(ion_has_table),
+        _ => false,
     }
 }
 
@@ -1137,6 +1159,15 @@ fn build_content_features_fragment(ctx: &ExportContext, facts: ContentFacts) -> 
             "com.amazon.yjconversion",
             "yj_mixed_writing_mode",
             1,
+        ));
+    }
+
+    if facts.has_tables || ctx.has_tables {
+        features.push(content_feature("com.amazon.yjconversion", "yj_table", 7));
+        features.push(content_feature(
+            "com.amazon.yjconversion",
+            "yj_table_viewer",
+            2,
         ));
     }
 

@@ -268,6 +268,8 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         row_span,
         column_format: Vec::new(),
         list_start,
+        table_features: false,
+        table_border_collapse: false,
     }));
 
     // `tokenize_column_format` emits a table's `<colgroup>` ahead of its rows.
@@ -758,6 +760,13 @@ where
                     node_role
                 };
                 let node_id = chapter.alloc_node(Node::new(node_role));
+                if node_role == Role::TableCell
+                    && stack
+                        .iter()
+                        .any(|(id, _, _)| chapter.node(*id).is_some_and(|n| n.role == Role::TableHead))
+                {
+                    chapter.semantics.set_header_cell(node_id, true);
+                }
 
                 // `linked_image_href`: an image's `link_to`, emitted as an `<a>`
                 // around its whole structure.
@@ -2132,9 +2141,13 @@ fn walk_node_for_export(
     let class_hint = chapter.semantics.class(node_id);
     // `spans`: a cell's span, carried in its style.
     let spans = cell_span_properties(chapter, node_id);
-    // Lists shed their authored start-edge indent: the Kindle renderer supplies
-    // its own list gutter, so keeping margin/padding would double the indent.
-    let strip_list_indent = matches!(node.role, Role::UnorderedList | Role::OrderedList);
+    // Lists shed their authored start-edge indent, and table cells shed
+    // authored min/max-width (column_format carries widths).
+    let strip = match node.role {
+        Role::UnorderedList | Role::OrderedList => crate::formats::kfx::context::RoleStrip::ListIndent,
+        Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
+        _ => crate::formats::kfx::context::RoleStrip::None,
+    };
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
     let style_symbol = ctx.register_style_id_with_options(
         node.style,
@@ -2142,15 +2155,14 @@ fn walk_node_for_export(
         &chapter.styles,
         class_hint,
         &spans,
-        strip_list_indent,
+        strip,
         node_adjust,
     );
     elem.style_symbol = Some(style_symbol);
 
-    // `needs_container_wrapper`: a bordered element other than a `Role::Rule`,
-    // which draws its border bare, or `Role::Image` (the wrapper assumes text
-    // content with an inner `type: text` element, which would swallow the image).
-    elem.needs_container_wrapper = !matches!(node.role, Role::Rule | Role::Image)
+    // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
+    // `Role::Image`, or `Role::TableCell` (which is already `type: container`).
+    elem.needs_container_wrapper = !matches!(node.role, Role::Rule | Role::Image | Role::TableCell)
         && chapter
             .styles
             .get(node.style)
@@ -2169,13 +2181,13 @@ fn walk_node_for_export(
     // A `type: container`'s `layout` is its children's block-progression axis,
     // keyed to the box's own resolved writing mode: `horizontal` for vertical
     // text (縦書き), `vertical` for horizontal-tb.
-    if elem.needs_container_wrapper {
+    if elem.needs_container_wrapper || node.role == Role::TableCell {
         use crate::style::WritingMode;
         let wm = chapter
             .styles
             .get(node.style)
-            .map(|s| s.writing_mode)
-            .unwrap_or_default();
+            .map(|s| ctx.rendered_writing_mode(s.writing_mode))
+            .unwrap_or_else(|| ctx.ir_document_writing_mode());
         let layout = match wm {
             WritingMode::VerticalRl | WritingMode::VerticalLr => KfxSymbol::Horizontal,
             WritingMode::HorizontalTb => KfxSymbol::Vertical,
@@ -2237,41 +2249,170 @@ fn walk_node_for_export(
         elem.set_semantic(SemanticTarget::EpubType, epub_type.to_string());
     }
 
-    // A `Role::Table` carries its `<colgroup>` as a `column_format` field,
-    // with no element of its own.
+    // A `Role::Table` carries viewer features, border collapsing, and its
+    // `<colgroup>` as `column_format` (falling back to text-volume heuristic
+    // widths when no `<colgroup>` is authored).
     if node.role == Role::Table {
+        ctx.has_tables = true;
+        elem.table_features = true;
+        elem.table_border_collapse = chapter
+            .styles
+            .get(node.style)
+            .is_some_and(|s| s.border_collapse == crate::style::BorderCollapse::Collapse);
         elem.column_format = collect_column_format(chapter, node_id, ctx);
+        if elem.column_format.is_empty() {
+            elem.column_format = table_column_widths(chapter, node_id)
+                .into_iter()
+                .map(|w| ColumnFormat {
+                    fields: vec![(
+                        KfxSymbol::Width as u64,
+                        crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                            value: (w * 1e4).round() / 1e4,
+                            unit: KfxSymbol::Percent,
+                        },
+                    )],
+                    span: None,
+                })
+                .collect();
+        }
     }
 
     elem.list_start = chapter.semantics.list_start(node_id);
 
     stream.push(KfxToken::start_element(elem));
 
-    // Emit text content if present
-    if !node.text.is_empty() {
-        let text = chapter.text(node.text);
-        if !text.is_empty() {
-            if sets_vertically(chapter, node.style, ctx) {
-                emit_vertical_plain_slice(text, ctx, stream);
-            } else {
-                stream.push(KfxToken::Text(text.to_string()));
+    if node.role == Role::TableCell {
+        // Table cells are `$270` containers: any inline flow must live inside a
+        // default-styled `$269` text run child so containers carry no bare text
+        // ref and cell borders are not drawn twice.
+        let mut run_open = false;
+        let open_run = |ctx: &mut ExportContext, stream: &mut TokenStream, run_open: &mut bool| {
+            if !*run_open {
+                let mut run = ElementStart::new(Role::Paragraph);
+                run.style_symbol = Some(ctx.cite_default_style());
+                stream.push(KfxToken::start_element(run));
+                *run_open = true;
+            }
+        };
+        if !node.text.is_empty() {
+            let text = chapter.text(node.text);
+            if !text.is_empty() {
+                open_run(ctx, stream, &mut run_open);
+                if sets_vertically(chapter, node.style, ctx) {
+                    emit_vertical_plain_slice(text, ctx, stream);
+                } else {
+                    stream.push(KfxToken::Text(text.to_string()));
+                }
             }
         }
-    }
-
-    // Walk children, the column group excepted: its table's `column_format`
-    // consumes it.
-    for child in chapter.children(node_id) {
-        if chapter
-            .node(child)
-            .is_some_and(|n| n.role == Role::ColumnGroup)
-        {
-            continue;
+        for child in chapter.children(node_id) {
+            let Some(child_node) = chapter.node(child) else {
+                continue;
+            };
+            if child_node.role == Role::ColumnGroup {
+                continue;
+            }
+            if matches!(
+                child_node.role,
+                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+            ) {
+                open_run(ctx, stream, &mut run_open);
+            } else if run_open {
+                stream.push(KfxToken::EndElement);
+                run_open = false;
+            }
+            walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
         }
-        walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
+        if run_open {
+            stream.push(KfxToken::EndElement);
+        }
+    } else {
+        // Emit text content if present
+        if !node.text.is_empty() {
+            let text = chapter.text(node.text);
+            if !text.is_empty() {
+                if sets_vertically(chapter, node.style, ctx) {
+                    emit_vertical_plain_slice(text, ctx, stream);
+                } else {
+                    stream.push(KfxToken::Text(text.to_string()));
+                }
+            }
+        }
+
+        // Walk children, the column group excepted: its table's `column_format`
+        // consumes it.
+        for child in chapter.children(node_id) {
+            if chapter
+                .node(child)
+                .is_some_and(|n| n.role == Role::ColumnGroup)
+            {
+                continue;
+            }
+            walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
+        }
     }
 
     stream.push(KfxToken::EndElement);
+}
+
+/// Per-column widths (percent) for a table's `column_format` when no `<colgroup>`
+/// is authored, estimated from non-spanning text volume per column.
+fn table_column_widths(chapter: &Chapter, table_id: NodeId) -> Vec<f64> {
+    fn subtree_text_chars(chapter: &Chapter, id: NodeId) -> usize {
+        let mut n = 0;
+        if let Some(node) = chapter.node(id)
+            && !node.text.is_empty()
+        {
+            n += chapter.text(node.text).chars().count();
+        }
+        for child in chapter.children(id) {
+            n += subtree_text_chars(chapter, child);
+        }
+        n
+    }
+    fn visit_row(chapter: &Chapter, row_id: NodeId, totals: &mut Vec<usize>) {
+        let mut col = 0usize;
+        for cell in chapter.children(row_id) {
+            if chapter.node(cell).map(|n| n.role) != Some(Role::TableCell) {
+                continue;
+            }
+            let span = chapter.semantics.col_span(cell).unwrap_or(1).max(1) as usize;
+            if span == 1 {
+                if totals.len() <= col {
+                    totals.resize(col + 1, 0);
+                }
+                totals[col] += subtree_text_chars(chapter, cell);
+            }
+            col += span;
+        }
+    }
+
+    let mut totals: Vec<usize> = Vec::new();
+    for child in chapter.children(table_id) {
+        match chapter.node(child).map(|n| n.role) {
+            Some(Role::TableRow) => visit_row(chapter, child, &mut totals),
+            Some(Role::TableHead | Role::TableBody) => {
+                for row in chapter.children(child) {
+                    if chapter.node(row).map(|n| n.role) == Some(Role::TableRow) {
+                        visit_row(chapter, row, &mut totals);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if totals.len() < 2 {
+        return Vec::new();
+    }
+    let sum: usize = totals.iter().sum();
+    if sum == 0 {
+        return vec![90.0 / totals.len() as f64; totals.len()];
+    }
+    totals
+        .iter()
+        .map(|&t| (90.0 * t as f64 / sum as f64).max(8.0))
+        .collect()
 }
 
 /// Read `$148 table_column_span` / `$149 table_row_span` out of a named
@@ -3116,6 +3257,45 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         fields.push((sym!(Layout), IonValue::Symbol(layout)));
                     } else if let Some(kfx_type) = schema().kfx_type_for_role(elem.role) {
                         fields.push((sym!(Type), IonValue::Symbol(kfx_type as u64)));
+                    }
+
+                    // Table cells are `$270` containers and require an explicit `layout`.
+                    if elem.role == Role::TableCell && !elem.needs_container_wrapper {
+                        let layout = elem
+                            .container_layout
+                            .unwrap_or(ctx.container_layout_symbol() as u64);
+                        fields.push((sym!(Layout), IonValue::Symbol(layout)));
+                    }
+
+                    // Table elements carry viewer features, selection mode, and
+                    // border-collapse flags for Kindle's native table renderer.
+                    if elem.table_features {
+                        fields.push((
+                            sym!(YjTableFeatures),
+                            IonValue::List(vec![
+                                IonValue::Symbol(sym!(PanZoom)),
+                                IonValue::Symbol(sym!(ScaleFit)),
+                            ]),
+                        ));
+                        fields.push((
+                            sym!(YjTableSelectionMode),
+                            IonValue::Symbol(sym!(YjRegional)),
+                        ));
+                        if elem.table_border_collapse {
+                            fields.push((sym!(TableBorderCollapse), IonValue::Bool(true)));
+                            for spacing in [
+                                KfxSymbol::BorderSpacingVertical,
+                                KfxSymbol::BorderSpacingHorizontal,
+                            ] {
+                                fields.push((
+                                    spacing as u64,
+                                    IonValue::Struct(vec![
+                                        (sym!(Value), IonValue::Decimal("0".to_string())),
+                                        (sym!(Unit), IonValue::Symbol(sym!(Pt))),
+                                    ]),
+                                ));
+                            }
+                        }
                     }
 
                     // Add semantic type annotation if the strategy specifies one
@@ -4022,6 +4202,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
 
@@ -4065,6 +4247,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
 
@@ -4116,6 +4300,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
 
@@ -4171,6 +4357,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
 
@@ -4240,6 +4428,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.push(KfxToken::Text("「いや".to_string()));
         // Nested tate-chu-yoko run: 2 characters of its own, one position
@@ -4271,6 +4461,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
         stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -4396,6 +4588,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.push(KfxToken::Text("「いや".to_string()));
         stream.push(KfxToken::start_element(ElementStart {
@@ -4425,6 +4619,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
         stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -5764,6 +5960,8 @@ mod tests {
             row_span: None,
             column_format: Vec::new(),
             list_start: None,
+            table_features: false,
+            table_border_collapse: false,
         }));
         stream.end_element();
 
@@ -6335,6 +6533,115 @@ mod tests {
                 value: 1.44,
                 unit: KfxSymbol::Rem,
             })
+        );
+    }
+
+    #[test]
+    fn table_emits_viewer_features_heuristic_columns_and_container_cells() {
+        use crate::style::{BorderCollapse, ComputedStyle, Length};
+
+        let mut chapter = Chapter::new();
+        let mut t_style = ComputedStyle::default();
+        t_style.border_collapse = BorderCollapse::Collapse;
+        let t_sid = chapter.styles.intern(t_style);
+        let mut table = Node::new(Role::Table);
+        table.style = t_sid;
+        let table_id = chapter.alloc_node(table);
+        let root = chapter.root();
+        chapter.append_child(root, table_id);
+
+        let thead = chapter.alloc_node(Node::new(Role::TableHead));
+        chapter.append_child(table_id, thead);
+        let row = chapter.alloc_node(Node::new(Role::TableRow));
+        chapter.append_child(thead, row);
+
+        let mut cell_style = ComputedStyle::default();
+        cell_style.min_width = Length::Px(100.0);
+        let c_sid = chapter.styles.intern(cell_style);
+        for text in ["A", "Longer header"] {
+            let mut cell = Node::new(Role::TableCell);
+            cell.style = c_sid;
+            let cell_id = chapter.alloc_node(cell);
+            chapter.append_child(row, cell_id);
+            let tr = chapter.append_text(text);
+            let mut tn = Node::new(Role::Text);
+            tn.text = tr;
+            let tid = chapter.alloc_node(tn);
+            chapter.append_child(cell_id, tid);
+        }
+
+        let mut ctx = ExportContext::new();
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+        assert!(ctx.has_tables);
+
+        let table_fields = ion.as_list().unwrap()[0].as_struct().unwrap();
+        assert!(
+            table_fields
+                .iter()
+                .any(|(k, _)| *k == KfxSymbol::YjTableFeatures as u64)
+        );
+        assert!(table_fields.iter().any(|(k, v)| {
+            *k == KfxSymbol::YjTableSelectionMode as u64
+                && v.as_symbol() == Some(KfxSymbol::YjRegional as u64)
+        }));
+        assert!(table_fields.iter().any(|(k, v)| {
+            *k == KfxSymbol::TableBorderCollapse as u64 && *v == IonValue::Bool(true)
+        }));
+        let col_fmt = table_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ColumnFormat as u64)
+            .and_then(|(_, v)| v.as_list())
+            .expect("column_format fallback generated");
+        assert_eq!(col_fmt.len(), 2);
+
+        let thead_fields = table_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
+            .and_then(|(_, v)| v.as_list())
+            .unwrap()[0]
+            .as_struct()
+            .unwrap();
+        let row_fields = thead_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
+            .and_then(|(_, v)| v.as_list())
+            .unwrap()[0]
+            .as_struct()
+            .unwrap();
+        let cell_fields = row_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
+            .and_then(|(_, v)| v.as_list())
+            .unwrap()[0]
+            .as_struct()
+            .unwrap();
+        assert_eq!(
+            cell_fields
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Type as u64)
+                .and_then(|(_, v)| v.as_symbol()),
+            Some(KfxSymbol::Container as u64)
+        );
+        assert_eq!(
+            cell_fields
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Layout as u64)
+                .and_then(|(_, v)| v.as_symbol()),
+            Some(KfxSymbol::Vertical as u64)
+        );
+        let cell_inner = cell_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
+            .and_then(|(_, v)| v.as_list())
+            .expect("cell wraps inline text in inner text element");
+        assert_eq!(
+            cell_inner[0]
+                .as_struct()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Type as u64)
+                .and_then(|(_, v)| v.as_symbol()),
+            Some(KfxSymbol::Text as u64)
         );
     }
 }
