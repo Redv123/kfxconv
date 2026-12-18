@@ -281,8 +281,9 @@ fn note_role_counts(book: &mut Book) -> (usize, usize) {
     (references, bodies)
 }
 
-/// `(footnotes, noterefs)`: the `"footnote"` and `"noteref"` `epub:type` tokens
-/// in `book` exported to KFX and read back.
+/// `(note bodies, noterefs)`: the note-body (`footnote`, `endnote`,
+/// `rearnote`) and `noteref` `epub:type` tokens in `book` exported to KFX and
+/// read back.
 fn kfx_popup_markers(book: &mut Book) -> (usize, usize) {
     let mut buf = std::io::Cursor::new(Vec::new());
     book.export(bokai::Format::Kfx, &mut buf)
@@ -302,7 +303,7 @@ fn kfx_popup_markers(book: &mut Book) -> (usize, usize) {
             };
             for token in epub_type.split_whitespace() {
                 match token {
-                    "footnote" => footnotes += 1,
+                    "footnote" | "endnote" | "rearnote" => footnotes += 1,
                     "noteref" => noterefs += 1,
                     _ => {}
                 }

@@ -348,6 +348,9 @@ fn note_epub_type(classification: u64) -> Option<&'static str> {
 }
 
 /// The note classification of `elem`, from its `epub:type` or its `NoteRole`.
+/// A note body known only from its links (`NoteRole::Body`, no `epub:type`)
+/// is `yj.endnote`, as Kindle Previewer classifies such notes, without the
+/// `position: footer` a `footnote` takes.
 fn element_note_classification(elem: &ElementStart, ctx: &ExportContext) -> Option<u64> {
     if let Some(classification) = elem
         .get_semantic(SemanticTarget::EpubType)
@@ -356,9 +359,7 @@ fn element_note_classification(elem: &ElementStart, ctx: &ExportContext) -> Opti
         return Some(classification);
     }
     let node_id = elem.node_id?;
-    (ctx.note_role(node_id) == Some(NoteRole::Body))
-        .then(|| note_classification(NoteRole::Body.epub_type()))
-        .flatten()
+    (ctx.note_role(node_id) == Some(NoteRole::Body)).then_some(KfxSymbol::YjEndnote as u64)
 }
 
 /// Push `$615 yj.classification` for a note body, and `$183 position` =
@@ -5537,10 +5538,10 @@ mod tests {
         let ion = build_storyline_ion(&chapter, &mut ctx);
 
         assert!(
-            carries_symbol_field(&ion, KfxSymbol::YjClassification, KfxSymbol::Footnote),
-            "an inferred note body is a footnote"
+            carries_symbol_field(&ion, KfxSymbol::YjClassification, KfxSymbol::YjEndnote),
+            "an inferred note body is a yj.endnote, as Kindle Previewer has it"
         );
-        assert!(carries_symbol_field(
+        assert!(!carries_symbol_field(
             &ion,
             KfxSymbol::Position,
             KfxSymbol::Footer

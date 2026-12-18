@@ -1,6 +1,6 @@
 //! Markup common in English EPUBs reaches the KFX it exports in the shape
 //! Kindle Previewer's own conversion of the same EPUB gives it: definition
-//! lists and superscript note markers.
+//! lists, superscript note markers, and back-of-book notes.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -309,4 +309,39 @@ fn link_inside_sup_keeps_superscript() {
             para.events
         );
     }
+}
+
+/// Notes the EPUB never labels, found by their links pointing at each other
+/// and gathered at the back of the book, are `yj.endnote` with no `position`,
+/// as Kindle Previewer classifies them.
+#[test]
+fn inferred_back_of_book_notes_are_endnotes() {
+    let ex = Exported::new(
+        "sup { font-size: 75%; }",
+        &[
+            (
+                "ch1.xhtml",
+                r#"<p>The tide turned.<sup><a href="notes.xhtml#n1" id="r1">1</a></sup></p>
+<p>Then it rained.<sup><a href="notes.xhtml#n2" id="r2">2</a></sup></p>"#,
+            ),
+            (
+                "notes.xhtml",
+                r#"<h1>Notes</h1>
+<p class="note" id="n1"><a href="ch1.xhtml#r1">1</a> The first note.</p>
+<p class="note" id="n2"><a href="ch1.xhtml#r2">2</a> The second note.</p>"#,
+            ),
+        ],
+    );
+    let texts = ex.texts();
+    let note = texts
+        .iter()
+        .find(|t| t.text.contains("The first note."))
+        .expect("note body");
+    assert_eq!(
+        note.fields.get("yj.classification").map(String::as_str),
+        Some("yj.endnote"),
+        "{:?}",
+        note.fields
+    );
+    assert!(!note.fields.contains_key("position"), "{:?}", note.fields);
 }
