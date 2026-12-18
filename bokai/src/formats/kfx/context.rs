@@ -1108,15 +1108,8 @@ impl ExportContext {
         {
             kfx_style.set(KfxSymbol::TextAlignment, KfxValue::Symbol(KfxSymbol::Start));
         }
-        if is_link && kfx_style.get(KfxSymbol::Underline).is_none() {
-            kfx_style.set(
-                KfxSymbol::Underline,
-                KfxValue::Symbol(if ir_style.text_decoration_underline {
-                    KfxSymbol::Solid
-                } else {
-                    KfxSymbol::None
-                }),
-            );
+        if is_link {
+            move_link_colour_into_states(&mut kfx_style, &ir_style, parent_ref);
         }
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
@@ -1610,6 +1603,35 @@ impl ExportContext {
         };
         let gid = GlobalNodeId::new(chapter_id, node_id);
         self.anchor_registry.is_internal_target(gid)
+    }
+}
+
+/// Write a link's colour as Kindle's own conversions do: inside
+/// `link_unvisited_style` and `link_visited_style`, never as the link's
+/// `text_color`. A link coloured as the text it would inherit (the parent's
+/// colour, black where none is set) carries no colour at all.
+fn move_link_colour_into_states(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    ir_style: &crate::style::ComputedStyle,
+    parent: &crate::style::ComputedStyle,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    let inherited = parent.color.unwrap_or(crate::style::Color::BLACK);
+    let colour = kfx_style.get(KfxSymbol::TextColor).cloned();
+    kfx_style.unset(KfxSymbol::TextColor);
+    if ir_style.color.is_none_or(|c| c == inherited) {
+        return;
+    }
+    if let Some(KfxValue::Integer(argb)) = colour {
+        for state in [KfxSymbol::LinkUnvisitedStyle, KfxSymbol::LinkVisitedStyle] {
+            kfx_style.set(
+                state,
+                KfxValue::StructField {
+                    field: KfxSymbol::TextColor,
+                    value: argb,
+                },
+            );
+        }
     }
 }
 

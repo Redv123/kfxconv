@@ -1,6 +1,7 @@
 //! Vertical-text CSS a Japanese EPUB carries reaches the KFX it exports, in the
 //! shape Kindle Previewer's own conversion of the same EPUB gives it:
-//! `text-orientation` and `text-align-last`, unprefixed or `-epub-` prefixed.
+//! `text-orientation` and `text-align-last`, unprefixed or `-epub-` prefixed,
+//! and link colours.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -74,16 +75,32 @@ fn style_settings(css: &str, body: &str) -> BTreeSet<(String, String)> {
             continue;
         }
         let v = e.parse_ion().expect("style ion");
-        for (k, x) in v.unwrap_annotated().as_struct().unwrap_or_default() {
-            if let IonValue::Symbol(s) = x {
-                set.insert((
-                    pkg.symbols().resolve(*k).to_string(),
-                    pkg.symbols().resolve(*s).to_string(),
-                ));
-            }
-        }
+        collect_settings(&pkg, "", v.unwrap_annotated(), &mut set);
     }
     set
+}
+
+/// Each symbol or integer field of `v` as `(field, value)`, a nested struct's
+/// fields named `outer.inner`.
+fn collect_settings(
+    pkg: &KfxPackage,
+    prefix: &str,
+    v: &IonValue,
+    set: &mut BTreeSet<(String, String)>,
+) {
+    for (k, x) in v.as_struct().unwrap_or_default() {
+        let field = format!("{prefix}{}", pkg.symbols().resolve(*k));
+        match x {
+            IonValue::Symbol(s) => {
+                set.insert((field, pkg.symbols().resolve(*s).to_string()));
+            }
+            IonValue::Int(n) => {
+                set.insert((field, n.to_string()));
+            }
+            IonValue::Struct(_) => collect_settings(pkg, &format!("{field}."), x, set),
+            _ => {}
+        }
+    }
 }
 
 fn has(set: &BTreeSet<(String, String)>, field: &str, value: &str) -> bool {
@@ -128,4 +145,45 @@ fn text_align_last_and_logical_alignment_reach_kfx() {
     assert!(!has(&set, "text_alignment", "end"), "{set:?}");
     assert!(!has(&set, "text_alignment", "start"), "{set:?}");
     assert!(!has(&set, "text_alignment_last", "left"), "{set:?}");
+}
+
+/// Opaque blue, `#0000ff`, as KFX packs it (ARGB).
+const BLUE: &str = "4278190335";
+
+/// A link's colour is a link state, as in Kindle's own conversions: both
+/// `link_unvisited_style` and `link_visited_style` carry it, the link's own
+/// `text_color` is left unset, and no `underline: none` is added.
+#[test]
+fn link_colour_becomes_link_states() {
+    let css = format!(
+        "{BASE_CSS}a {{ color: inherit; text-decoration: inherit; }}\n\
+         a:link, a:visited {{ color: #0000ff; }}\n"
+    );
+    let set = style_settings(&css, r#"<p>本文<a href="ch1.xhtml">リンク</a>。</p>"#);
+    assert!(
+        has(&set, "link_unvisited_style.text_color", BLUE),
+        "{set:?}"
+    );
+    assert!(has(&set, "link_visited_style.text_color", BLUE), "{set:?}");
+    assert!(!has(&set, "text_color", BLUE), "{set:?}");
+    assert!(!has(&set, "underline", "none"), "{set:?}");
+}
+
+/// A link coloured as the text around it changes nothing on screen, and
+/// Kindle's own conversions give it no colour at all.
+#[test]
+fn link_coloured_as_its_text_carries_no_colour() {
+    let css = format!(
+        "{BASE_CSS}.lnk {{ color: inherit; text-decoration: none; }}\n\
+         .lnk:link {{ color: #000; }}\n"
+    );
+    let set = style_settings(
+        &css,
+        r#"<p>本文<a class="lnk" href="ch1.xhtml">リンク</a>。</p>"#,
+    );
+    let colours: Vec<_> = set
+        .iter()
+        .filter(|(f, _)| f.contains("text_color") || f == "underline")
+        .collect();
+    assert!(colours.is_empty(), "{colours:?}");
 }
