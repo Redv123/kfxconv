@@ -2060,6 +2060,10 @@ fn walk_node_for_export(
         Some(n) => n,
         None => return,
     };
+    // A spacer paragraph whose blank lines became the next block's margin.
+    if adjust.get(&node_id).is_some_and(|a| a.dropped) {
+        return;
+    }
 
     // Root node: walk children, wrapping each loose inline child in a
     // synthetic Paragraph; the root `IonBuilder` drops bare text.

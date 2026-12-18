@@ -9,6 +9,10 @@
 //! for `vertical-rl`, `left`/`right` for `vertical-lr`), resolving magnitudes
 //! in root-relative `em` and stopping at borders, padding, inline content, or
 //! writing-mode axis boundaries.
+//!
+//! A spacer paragraph, one holding nothing but line breaks (`<p><br/></p>`),
+//! is not exported: its lines become block-start margin on the block that
+//! follows it, in `lh`, as Kindle Previewer's own conversions write it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,13 +26,26 @@ use crate::style::{BorderStyle, ComputedStyle, Display, Float, Length, WritingMo
 pub struct MarginAdjust {
     pub start_abs_em: Option<f32>,
     pub end_abs_em: Option<f32>,
+    /// Block-start space, in `lh`, the spacer paragraphs before this node
+    /// hand it, on top of its start margin.
+    pub start_extra_lh: f32,
+    /// A spacer paragraph whose lines moved to the next block's margin: the
+    /// export writes nothing for it.
+    pub dropped: bool,
 }
 
 impl MarginAdjust {
     pub fn is_identity(&self) -> bool {
-        self.start_abs_em.is_none() && self.end_abs_em.is_none()
+        self.start_abs_em.is_none()
+            && self.end_abs_em.is_none()
+            && self.start_extra_lh == 0.0
+            && !self.dropped
     }
 }
+
+/// The block-start space one blank line of a spacer paragraph takes, in `lh`,
+/// as Kindle Previewer's conversions of `<p><br/></p>` write it.
+pub const SPACER_LINE_LH: f32 = 0.875;
 
 /// Per-node margin overrides produced by [`compute_margin_collapse`].
 pub type MarginAdjustMap = HashMap<NodeId, MarginAdjust>;
@@ -75,6 +92,21 @@ pub(crate) fn font_size_abs_em(style: &ComputedStyle) -> f32 {
         Length::Percent(p) if p > 0.0 => p / 100.0,
         _ => 1.0,
     }
+}
+
+/// A `line-height` in multiples of the element's own font size; `normal` is
+/// 1.2, as browsers lay it.
+pub(crate) fn line_height_em(len: Length) -> f32 {
+    match len {
+        Length::Em(x) if x > 0.0 => x,
+        Length::Percent(p) if p > 0.0 => p / 100.0,
+        _ => 1.2,
+    }
+}
+
+/// The height of one line of `style`, in root-em.
+fn line_box_abs_em(style: Option<&ComputedStyle>) -> f32 {
+    style.map_or(1.2, |s| font_size_abs_em(s) * line_height_em(s.line_height))
 }
 
 impl<'a> Collapser<'a> {
@@ -266,6 +298,61 @@ impl<'a> Collapser<'a> {
         !(has_border || has_padding)
     }
 
+    /// The blank lines a spacer paragraph holds: a paragraph or plain
+    /// container whose only content is line breaks (`<p><br/></p>`), with no
+    /// id, border or background. `None` for any other node.
+    fn spacer_lines(&self, id: NodeId) -> Option<usize> {
+        let node = self.chapter.node(id)?;
+        if !matches!(node.role, Role::Paragraph | Role::Container)
+            || self.chapter.semantics.id(id).is_some()
+            || !self.chapter.text(node.text).trim().is_empty()
+        {
+            return None;
+        }
+        if let Some(s) = self.style(id) {
+            let bordered = [
+                s.border_style_top,
+                s.border_style_right,
+                s.border_style_bottom,
+                s.border_style_left,
+            ]
+            .iter()
+            .any(|b| !matches!(b, BorderStyle::Unset | BorderStyle::None));
+            if bordered || s.background_color.is_some() || s.background_image.is_some() {
+                return None;
+            }
+        }
+        let mut lines = 0;
+        for c in self.chapter.children(id) {
+            let child = self.chapter.node(c)?;
+            if self.chapter.semantics.id(c).is_some() {
+                return None;
+            }
+            match child.role {
+                Role::Break => lines += 1,
+                Role::Text if self.chapter.text(child.text).trim().is_empty() => {}
+                _ => return None,
+            }
+        }
+        (lines > 0).then_some(lines)
+    }
+
+    /// Whether the spacer `kids[at]` has a block after it, in the same writing
+    /// mode and with no inline content between, to hand its lines to.
+    fn spacer_has_successor(&self, kids: &[NodeId], at: usize) -> bool {
+        let wm = self.rendered_wm(kids[at]);
+        for &k in &kids[at + 1..] {
+            if self.is_blocking_inline(k) {
+                return false;
+            }
+            if !self.is_flow_block(k) || self.is_empty_block(k) || self.spacer_lines(k).is_some() {
+                continue;
+            }
+            return self.rendered_wm(k) == wm;
+        }
+        false
+    }
+
     /// Chain of adjoining margins entering `id` from `side`.
     fn margin_chain(&self, id: NodeId, side: Side, out: &mut Vec<NodeId>) {
         out.push(id);
@@ -351,11 +438,11 @@ impl<'a> Collapser<'a> {
         }
     }
 
-    fn collapse_set(&mut self, set: Vec<(NodeId, Side)>, carrier: (NodeId, Side)) {
+    fn collapse_set(&mut self, set: Vec<(NodeId, Side)>, carrier: (NodeId, Side), extra_em: f32) {
         if set.iter().any(|&(id, side)| self.is_done(id, side)) {
             return;
         }
-        let value = self.collapse_value(&set);
+        let value = self.collapse_value(&set) + extra_em;
         for &(id, side) in &set {
             if (id, side) != carrier {
                 self.zero(id, side);
@@ -378,8 +465,12 @@ impl<'a> Collapser<'a> {
             let mut pending: Vec<(NodeId, Side)> = Vec::new();
             let mut pending_wm: Option<WritingMode> = None;
             let mut first_at_level = true;
+            // Space the dropped spacers before the next block hand it: their
+            // margins in root-em, their lines in `lh`.
+            let mut carry_em = 0.0f32;
+            let mut carry_lh = 0.0f32;
 
-            for &child in &kids {
+            for (at, &child) in kids.iter().enumerate() {
                 if self.is_blocking_inline(child) {
                     self.flush_pending(&mut pending);
                     pending_wm = None;
@@ -394,6 +485,26 @@ impl<'a> Collapser<'a> {
                     self.zero(child, Side::End);
                     continue;
                 }
+                if let Some(lines) = self.spacer_lines(child)
+                    && self.spacer_has_successor(&kids, at)
+                {
+                    // Its start margin collapses with what came before; its
+                    // end margin waits for the next block's start.
+                    let mut set = std::mem::take(&mut pending);
+                    set.push((child, Side::Start));
+                    carry_em += self.collapse_value(&set);
+                    for (id, side) in set {
+                        self.zero(id, side);
+                    }
+                    // In lines of the spacer's own size, made relative to the
+                    // next block's line when it takes them.
+                    carry_lh += lines as f32 * SPACER_LINE_LH * line_box_abs_em(self.style(child));
+                    self.map.entry(child).or_default().dropped = true;
+                    pending = vec![(child, Side::End)];
+                    pending_wm = Some(self.rendered_wm(child));
+                    first_at_level = false;
+                    continue;
+                }
 
                 let child_wm = self.rendered_wm(child);
                 if pending_wm.is_some_and(|wm| wm != child_wm) {
@@ -406,10 +517,16 @@ impl<'a> Collapser<'a> {
                 if !pending.is_empty() {
                     let mut set = std::mem::take(&mut pending);
                     set.extend(leading.iter().map(|&n| (n, Side::Start)));
-                    self.collapse_set(set, (child, Side::Start));
+                    self.collapse_set(set, (child, Side::Start), carry_em);
                 } else if first_at_level && leading.len() > 1 {
                     let set: Vec<_> = leading.iter().map(|&n| (n, Side::Start)).collect();
-                    self.collapse_set(set, (child, Side::Start));
+                    self.collapse_set(set, (child, Side::Start), 0.0);
+                }
+                if carry_lh > 0.0 {
+                    let lh = carry_lh / line_box_abs_em(self.style(child));
+                    self.map.entry(child).or_default().start_extra_lh = lh;
+                    carry_em = 0.0;
+                    carry_lh = 0.0;
                 }
                 first_at_level = false;
 
@@ -432,7 +549,7 @@ impl<'a> Collapser<'a> {
             return;
         }
         let carrier = set[0];
-        self.collapse_set(set, carrier);
+        self.collapse_set(set, carrier, 0.0);
     }
 }
 
@@ -479,6 +596,7 @@ mod tests {
             Some(&MarginAdjust {
                 start_abs_em: None,
                 end_abs_em: Some(0.0),
+                ..Default::default()
             })
         );
         assert_eq!(
@@ -486,6 +604,7 @@ mod tests {
             Some(&MarginAdjust {
                 start_abs_em: Some(2.0),
                 end_abs_em: None,
+                ..Default::default()
             })
         );
     }
@@ -539,6 +658,42 @@ mod tests {
             })
         );
         let _ = (p1, p2);
+    }
+
+    fn add_spacer(chapter: &mut Chapter, parent: NodeId, style: ComputedStyle) -> NodeId {
+        let sid = chapter.styles.intern(style);
+        let mut p = Node::new(Role::Paragraph);
+        p.style = sid;
+        let pid = chapter.alloc_node(p);
+        chapter.append_child(parent, pid);
+        let br = chapter.alloc_node(Node::new(Role::Break));
+        chapter.append_child(pid, br);
+        pid
+    }
+
+    /// Two `<p><br/></p>` between paragraphs drop, handing the paragraph after
+    /// them two blank lines of start margin; one at the end, with no block to
+    /// hand its line to, stays.
+    #[test]
+    fn spacer_paragraphs_hand_their_lines_to_the_next_block() {
+        let mut chapter = Chapter::new();
+        let root = chapter.root();
+        let style = ComputedStyle::default();
+        let p1 = add_para(&mut chapter, root, style.clone(), "一");
+        let s1 = add_spacer(&mut chapter, root, style.clone());
+        let s2 = add_spacer(&mut chapter, root, style.clone());
+        let p2 = add_para(&mut chapter, root, style.clone(), "二");
+        let s3 = add_spacer(&mut chapter, root, style);
+
+        let map =
+            compute_margin_collapse(&chapter, WritingMode::VerticalRl, WritingMode::VerticalRl);
+        assert!(map[&s1].dropped && map[&s2].dropped);
+        assert_eq!(map[&p2].start_extra_lh, 2.0 * SPACER_LINE_LH);
+        assert!(
+            map.get(&p1)
+                .is_none_or(|a| !a.dropped && a.start_extra_lh == 0.0)
+        );
+        assert!(map.get(&s3).is_none_or(|a| !a.dropped));
     }
 
     #[test]

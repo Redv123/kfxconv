@@ -1,7 +1,7 @@
 //! Vertical-text CSS a Japanese EPUB carries reaches the KFX it exports, in the
 //! shape Kindle Previewer's own conversion of the same EPUB gives it:
 //! `text-orientation` and `text-align-last`, unprefixed or `-epub-` prefixed,
-//! and link colours.
+//! link colours, and blank-line spacer paragraphs.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -97,6 +97,9 @@ fn collect_settings(
             IonValue::Int(n) => {
                 set.insert((field, n.to_string()));
             }
+            IonValue::Decimal(d) => {
+                set.insert((field, d.to_string()));
+            }
             IonValue::Struct(_) => collect_settings(pkg, &format!("{field}."), x, set),
             _ => {}
         }
@@ -186,4 +189,39 @@ fn link_coloured_as_its_text_carries_no_colour() {
         .filter(|(f, _)| f.contains("text_color") || f == "underline")
         .collect();
     assert!(colours.is_empty(), "{colours:?}");
+}
+
+/// `<p><br/></p>` is a blank line, which Kindle's own conversions write as
+/// 0.875lh of block-start margin on the next paragraph (`margin_right` in
+/// vertical-rl), never as a paragraph of its own.
+#[test]
+fn spacer_paragraphs_become_block_start_margin() {
+    let body = r#"<p>一</p><p><br/></p><p>二</p><p><br/></p><p><br/></p><p><br/></p><p><br/></p><p>三</p>"#;
+    let set = style_settings(BASE_CSS, body);
+    assert!(has(&set, "margin_right.unit", "lh"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "0.875"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "3.5"), "{set:?}");
+
+    let dir = build_epub(BASE_CSS, body);
+    let mut book = Book::open(dir.path().join("book.epub")).expect("open epub");
+    let mut out = std::io::Cursor::new(Vec::new());
+    book.export(Format::Kfx, &mut out).expect("export kfx");
+    let bytes = out.into_inner();
+    let pkg = KfxPackage::parse(&bytes).expect("parse kfx");
+    let texts: usize = pkg
+        .entities()
+        .iter()
+        .filter(|e| pkg.symbols().resolve(e.type_id() as u64) == "content")
+        .map(|e| {
+            let v = e.parse_ion().expect("content ion");
+            v.unwrap_annotated()
+                .as_struct()
+                .unwrap_or_default()
+                .iter()
+                .find(|(k, _)| pkg.symbols().resolve(*k) == "content_list")
+                .and_then(|(_, l)| l.as_list().map(|l| l.len()))
+                .unwrap_or(0)
+        })
+        .sum();
+    assert_eq!(texts, 3, "only the three paragraphs with text carry text");
 }

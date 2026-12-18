@@ -1308,6 +1308,12 @@ impl ExportContext {
                     }
                 }
             }
+            if adjust.start_extra_lh > 0.0 {
+                let own_lh_em = style_pool.get(style_id).map_or(1.2, |s| {
+                    crate::formats::kfx::collapse::line_height_em(s.line_height)
+                });
+                add_lh_to_margin(&mut kfx_style, start_sym, adjust.start_extra_lh, own_lh_em);
+            }
         }
         match strip {
             RoleStrip::None => {}
@@ -1604,6 +1610,38 @@ impl ExportContext {
         let gid = GlobalNodeId::new(chapter_id, node_id);
         self.anchor_registry.is_internal_target(gid)
     }
+}
+
+/// Add `extra_lh` of block-start space to the margin at `sym`: in `lh` alone
+/// where the style has no margin there, as Kindle Previewer writes it, and
+/// otherwise with an `em` margin turned into `lh` through the element's own
+/// line height (`own_lh_em`).
+fn add_lh_to_margin(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    sym: KfxSymbol,
+    extra_lh: f32,
+    own_lh_em: f32,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    let existing_lh = match kfx_style.get(sym) {
+        None => 0.0,
+        Some(KfxValue::Dimensioned { value, unit }) => match unit {
+            KfxSymbol::Lh => *value as f32,
+            KfxSymbol::Em | KfxSymbol::Rem => *value as f32 / own_lh_em,
+            KfxSymbol::Px => *value as f32 / 16.0 / own_lh_em,
+            // A margin in a unit with no line-height equivalent stays as is.
+            _ => return,
+        },
+        Some(_) => return,
+    };
+    let total = ((existing_lh + extra_lh) as f64 * 1e5).round() / 1e5;
+    kfx_style.set(
+        sym,
+        KfxValue::Dimensioned {
+            value: total,
+            unit: KfxSymbol::Lh,
+        },
+    );
 }
 
 /// Write a link's colour as Kindle's own conversions do: inside
