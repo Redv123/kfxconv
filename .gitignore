@@ -7,6 +7,8 @@ bench
 scripts/
 /target
 sidle/desktop/gen/
+convert/
+font/
 
 artifacts/
 
