@@ -1,0 +1,262 @@
+//! Markup common in English EPUBs reaches the KFX it exports in the shape
+//! Kindle Previewer's own conversion of the same EPUB gives it: definition
+//! lists.
+
+use std::collections::HashMap;
+use std::io::Write;
+
+use bokai::formats::kfx::ion::IonValue;
+use bokai::formats::kfx::package::KfxPackage;
+use bokai::{Book, Format};
+
+/// An EPUB 3 whose spine is `chapters`, each `(file name, body)`, sharing `css`.
+fn build_epub(css: &str, chapters: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let file = std::fs::File::create(dir.path().join("book.epub")).expect("create epub");
+    let mut zip = zip::ZipWriter::new(file);
+    let stored: zip::write::SimpleFileOptions =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let manifest: String = chapters
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| {
+            format!(r#"<item id="c{i}" href="{name}" media-type="application/xhtml+xml"/>"#)
+        })
+        .collect();
+    let spine: String = (0..chapters.len())
+        .map(|i| format!(r#"<itemref idref="c{i}"/>"#))
+        .collect();
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Horizontal</dc:title>
+    <dc:identifier id="bookid">urn:uuid:6b2f3c4d-5e6f-4a70-8182-93a4b5c6d7e8</dc:identifier>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+    {manifest}
+  </manifest>
+  <spine>{spine}</spine>
+</package>"#
+    );
+    let nav = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol><li><a href="{}">Start</a></li></ol></nav></body></html>"#,
+        chapters[0].0
+    );
+    let mut members: Vec<(String, Vec<u8>)> = vec![
+        ("mimetype".into(), b"application/epub+zip".to_vec()),
+        (
+            "META-INF/container.xml".into(),
+            br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#
+                .to_vec(),
+        ),
+        ("OEBPS/content.opf".into(), opf.into_bytes()),
+        ("OEBPS/nav.xhtml".into(), nav.into_bytes()),
+        ("OEBPS/style.css".into(), css.as_bytes().to_vec()),
+    ];
+    for (name, body) in chapters {
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en"><head><title>{name}</title>
+<link rel="stylesheet" type="text/css" href="style.css"/></head>
+<body>{body}</body></html>"#
+        );
+        members.push((format!("OEBPS/{name}"), doc.into_bytes()));
+    }
+    for (name, bytes) in members {
+        zip.start_file(name, stored).expect("start_file");
+        zip.write_all(&bytes).expect("write entry");
+    }
+    zip.finish().expect("finish zip");
+    dir
+}
+
+/// One text-bearing element of the exported storylines, in reading order.
+#[derive(Debug)]
+struct TextElem {
+    text: String,
+    /// Whether any element nested inside it carries text too.
+    has_text_children: bool,
+    /// Each style_event as `(covered text, link_to present, style fields)`.
+    events: Vec<(String, bool, HashMap<String, String>)>,
+    /// The element's own fields that hold symbols: `yj.classification`, `position`.
+    fields: HashMap<String, String>,
+}
+
+struct Exported {
+    pkg: KfxPackage,
+    styles: HashMap<String, HashMap<String, String>>,
+    content: HashMap<String, Vec<String>>,
+}
+
+impl Exported {
+    fn new(css: &str, chapters: &[(&str, &str)]) -> Self {
+        let dir = build_epub(css, chapters);
+        let mut book = Book::open(dir.path().join("book.epub")).expect("open epub");
+        let mut out = std::io::Cursor::new(Vec::new());
+        book.export(Format::Kfx, &mut out).expect("export kfx");
+        let pkg = KfxPackage::parse(&out.into_inner()).expect("parse kfx");
+        let mut styles = HashMap::new();
+        let mut content = HashMap::new();
+        for e in pkg.entities() {
+            let ty = pkg.symbols().resolve(e.type_id() as u64).to_string();
+            let v = e.parse_ion().expect("ion");
+            let v = v.unwrap_annotated();
+            match ty.as_str() {
+                "style" => {
+                    let name = field(&pkg, v, "style_name").map(|n| sym(&pkg, n));
+                    if let Some(name) = name {
+                        styles.insert(name, flat_fields(&pkg, v));
+                    }
+                }
+                "content" => {
+                    let name = field(&pkg, v, "name").map(|n| sym(&pkg, n));
+                    let list = field(&pkg, v, "content_list")
+                        .and_then(|l| l.as_list())
+                        .map(|l| {
+                            l.iter()
+                                .filter_map(|s| s.as_string().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(name) = name {
+                        content.insert(name, list);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Exported {
+            pkg,
+            styles,
+            content,
+        }
+    }
+
+    fn texts(&self) -> Vec<TextElem> {
+        let mut out = Vec::new();
+        for e in self.pkg.entities() {
+            if self.pkg.symbols().resolve(e.type_id() as u64) != "storyline" {
+                continue;
+            }
+            let v = e.parse_ion().expect("ion");
+            if let Some(list) = field(&self.pkg, v.unwrap_annotated(), "content_list") {
+                for child in list.as_list().unwrap_or_default() {
+                    self.walk(child, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    /// Push `v`'s text element (if any) then its descendants'; returns whether
+    /// `v` or a descendant carries text.
+    fn walk(&self, v: &IonValue, out: &mut Vec<TextElem>) -> bool {
+        let v = v.unwrap_annotated();
+        if v.as_struct().is_none() {
+            return false;
+        }
+        let text = field(&self.pkg, v, "content").and_then(|c| {
+            let name = sym(&self.pkg, field(&self.pkg, c, "name")?);
+            let index = field(&self.pkg, c, "index")?.as_int()? as usize;
+            self.content.get(&name)?.get(index).cloned()
+        });
+        let slot = out.len();
+        if let Some(text) = &text {
+            let mut events = Vec::new();
+            for ev in field(&self.pkg, v, "style_events")
+                .and_then(|l| l.as_list())
+                .unwrap_or_default()
+            {
+                let off = field(&self.pkg, ev, "offset").and_then(|x| x.as_int()).unwrap_or(0) as usize;
+                let len = field(&self.pkg, ev, "length").and_then(|x| x.as_int()).unwrap_or(0) as usize;
+                let covered: String = text.chars().skip(off).take(len).collect();
+                let style = field(&self.pkg, ev, "style")
+                    .map(|s| sym(&self.pkg, s))
+                    .and_then(|s| self.styles.get(&s).cloned())
+                    .unwrap_or_default();
+                events.push((covered, field(&self.pkg, ev, "link_to").is_some(), style));
+            }
+            out.push(TextElem {
+                text: text.clone(),
+                has_text_children: false,
+                events,
+                fields: flat_fields(&self.pkg, v),
+            });
+        }
+        let mut child_text = false;
+        for child in field(&self.pkg, v, "content_list")
+            .and_then(|l| l.as_list())
+            .unwrap_or_default()
+        {
+            child_text |= self.walk(child, out);
+        }
+        if text.is_some() {
+            out[slot].has_text_children = child_text;
+        }
+        text.is_some() || child_text
+    }
+}
+
+fn field<'a>(pkg: &KfxPackage, v: &'a IonValue, name: &str) -> Option<&'a IonValue> {
+    v.unwrap_annotated()
+        .as_struct()?
+        .iter()
+        .find(|(k, _)| pkg.symbols().resolve(*k) == name)
+        .map(|(_, x)| x.unwrap_annotated())
+}
+
+fn sym(pkg: &KfxPackage, v: &IonValue) -> String {
+    match v.unwrap_annotated() {
+        IonValue::Symbol(s) => pkg.symbols().resolve(*s).to_string(),
+        IonValue::String(s) => s.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A struct's symbol-valued fields as `name → symbol`.
+fn flat_fields(pkg: &KfxPackage, v: &IonValue) -> HashMap<String, String> {
+    v.as_struct()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(k, x)| match x.unwrap_annotated() {
+            IonValue::Symbol(s) => Some((
+                pkg.symbols().resolve(*k).to_string(),
+                pkg.symbols().resolve(*s).to_string(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each `<dt>` and `<dd>` is a text element of its own, in source order, as
+/// Kindle Previewer gives them: no term nested inside the description that
+/// follows it.
+#[test]
+fn definition_list_terms_and_descriptions_stay_in_order() {
+    let ex = Exported::new(
+        "dt { font-weight: bold; } dd { margin: 0 0 1em 1em; }",
+        &[(
+            "ch1.xhtml",
+            r#"<dl><dt>Rating:</dt><dd><a href="http://example.com/teen">Teen And Up</a></dd>
+<dt>Language:</dt><dd>English</dd></dl>"#,
+        )],
+    );
+    let texts = ex.texts();
+    let order: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    let pos = |s: &str| order.iter().position(|t| *t == s).unwrap_or_else(|| panic!("{s} missing: {order:?}"));
+    assert!(pos("Rating:") < pos("Teen And Up"), "{order:?}");
+    assert!(pos("Teen And Up") < pos("Language:"), "{order:?}");
+    assert!(pos("Language:") < pos("English"), "{order:?}");
+    for t in &texts {
+        assert!(!t.has_text_children, "{:?} holds nested text: {texts:?}", t.text);
+    }
+}

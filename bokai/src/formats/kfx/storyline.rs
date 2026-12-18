@@ -2123,12 +2123,6 @@ fn walk_node_for_export(
         return;
     }
 
-    // Definition lists: group dt+dd pairs into wrapper elements
-    if node.role == Role::DefinitionList {
-        emit_definition_list(chapter, node_id, parent_style, adjust, sch, ctx, stream);
-        return;
-    }
-
     // Inline elements (Link, Inline, Ruby): `emit_inline_content_flat`, its
     // style_events never overlapping, each carrying its ancestors' state.
     if node.role == Role::Link || node.role == Role::Inline || node.role == Role::Ruby {
@@ -2966,124 +2960,6 @@ fn emit_flattened_segments(
             }
         }
     }
-}
-
-/// Emit a definition list, each `<dt>`+`<dd>` pair inside a container.
-fn emit_definition_list(
-    chapter: &Chapter,
-    node_id: NodeId,
-    parent_style: crate::style::StyleId,
-    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
-    sch: &crate::formats::kfx::schema::KfxSchema,
-    ctx: &mut ExportContext,
-    stream: &mut TokenStream,
-) {
-    let node = match chapter.node(node_id) {
-        Some(n) => n,
-        None => return,
-    };
-
-    // Emit the outer dl container as a Paragraph
-    let mut dl_elem = ElementStart::new(Role::Paragraph);
-    let dl_style = ctx.register_style_id_with_parent(
-        node.style,
-        parent_style,
-        &chapter.styles,
-        chapter.semantics.class(node_id),
-    );
-    dl_elem.style_symbol = Some(dl_style);
-
-    stream.push(KfxToken::start_element(dl_elem));
-
-    // Collect children and group dt+dd pairs
-    let children: Vec<NodeId> = chapter.children(node_id).collect();
-    let mut i = 0;
-
-    while i < children.len() {
-        let child_id = children[i];
-        let child = match chapter.node(child_id) {
-            Some(n) => n,
-            None => {
-                i += 1;
-                continue;
-            }
-        };
-
-        if child.role == Role::DefinitionTerm {
-            // Find the paired dd (if any) to get its style for the wrapper
-            let dd_info = if i + 1 < children.len() {
-                let next_id = children[i + 1];
-                chapter.node(next_id).and_then(|next| {
-                    if next.role == Role::DefinitionDescription {
-                        Some((next_id, next.style))
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
-
-            // Start a wrapper Paragraph for this dt+dd pair
-            // Use a neutral style (from dd or default)
-            let mut wrapper_elem = ElementStart::new(Role::Paragraph);
-            let wrapper_style = if let Some((dd_node_id, dd_style_id)) = dd_info {
-                ctx.register_style_id_with_parent(
-                    dd_style_id,
-                    node.style,
-                    &chapter.styles,
-                    chapter.semantics.class(dd_node_id),
-                )
-            } else {
-                ctx.cite_default_style()
-            };
-            wrapper_elem.style_symbol = Some(wrapper_style);
-            stream.push(KfxToken::start_element(wrapper_elem));
-
-            // Emit the dt as a Container (with float:left style)
-            let dt_style = ctx.register_style_id_with_parent(
-                child.style,
-                node.style,
-                &chapter.styles,
-                chapter.semantics.class(child_id),
-            );
-            let mut dt_elem = ElementStart::new(Role::DefinitionTerm);
-            dt_elem.style_symbol = Some(dt_style);
-            stream.push(KfxToken::start_element(dt_elem));
-
-            // Emit dt's children wrapped in a Paragraph
-            let mut dt_inner = ElementStart::new(Role::Paragraph);
-            dt_inner.style_symbol = Some(dt_style);
-            stream.push(KfxToken::start_element(dt_inner));
-
-            for dt_child in chapter.children(child_id) {
-                walk_node_for_export(chapter, dt_child, child.style, adjust, sch, ctx, stream);
-            }
-
-            stream.push(KfxToken::EndElement); // end dt inner Paragraph
-            stream.push(KfxToken::EndElement); // end dt Container
-
-            // Emit the paired dd content
-            if let Some((dd_id, dd_style_id)) = dd_info {
-                // Emit dd's children directly (each is a Paragraph)
-                for dd_child in chapter.children(dd_id) {
-                    walk_node_for_export(chapter, dd_child, dd_style_id, adjust, sch, ctx, stream);
-                }
-
-                i += 1; // Skip the dd, we've processed it
-            }
-
-            // End the wrapper
-            stream.push(KfxToken::EndElement);
-        } else {
-            // Non-dt child (orphan dd or other), emit normally
-            walk_node_for_export(chapter, child_id, node.style, adjust, sch, ctx, stream);
-        }
-
-        i += 1;
-    }
-
-    stream.push(KfxToken::EndElement);
 }
 
 /// Emit `Link`, `Inline` and `Text` content through the flattening walk, each
