@@ -55,9 +55,13 @@ fn container_nav_stays_in_reading_order() {
     let package = build_package(&mut book, PackageOptions::container(), &|_, _, _, _| {})
         .expect("build the container package");
 
-    // Labels in the order `nav.xhtml` lists them.
+    // Labels in the order the `toc` nav lists them. The page-list nav after
+    // it (virtual pages, the source having none) is a separate list.
+    let toc_start = package.nav.find("epub:type=\"toc\"").expect("a toc nav");
+    let toc = &package.nav[toc_start..];
+    let toc = &toc[..toc.find("</nav>").expect("the toc nav closes")];
     let mut emitted = Vec::new();
-    let mut rest = package.nav.as_str();
+    let mut rest = toc;
     while let Some(open) = rest.find("<a href=") {
         rest = &rest[open..];
         let Some(gt) = rest.find('>') else { break };

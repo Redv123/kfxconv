@@ -425,8 +425,21 @@ fn build_kfx_container(
     // Landmark IDs take storyline content IDs, not section IDs
     ctx.fix_landmark_content_ids();
 
+    // The per-section position layout, final once every chapter is built.
+    // `section_names` is the per-section name in `section_ids` order, cover
+    // first when standalone.
+    let section_names: Vec<String> = ctx
+        .cover_fragment_id
+        .map(|_| COVER_SECTION_NAME.to_string())
+        .into_iter()
+        .chain(spine_info.iter().map(|(_, n)| n.clone()))
+        .collect();
+    let sec_pos = section_positions(&ctx, &section_names);
+
     // 2e. Book navigation, built after chapters: heading/anchor positions exist
-    fragments.push(build_book_navigation_fragment_with_positions(book, &ctx));
+    fragments.push(build_book_navigation_fragment_with_positions(
+        book, &ctx, &sec_pos,
+    ));
 
     // Add chapter content in reference order: sections, then storylines, then content
     fragments.extend(section_fragments);
@@ -531,15 +544,7 @@ fn build_kfx_container(
     fragments.extend(font_frags);
 
     // 2k. Navigation maps: `position_id_map` plus one `section_position_id_map`
-    // per section, Amazon's section-keyed shape. `section_names` is the
-    // per-section name in `section_ids` order, cover first when standalone.
-    let section_names: Vec<String> = ctx
-        .cover_fragment_id
-        .map(|_| COVER_SECTION_NAME.to_string())
-        .into_iter()
-        .chain(spine_info.iter().map(|(_, n)| n.clone()))
-        .collect();
-    let sec_pos = section_positions(&ctx, &section_names);
+    // per section, Amazon's section-keyed shape.
     fragments.push(build_position_map_fragment(&ctx, &anchor_ids_by_fragment));
     fragments.push(build_position_id_map_fragment(&sec_pos));
     fragments.extend(build_section_position_id_map_fragments(&sec_pos));
@@ -1411,13 +1416,25 @@ fn pick_document_writing_mode(vrl: usize, vlr: usize) -> KfxSymbol {
 
 /// Build the book navigation fragment, taking fid:off positions from
 /// ctx.position_map. Order matches reference KFX: headings, toc, landmarks.
-fn build_book_navigation_fragment_with_positions(book: &Book, ctx: &ExportContext) -> KfxFragment {
+///
+/// `secs` is the book's position layout; a source with no page-list of its own
+/// takes approximate page numbers from it, so the device still shows
+/// "page X of Y".
+fn build_book_navigation_fragment_with_positions(
+    book: &Book,
+    ctx: &ExportContext,
+    secs: &[SectionPos],
+) -> KfxFragment {
     let mut nav_containers = Vec::new();
 
     // 0. page_list nav container FIRST (Amazon's order): printed page label →
-    //    content position, one flat nav_unit per page. Empty where the source
-    //    carries no `<nav epub:type="page-list">`.
-    let page_list_entries = build_page_list_entries(book.page_list(), ctx);
+    //    content position, one flat nav_unit per page. A source carrying no
+    //    `<nav epub:type="page-list">` gets virtual pages instead.
+    let mut page_list_entries = build_page_list_entries(book.page_list(), ctx);
+    if book.page_list().is_empty() {
+        let per_page = positions_per_page(&book.metadata().language);
+        page_list_entries = build_approximate_page_list_entries(secs, per_page);
+    }
     if !page_list_entries.is_empty() {
         let page_list_container = IonValue::Struct(vec![
             (
@@ -1919,6 +1936,63 @@ fn build_page_list_entries(
             ))
         })
         .collect()
+}
+
+/// Positions per virtual page in a Latin-script book, the cadence Kindle
+/// Previewer gives one with no page-list of its own (upstream boko measured it
+/// against Previewer output on English books).
+const KFX_POSITIONS_PER_PAGE: i64 = 1850;
+
+/// Positions per virtual page in a CJK book. A position is one character, and
+/// a CJK character carries several Latin ones' worth of text: Japanese store
+/// books carrying their print edition's page-list average ~450 positions a
+/// page (394–498 across four light novels). An estimate, not yet checked
+/// against Kindle Previewer.
+const KFX_CJK_POSITIONS_PER_PAGE: i64 = 450;
+
+/// The virtual page size for a book in `language`.
+fn positions_per_page(language: &str) -> i64 {
+    if crate::formats::kfx::metadata::classify_cjk_language(language).is_some() {
+        KFX_CJK_POSITIONS_PER_PAGE
+    } else {
+        KFX_POSITIONS_PER_PAGE
+    }
+}
+
+/// Virtual page numbers for a book with no source page-list: labels "1".."N",
+/// one every `per_page` positions along the same pid axis `location_boundaries`
+/// walks, each targeting the `{id, offset}` its page begins at.
+fn build_approximate_page_list_entries(secs: &[SectionPos], per_page: i64) -> Vec<IonValue> {
+    let mut entries = Vec::new();
+    let mut base = 0i64;
+    let mut next = 0i64;
+    let mut page = 0u64;
+    for s in secs {
+        for &(eid, span) in &s.eids {
+            let span = span.max(1);
+            while next < base + span {
+                page += 1;
+                let representation = IonValue::Struct(vec![(
+                    KfxSymbol::Label as u64,
+                    IonValue::String(page.to_string()),
+                )]);
+                let target = IonValue::Struct(vec![
+                    (KfxSymbol::Id as u64, IonValue::Int(eid as i64)),
+                    (KfxSymbol::Offset as u64, IonValue::Int(next - base)),
+                ]);
+                entries.push(IonValue::Annotated(
+                    vec![KfxSymbol::NavUnit as u64],
+                    Box::new(IonValue::Struct(vec![
+                        (KfxSymbol::Representation as u64, representation),
+                        (KfxSymbol::TargetPosition as u64, target),
+                    ])),
+                ));
+                next += per_page;
+            }
+            base += span;
+        }
+    }
+    entries
 }
 
 /// Resolve a page-list entry's target to `(fragment_id, offset)`, preserving the
@@ -6350,6 +6424,61 @@ mod tests {
     }
 
     #[test]
+    fn approximate_pages_fall_every_1850_positions_along_the_pid_axis() {
+        // Two sections: a 1-position root plus 3000 characters, then a root
+        // plus 2000. Pages start at pids 0, 1850, 3700 — the last inside the
+        // second section's text, at offset 3700 - (3001 + 1).
+        let secs = vec![
+            SectionPos {
+                name: "c0".into(),
+                sym: 0,
+                eids: vec![(10, 1), (11, 3000)],
+            },
+            SectionPos {
+                name: "c1".into(),
+                sym: 0,
+                eids: vec![(20, 1), (21, 2000)],
+            },
+        ];
+        let entries = build_approximate_page_list_entries(&secs, KFX_POSITIONS_PER_PAGE);
+        let pages: Vec<(String, i64, i64)> = entries
+            .iter()
+            .map(|e| {
+                let unit = e.unwrap_annotated().as_struct().unwrap();
+                let label = get_field(unit, KfxSymbol::Representation as u64)
+                    .and_then(|r| get_field(r.as_struct()?, KfxSymbol::Label as u64))
+                    .and_then(|l| l.as_string())
+                    .unwrap()
+                    .to_string();
+                let target = get_field(unit, KfxSymbol::TargetPosition as u64)
+                    .and_then(|t| t.as_struct())
+                    .unwrap();
+                let int = |k: KfxSymbol| match get_field(target, k as u64) {
+                    Some(IonValue::Int(v)) => *v,
+                    other => panic!("{other:?}"),
+                };
+                (label, int(KfxSymbol::Id), int(KfxSymbol::Offset))
+            })
+            .collect();
+        assert_eq!(
+            pages,
+            vec![
+                ("1".to_string(), 10, 0),
+                ("2".to_string(), 11, 1849),
+                ("3".to_string(), 21, 3700 - 3002),
+            ]
+        );
+    }
+
+    #[test]
+    fn cjk_books_take_smaller_virtual_pages() {
+        assert_eq!(positions_per_page("ja"), KFX_CJK_POSITIONS_PER_PAGE);
+        assert_eq!(positions_per_page("zh-TW"), KFX_CJK_POSITIONS_PER_PAGE);
+        assert_eq!(positions_per_page("en"), KFX_POSITIONS_PER_PAGE);
+        assert_eq!(positions_per_page(""), KFX_POSITIONS_PER_PAGE);
+    }
+
+    #[test]
     fn format_capabilities_are_a_list_of_key_version_structs() {
         // Store books and Kindle Previewer output alike: a list of
         // {$492: key, version: n}, never a {namespace, major, minor} struct.
@@ -6500,7 +6629,7 @@ mod tests {
             }
         }
 
-        let frag = build_book_navigation_fragment_with_positions(&book, &ctx);
+        let frag = build_book_navigation_fragment_with_positions(&book, &ctx, &[]);
 
         assert_eq!(frag.ftype, KfxSymbol::BookNavigation as u64);
 
@@ -7388,7 +7517,11 @@ mod entity_structure_tests {
         fragments.push(build_book_metadata_fragment(&book, &container_id, &ctx));
         fragments.push(build_metadata_fragment(book.metadata(), &ctx));
         fragments.push(build_document_data_fragment(&ctx));
-        fragments.push(build_book_navigation_fragment_with_positions(&book, &ctx));
+        fragments.push(build_book_navigation_fragment_with_positions(
+            &book,
+            &ctx,
+            &[],
+        ));
 
         let mut section_fragments = Vec::new();
         let mut storyline_fragments = Vec::new();
