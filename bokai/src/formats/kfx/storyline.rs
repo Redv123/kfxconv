@@ -2113,8 +2113,9 @@ fn walk_node_for_export(
     elem.style_symbol = Some(style_symbol);
 
     // `needs_container_wrapper`: a bordered element other than a `Role::Rule`,
-    // which draws its border bare.
-    elem.needs_container_wrapper = node.role != Role::Rule
+    // which draws its border bare, or `Role::Image` (the wrapper assumes text
+    // content with an inner `type: text` element, which would swallow the image).
+    elem.needs_container_wrapper = !matches!(node.role, Role::Rule | Role::Image)
         && chapter
             .styles
             .get(node.style)
@@ -3621,11 +3622,11 @@ impl IonBuilder {
             }
 
             IonValue::Struct(self.fields)
-        } else if !self.children.is_empty() {
-            // Root level: return list of children
-            IonValue::List(self.children)
         } else {
-            IonValue::Null
+            // Root level: return the children as the storyline content_list.
+            // An empty chapter must still yield an empty list — a null
+            // content_list is rejected by KFX consumers.
+            IonValue::List(self.children)
         }
     }
 }
@@ -4728,11 +4729,19 @@ mod tests {
         let mut ctx = ExportContext::new();
         let ion = tokens_to_ion(&tokens, &mut ctx);
 
-        assert!(
-            matches!(ion, IonValue::List(_)) || matches!(ion, IonValue::Null),
-            "expected List or Null, got {:?}",
-            ion
+        assert_eq!(
+            ion,
+            IonValue::List(vec![]),
+            "empty tokens must yield an empty List (not Null)"
         );
+    }
+
+    #[test]
+    fn test_empty_chapter_emits_empty_content_list() {
+        let chapter = Chapter::new();
+        let mut ctx = ExportContext::new();
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+        assert_eq!(ion, IonValue::List(vec![]));
     }
 
     #[test]
@@ -5331,6 +5340,41 @@ mod tests {
             inner_type.unwrap(),
             KfxSymbol::Text as u64,
             "Inner element should have type: text"
+        );
+    }
+
+    #[test]
+    fn test_bordered_image_keeps_image_element_type() {
+        use crate::style::{BorderStyle, ComputedStyle, Length};
+
+        let mut chapter = Chapter::new();
+        let mut style = ComputedStyle::default();
+        style.border_style_top = BorderStyle::Solid;
+        style.border_width_top = Length::Px(1.0);
+        let style_id = chapter.styles.intern(style);
+
+        let mut img = Node::new(Role::Image);
+        img.style = style_id;
+        let img_id = chapter.alloc_node(img);
+        chapter.semantics.set_src(img_id, "images/fig1.png");
+        chapter.append_child(chapter.root(), img_id);
+
+        let mut ctx = ExportContext::new();
+        ctx.resource_registry
+            .register("images/fig1.png", &mut ctx.symbols);
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+
+        let items = ion.as_list().expect("root content_list");
+        assert_eq!(items.len(), 1);
+        let fields = items[0].as_struct().expect("image element struct");
+        let elem_type = fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::Type as u64)
+            .and_then(|(_, v)| v.as_symbol());
+        assert_eq!(
+            elem_type,
+            Some(KfxSymbol::Image as u64),
+            "bordered image must stay type: image, not wrapped in type: container"
         );
     }
 
