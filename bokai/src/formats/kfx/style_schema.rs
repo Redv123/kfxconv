@@ -376,10 +376,10 @@ impl StyleSchema {
             ir_key: "font-variant",
             ir_field: Some(IrField::FontVariant),
             kfx_symbol: KfxSymbol::GlyphTransform,
-            transform: ValueTransform::Map(vec![(
-                "small-caps".into(),
-                KfxValue::Symbol(KfxSymbol::SmallCaps),
-            )]),
+            transform: ValueTransform::Map(vec![
+                ("small-caps".into(), KfxValue::Symbol(KfxSymbol::SmallCaps)),
+                ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
+            ]),
             context: StyleContext::InlineSafe,
         });
 
@@ -659,6 +659,7 @@ impl StyleSchema {
             ir_field: Some(IrField::TextEmphasisStyle),
             kfx_symbol: KfxSymbol::TextEmphasisStyle,
             transform: ValueTransform::Map(vec![
+                ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
                 ("filled dot".into(), KfxValue::Symbol(KfxSymbol::FilledDot)),
                 ("open dot".into(), KfxValue::Symbol(KfxSymbol::OpenDot)),
                 (
@@ -1733,54 +1734,83 @@ pub fn extract_ir_field(
     doc_writing_mode: ir_style::WritingMode,
 ) -> Option<String> {
     let default = ir_style::ComputedStyle::default();
+    extract_ir_field_with_parent(ir_style, &default, field, doc_writing_mode)
+}
+
+/// Extract a CSS string from an IR `ComputedStyle` field, diffing
+/// CSS-inherited properties against `parent` so both redundant re-statements
+/// are omitted and explicit resets (e.g. `font-style: normal` inside italic)
+/// are emitted.
+pub fn extract_ir_field_with_parent(
+    ir_style: &ir_style::ComputedStyle,
+    parent: &ir_style::ComputedStyle,
+    field: IrField,
+    doc_writing_mode: ir_style::WritingMode,
+) -> Option<String> {
+    let default = ir_style::ComputedStyle::default();
 
     match field {
         IrField::FontWeight => {
-            if ir_style.font_weight != default.font_weight {
-                Some(ir_style.font_weight.to_css_string())
+            if ir_style.font_weight != parent.font_weight {
+                if ir_style.font_weight.0 == 0 {
+                    Some("normal".to_string())
+                } else {
+                    Some(ir_style.font_weight.to_css_string())
+                }
             } else {
                 None
             }
         }
         IrField::FontStyle => {
-            if ir_style.font_style != default.font_style {
+            if ir_style.font_style != parent.font_style {
                 Some(ir_style.font_style.to_css_string())
             } else {
                 None
             }
         }
         IrField::FontSize => {
-            if ir_style.font_size != default.font_size {
-                Some(ir_style.font_size.to_css_string())
+            if ir_style.font_size != parent.font_size {
+                if ir_style.font_size == ir_style::Length::Auto {
+                    Some("1rem".to_string())
+                } else {
+                    Some(ir_style.font_size.to_css_string())
+                }
             } else {
                 None
             }
         }
         IrField::FontVariant => {
-            if ir_style.font_variant != default.font_variant {
+            if ir_style.font_variant != parent.font_variant {
                 Some(ir_style.font_variant.to_css_string())
             } else {
                 None
             }
         }
         IrField::TextAlign => {
-            if ir_style.text_align != default.text_align {
+            if ir_style.text_align != parent.text_align {
                 Some(ir_style.text_align.to_css_string())
             } else {
                 None
             }
         }
         IrField::TextIndent => {
-            if !is_default_length(ir_style.text_indent, default.text_indent) {
-                Some(ir_style.text_indent.to_css_string())
+            if !is_default_length(ir_style.text_indent, parent.text_indent) {
+                if ir_style.text_indent == ir_style::Length::Auto {
+                    Some("0".to_string())
+                } else {
+                    Some(ir_style.text_indent.to_css_string())
+                }
             } else {
                 None
             }
         }
         IrField::LineHeight => {
-            // A plain em string.
-            if ir_style.line_height != default.line_height {
-                Some(ir_style.line_height.to_css_string())
+            if ir_style.line_height != parent.line_height {
+                if ir_style.line_height == ir_style::Length::Auto {
+                    Some("1lh".to_string())
+                } else {
+                    Some(ir_style.line_height.to_css_string())
+                }
             } else {
                 None
             }
@@ -1845,7 +1875,13 @@ pub fn extract_ir_field(
                 None
             }
         }
-        IrField::Color => ir_style.color.map(|c| c.to_css_string()),
+        IrField::Color => {
+            if ir_style.color != parent.color {
+                ir_style.color.map(|c| c.to_css_string())
+            } else {
+                None
+            }
+        }
         IrField::BackgroundColor => ir_style
             .background_color
             .filter(|c| c.a != 0)
@@ -1876,69 +1912,97 @@ pub fn extract_ir_field(
             }
         }
         IrField::TextDecorationUnderline => {
-            if ir_style.text_decoration_underline {
-                Some("underline".to_string())
+            if ir_style.text_decoration_underline != parent.text_decoration_underline {
+                Some(
+                    if ir_style.text_decoration_underline {
+                        "underline"
+                    } else {
+                        "none"
+                    }
+                    .to_string(),
+                )
             } else {
                 None
             }
         }
         IrField::TextDecorationStrikethrough => {
-            if ir_style.text_decoration_line_through {
-                Some("line-through".to_string())
+            if ir_style.text_decoration_line_through != parent.text_decoration_line_through {
+                Some(
+                    if ir_style.text_decoration_line_through {
+                        "line-through"
+                    } else {
+                        "none"
+                    }
+                    .to_string(),
+                )
             } else {
                 None
             }
         }
         IrField::LetterSpacing => {
-            if !is_default_length(ir_style.letter_spacing, default.letter_spacing) {
-                Some(ir_style.letter_spacing.to_css_string())
+            if !is_default_length(ir_style.letter_spacing, parent.letter_spacing) {
+                if ir_style.letter_spacing == ir_style::Length::Auto {
+                    Some("0".to_string())
+                } else {
+                    Some(ir_style.letter_spacing.to_css_string())
+                }
             } else {
                 None
             }
         }
         IrField::WordSpacing => {
-            if !is_default_length(ir_style.word_spacing, default.word_spacing) {
-                Some(ir_style.word_spacing.to_css_string())
+            if !is_default_length(ir_style.word_spacing, parent.word_spacing) {
+                if ir_style.word_spacing == ir_style::Length::Auto {
+                    Some("0".to_string())
+                } else {
+                    Some(ir_style.word_spacing.to_css_string())
+                }
             } else {
                 None
             }
         }
         IrField::TextTransform => {
-            if ir_style.text_transform != default.text_transform {
+            if ir_style.text_transform != parent.text_transform {
                 Some(ir_style.text_transform.to_css_string())
             } else {
                 None
             }
         }
         IrField::Hyphens => {
-            if ir_style.hyphens != default.hyphens {
+            if ir_style.hyphens != parent.hyphens {
                 Some(ir_style.hyphens.to_css_string())
             } else {
                 None
             }
         }
         IrField::WhiteSpace => {
-            if ir_style.white_space != default.white_space {
+            if ir_style.white_space != parent.white_space {
                 Some(ir_style.white_space.to_css_string())
             } else {
                 None
             }
         }
         IrField::UnderlineStyle => {
-            if ir_style.underline_style != default.underline_style {
+            if ir_style.underline_style != parent.underline_style {
                 Some(ir_style.underline_style.to_css_string())
             } else {
                 None
             }
         }
         IrField::Overline => {
-            if ir_style.overline {
-                Some("solid".to_string())
+            if ir_style.overline != parent.overline {
+                Some(if ir_style.overline { "solid" } else { "none" }.to_string())
             } else {
                 None
             }
         }
-        IrField::UnderlineColor => ir_style.underline_color.map(|c| c.to_css_string()),
+        IrField::UnderlineColor => {
+            if ir_style.underline_color != parent.underline_color {
+                ir_style.underline_color.map(|c| c.to_css_string())
+            } else {
+                None
+            }
+        }
         IrField::Width => {
             if ir_style.width != default.width {
                 Some(ir_style.width.to_css_string())
@@ -2115,13 +2179,25 @@ pub fn extract_ir_field(
                 None
             }
         }
-        IrField::FontFamily => ir_style
-            .font_family
-            .as_deref()
-            .map(crate::style::compact_font_stack),
-        IrField::Language => ir_style.language.clone(),
+        IrField::FontFamily => {
+            if ir_style.font_family != parent.font_family {
+                ir_style
+                    .font_family
+                    .as_deref()
+                    .map(crate::style::compact_font_stack)
+            } else {
+                None
+            }
+        }
+        IrField::Language => {
+            if ir_style.language != parent.language {
+                ir_style.language.clone()
+            } else {
+                None
+            }
+        }
         IrField::Visibility => {
-            if ir_style.visibility != default.visibility {
+            if ir_style.visibility != parent.visibility {
                 Some(ir_style.visibility.to_css_string())
             } else {
                 None
@@ -2171,7 +2247,7 @@ pub fn extract_ir_field(
             }
         }
         IrField::WordBreak => {
-            if ir_style.word_break != default.word_break {
+            if ir_style.word_break != parent.word_break {
                 Some(ir_style.word_break.to_css_string())
             } else {
                 None
@@ -2200,28 +2276,28 @@ pub fn extract_ir_field(
             }
         }
         IrField::LineBreak => {
-            if ir_style.line_break != default.line_break {
+            if ir_style.line_break != parent.line_break {
                 Some(ir_style.line_break.to_css_string())
             } else {
                 None
             }
         }
         IrField::TextEmphasisStyle => {
-            if ir_style.text_emphasis_style != default.text_emphasis_style {
+            if ir_style.text_emphasis_style != parent.text_emphasis_style {
                 Some(ir_style.text_emphasis_style.to_css_string())
             } else {
                 None
             }
         }
         IrField::TextEmphasisColor => {
-            if ir_style.text_emphasis_color != default.text_emphasis_color {
+            if ir_style.text_emphasis_color != parent.text_emphasis_color {
                 ir_style.text_emphasis_color.map(|c| c.to_css_string())
             } else {
                 None
             }
         }
         IrField::TextCombineUpright => {
-            if ir_style.text_combine_upright != default.text_combine_upright {
+            if ir_style.text_combine_upright != parent.text_combine_upright {
                 Some(ir_style.text_combine_upright.to_css_string())
             } else {
                 None

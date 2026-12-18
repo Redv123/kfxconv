@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::formats::kfx::ion::IonValue;
-use crate::formats::kfx::style_schema::{KfxValue, StyleContext, StyleSchema, extract_ir_field};
+use crate::formats::kfx::style_schema::{
+    KfxValue, StyleContext, StyleSchema, extract_ir_field_with_parent,
+};
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::style as ir_style;
 
@@ -488,22 +490,30 @@ impl<'a> StyleBuilder<'a> {
         }
     }
 
-    /// Ingest an IR `ComputedStyle` through the schema: each rule carrying an
-    /// `ir_field` reads its CSS value with `extract_ir_field` and applies the
-    /// rule's transform. The `WritingMode` arm reads `doc_writing_mode`.
+    /// Ingest an IR `ComputedStyle` through the schema against a default parent.
     pub fn ingest_ir_style(
         &mut self,
         ir_style: &ir_style::ComputedStyle,
         doc_writing_mode: ir_style::WritingMode,
     ) -> &mut Self {
-        // Iterate over all schema rules that have IR field mappings
+        let default = ir_style::ComputedStyle::default();
+        self.ingest_ir_style_with_parent(ir_style, &default, doc_writing_mode)
+    }
+
+    /// Ingest an IR `ComputedStyle` through the schema, diffing inherited
+    /// properties against `parent`.
+    pub fn ingest_ir_style_with_parent(
+        &mut self,
+        ir_style: &ir_style::ComputedStyle,
+        parent: &ir_style::ComputedStyle,
+        doc_writing_mode: ir_style::WritingMode,
+    ) -> &mut Self {
         for rule in self.schema.ir_mapped_rules() {
-            if let Some(ir_field) = rule.ir_field {
-                // Extract CSS string from IR struct (returns None for default values)
-                if let Some(css_value) = extract_ir_field(ir_style, ir_field, doc_writing_mode) {
-                    // Apply schema transform to convert CSS → KFX
-                    self.apply_single(rule.ir_key, &css_value);
-                }
+            if let Some(ir_field) = rule.ir_field
+                && let Some(css_value) =
+                    extract_ir_field_with_parent(ir_style, parent, ir_field, doc_writing_mode)
+            {
+                self.apply_single(rule.ir_key, &css_value);
             }
         }
 

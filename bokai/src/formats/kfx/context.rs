@@ -609,11 +609,11 @@ pub struct ExportContext {
     /// Style registry for deduplicating and tracking KFX styles.
     pub style_registry: StyleRegistry,
 
-    /// Memo for the `register_style_id` family, keyed by `(StyleId, class hint,
-    /// is_link)`. Cleared per chapter: a StyleId names one chapter's
-    /// `StylePool`.
+    /// Memo for the `register_style_id` family, keyed by `(StyleId, parent
+    /// StyleId, class hint, is_link)`. Cleared per chapter: a StyleId names one
+    /// chapter's `StylePool`.
     ir_style_memo: HashMap<
-        (StyleId, Option<String>, bool),
+        (StyleId, StyleId, Option<String>, bool),
         crate::formats::kfx::style_registry::ComputedStyle,
     >,
 
@@ -1051,11 +1051,37 @@ impl ExportContext {
         &self,
         ir_style: &crate::style::ComputedStyle,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
+        self.build_ir_style_inner(ir_style, None, false)
+    }
+
+    fn build_ir_style_inner(
+        &self,
+        ir_style: &crate::style::ComputedStyle,
+        parent: Option<&crate::style::ComputedStyle>,
+        is_link: bool,
+    ) -> crate::formats::kfx::style_registry::ComputedStyle {
+        use crate::formats::kfx::style_schema::KfxValue;
         let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
         let mut builder = crate::formats::kfx::style_registry::StyleBuilder::new(schema);
         let ir_style = self.prepared_ir_style(ir_style);
-        builder.ingest_ir_style(&ir_style, self.ir_style_baseline_writing_mode());
+        let parent_prepared = parent.map(|p| self.prepared_ir_style(p));
+        let baseline_wm = parent_prepared
+            .as_deref()
+            .map_or(self.ir_style_baseline_writing_mode(), |p| p.writing_mode);
+        let default = crate::style::ComputedStyle::default();
+        let parent_ref = parent_prepared.as_deref().unwrap_or(&default);
+        builder.ingest_ir_style_with_parent(&ir_style, parent_ref, baseline_wm);
         let mut kfx_style = builder.build();
+        if is_link && kfx_style.get(KfxSymbol::Underline).is_none() {
+            kfx_style.set(
+                KfxSymbol::Underline,
+                KfxValue::Symbol(if ir_style.text_decoration_underline {
+                    KfxSymbol::Solid
+                } else {
+                    KfxSymbol::None
+                }),
+            );
+        }
         finalize_tatechuyoko(&mut kfx_style);
         self.apply_background_image(&ir_style, &mut kfx_style);
         kfx_style
@@ -1096,25 +1122,37 @@ impl ExportContext {
         &self,
         ir_style: &crate::style::ComputedStyle,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
-        use crate::formats::kfx::style_schema::KfxValue;
-        let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
-        let mut builder = crate::formats::kfx::style_registry::StyleBuilder::new(schema);
-        let ir_style = self.prepared_ir_style(ir_style);
-        builder.ingest_ir_style(&ir_style, self.ir_style_baseline_writing_mode());
-        let mut kfx_style = builder.build();
-        if kfx_style.get(KfxSymbol::Underline).is_none() {
-            kfx_style.set(
-                KfxSymbol::Underline,
-                KfxValue::Symbol(if ir_style.text_decoration_underline {
-                    KfxSymbol::Solid
-                } else {
-                    KfxSymbol::None
-                }),
-            );
+        self.build_ir_style_inner(ir_style, None, true)
+    }
+
+    /// Look up or build the memoized base KFX style for `(style_id, parent_id)`.
+    fn build_memoized_ir_style(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+        is_link: bool,
+    ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
+        if style_id == StyleId::DEFAULT && parent_id == StyleId::DEFAULT && !is_link {
+            return None;
         }
-        finalize_tatechuyoko(&mut kfx_style);
-        self.apply_background_image(&ir_style, &mut kfx_style);
-        kfx_style
+        let key = (style_id, parent_id, class_hint.map(str::to_string), is_link);
+        if let Some(cached) = self.ir_style_memo.get(&key) {
+            return Some(cached.clone());
+        }
+        let default_style = crate::style::ComputedStyle::default();
+        let ir_style = if style_id == StyleId::DEFAULT {
+            &default_style
+        } else {
+            style_pool.get(style_id)?
+        };
+        let parent = (parent_id != StyleId::DEFAULT)
+            .then(|| style_pool.get(parent_id))
+            .flatten();
+        let built = self.build_ir_style_inner(ir_style, parent, is_link);
+        self.ir_style_memo.insert(key, built.clone());
+        Some(built)
     }
 
     /// The default style's symbol, recorded as cited. Every element resolving
@@ -1141,21 +1179,21 @@ impl ExportContext {
         style_pool: &crate::style::StylePool,
         class_hint: Option<&str>,
     ) -> u64 {
-        if style_id == StyleId::DEFAULT {
-            return self.cite_default_style();
-        }
+        self.register_style_id_with_parent(style_id, StyleId::DEFAULT, style_pool, class_hint)
+    }
 
-        // Memoize the built KFX style per (StyleId, hint, non-link); a repeated
-        // lookup within a chapter skips the schema ingest/build. The style flows
-        // through `register_with_hint`, which owns dedup and usage counts.
-        let key = (style_id, class_hint.map(str::to_string), false);
-        let kfx_style = if let Some(cached) = self.ir_style_memo.get(&key) {
-            cached.clone()
-        } else if let Some(ir_style) = style_pool.get(style_id) {
-            let built = self.build_ir_style(ir_style);
-            self.ir_style_memo.insert(key, built.clone());
-            built
-        } else {
+    /// Register an IR style by StyleId, diffing inherited properties against
+    /// `parent_id`.
+    pub fn register_style_id_with_parent(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+    ) -> u64 {
+        let Some(kfx_style) =
+            self.build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, false)
+        else {
             return self.cite_default_style();
         };
         self.style_registry
@@ -1171,38 +1209,39 @@ impl ExportContext {
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
     ) -> u64 {
-        self.register_style_id_with_options(style_id, style_pool, class_hint, extras, false)
+        self.register_style_id_with_options(
+            style_id,
+            StyleId::DEFAULT,
+            style_pool,
+            class_hint,
+            extras,
+            false,
+        )
     }
 
-    /// Register an IR style with optional extra KFX properties and optional
-    /// list-indent stripping (the Kindle renderer supplies its own list gutter,
-    /// so authored start-edge margin/padding would double the indent).
+    /// Register an IR style with parent diffing, optional extra KFX properties,
+    /// and optional list-indent stripping.
     pub fn register_style_id_with_options(
         &mut self,
         style_id: StyleId,
+        parent_id: StyleId,
         style_pool: &crate::style::StylePool,
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
         strip_list_indent: bool,
     ) -> u64 {
         if extras.is_empty() && !strip_list_indent {
-            return self.register_style_id_with_hint(style_id, style_pool, class_hint);
+            return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
         }
-        let Some(ir_style) = style_pool.get(style_id) else {
-            if extras.is_empty() {
-                return self.cite_default_style();
-            }
-            let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::new();
-            for (symbol, value) in extras {
-                kfx_style.set(*symbol, value.clone());
-            }
-            return self
-                .style_registry
-                .register_with_hint(kfx_style, class_hint, &mut self.symbols);
-        };
-        let mut kfx_style = self.build_ir_style(ir_style);
+        let mut kfx_style = self
+            .build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, false)
+            .unwrap_or_default();
         if strip_list_indent {
-            match self.rendered_writing_mode(ir_style.writing_mode) {
+            let wm = style_pool
+                .get(style_id)
+                .map(|s| self.rendered_writing_mode(s.writing_mode))
+                .unwrap_or_else(|| self.ir_style_baseline_writing_mode());
+            match wm {
                 crate::style::WritingMode::VerticalRl
                 | crate::style::WritingMode::VerticalLr => {
                     kfx_style.unset(KfxSymbol::MarginTop);
@@ -1245,6 +1284,24 @@ impl ExportContext {
             .register_with_hint(kfx_style, None, &mut self.symbols)
     }
 
+    /// Register a Link element's style by StyleId, diffing inherited properties
+    /// against `parent_id`.
+    pub fn register_link_style_id_with_parent(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+    ) -> u64 {
+        let Some(kfx_style) =
+            self.build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, true)
+        else {
+            return self.cite_default_style();
+        };
+        self.style_registry
+            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+    }
+
     /// Register a Link element's style by StyleId, through
     /// `register_link_ir_style_with_hint`.
     pub fn register_link_style_id_with_hint(
@@ -1253,24 +1310,7 @@ impl ExportContext {
         style_pool: &crate::style::StylePool,
         class_hint: Option<&str>,
     ) -> u64 {
-        if style_id == StyleId::DEFAULT {
-            return self.cite_default_style();
-        }
-
-        // The per-chapter memo of `register_style_id_with_hint`, keyed on the link
-        // variant (is_link = true).
-        let key = (style_id, class_hint.map(str::to_string), true);
-        let kfx_style = if let Some(cached) = self.ir_style_memo.get(&key) {
-            cached.clone()
-        } else if let Some(ir_style) = style_pool.get(style_id) {
-            let built = self.build_link_ir_style(ir_style);
-            self.ir_style_memo.insert(key, built.clone());
-            built
-        } else {
-            return self.cite_default_style();
-        };
-        self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+        self.register_link_style_id_with_parent(style_id, StyleId::DEFAULT, style_pool, class_hint)
     }
 
     // Pass 1: Survey / Position Tracking

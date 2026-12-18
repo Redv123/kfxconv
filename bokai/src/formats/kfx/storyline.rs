@@ -2004,7 +2004,14 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let sch = schema();
     let mut stream = TokenStream::new();
 
-    walk_node_for_export(chapter, chapter.root(), sch, ctx, &mut stream);
+    walk_node_for_export(
+        chapter,
+        chapter.root(),
+        crate::style::StyleId::DEFAULT,
+        sch,
+        ctx,
+        &mut stream,
+    );
     stream
 }
 
@@ -2014,6 +2021,7 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
 fn walk_node_for_export(
     chapter: &Chapter,
     node_id: NodeId,
+    parent_style: crate::style::StyleId,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2039,10 +2047,17 @@ fn walk_node_for_export(
                 let mut wrapper = ElementStart::new(Role::Paragraph);
                 wrapper.style_symbol = Some(ctx.cite_default_style());
                 stream.push(KfxToken::start_element(wrapper));
-                walk_node_for_export(chapter, child_id, sch, ctx, stream);
+                walk_node_for_export(
+                    chapter,
+                    child_id,
+                    crate::style::StyleId::DEFAULT,
+                    sch,
+                    ctx,
+                    stream,
+                );
                 stream.push(KfxToken::EndElement);
             } else {
-                walk_node_for_export(chapter, child_id, sch, ctx, stream);
+                walk_node_for_export(chapter, child_id, parent_style, sch, ctx, stream);
             }
         }
         return;
@@ -2075,14 +2090,14 @@ fn walk_node_for_export(
 
     // Definition lists: group dt+dd pairs into wrapper elements
     if node.role == Role::DefinitionList {
-        emit_definition_list(chapter, node_id, sch, ctx, stream);
+        emit_definition_list(chapter, node_id, parent_style, sch, ctx, stream);
         return;
     }
 
     // Inline elements (Link, Inline, Ruby): `emit_inline_content_flat`, its
     // style_events never overlapping, each carrying its ancestors' state.
     if node.role == Role::Link || node.role == Role::Inline || node.role == Role::Ruby {
-        emit_inline_content_flat(chapter, node_id, sch, ctx, stream);
+        emit_inline_content_flat(chapter, node_id, parent_style, sch, ctx, stream);
         return;
     }
 
@@ -2113,6 +2128,7 @@ fn walk_node_for_export(
     let strip_list_indent = matches!(node.role, Role::UnorderedList | Role::OrderedList);
     let style_symbol = ctx.register_style_id_with_options(
         node.style,
+        parent_style,
         &chapter.styles,
         class_hint,
         &spans,
@@ -2241,7 +2257,7 @@ fn walk_node_for_export(
         {
             continue;
         }
-        walk_node_for_export(chapter, child, sch, ctx, stream);
+        walk_node_for_export(chapter, child, node.style, sch, ctx, stream);
     }
 
     stream.push(KfxToken::EndElement);
@@ -2608,7 +2624,7 @@ fn emit_flattened_segments(
                 // Inline image leaf (e.g. gaiji inside `<ruby>`):
                 // `walk_node_for_export` registers its src, alt, style and
                 // resource as for a block image.
-                walk_node_for_export(chapter, node_id, sch, ctx, stream);
+                walk_node_for_export(chapter, node_id, block_style, sch, ctx, stream);
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
             FlatSegment::Text { text, state } => {
@@ -2631,8 +2647,9 @@ fn emit_flattened_segments(
                         stream.push(KfxToken::Text(combined.to_string()));
                         continue;
                     }
-                    let style_symbol = ctx.register_style_id_with_hint(
+                    let style_symbol = ctx.register_style_id_with_parent(
                         style_id,
+                        block_style,
                         &chapter.styles,
                         state.class_hint.as_deref(),
                     );
@@ -2660,17 +2677,19 @@ fn emit_flattened_segments(
                     );
 
                     // Register the innermost style under `state.class_hint`,
-                    // through `register_link_style_id_with_hint` inside a link.
+                    // through `register_link_style_id_with_parent` inside a link.
                     if let Some(style_id) = state.style {
                         let style_symbol = if state.link_to.is_some() {
-                            ctx.register_link_style_id_with_hint(
+                            ctx.register_link_style_id_with_parent(
                                 style_id,
+                                block_style,
                                 &chapter.styles,
                                 state.class_hint.as_deref(),
                             )
                         } else {
-                            ctx.register_style_id_with_hint(
+                            ctx.register_style_id_with_parent(
                                 style_id,
+                                block_style,
                                 &chapter.styles,
                                 state.class_hint.as_deref(),
                             )
@@ -2733,6 +2752,7 @@ fn emit_flattened_segments(
 fn emit_definition_list(
     chapter: &Chapter,
     node_id: NodeId,
+    parent_style: crate::style::StyleId,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2744,8 +2764,9 @@ fn emit_definition_list(
 
     // Emit the outer dl container as a Paragraph
     let mut dl_elem = ElementStart::new(Role::Paragraph);
-    let dl_style = ctx.register_style_id_with_hint(
+    let dl_style = ctx.register_style_id_with_parent(
         node.style,
+        parent_style,
         &chapter.styles,
         chapter.semantics.class(node_id),
     );
@@ -2786,8 +2807,9 @@ fn emit_definition_list(
             // Use a neutral style (from dd or default)
             let mut wrapper_elem = ElementStart::new(Role::Paragraph);
             let wrapper_style = if let Some((dd_node_id, dd_style_id)) = dd_info {
-                ctx.register_style_id_with_hint(
+                ctx.register_style_id_with_parent(
                     dd_style_id,
+                    node.style,
                     &chapter.styles,
                     chapter.semantics.class(dd_node_id),
                 )
@@ -2798,8 +2820,9 @@ fn emit_definition_list(
             stream.push(KfxToken::start_element(wrapper_elem));
 
             // Emit the dt as a Container (with float:left style)
-            let dt_style = ctx.register_style_id_with_hint(
+            let dt_style = ctx.register_style_id_with_parent(
                 child.style,
+                node.style,
                 &chapter.styles,
                 chapter.semantics.class(child_id),
             );
@@ -2813,17 +2836,17 @@ fn emit_definition_list(
             stream.push(KfxToken::start_element(dt_inner));
 
             for dt_child in chapter.children(child_id) {
-                walk_node_for_export(chapter, dt_child, sch, ctx, stream);
+                walk_node_for_export(chapter, dt_child, child.style, sch, ctx, stream);
             }
 
             stream.push(KfxToken::EndElement); // end dt inner Paragraph
             stream.push(KfxToken::EndElement); // end dt Container
 
             // Emit the paired dd content
-            if let Some((dd_id, _)) = dd_info {
+            if let Some((dd_id, dd_style_id)) = dd_info {
                 // Emit dd's children directly (each is a Paragraph)
                 for dd_child in chapter.children(dd_id) {
-                    walk_node_for_export(chapter, dd_child, sch, ctx, stream);
+                    walk_node_for_export(chapter, dd_child, dd_style_id, sch, ctx, stream);
                 }
 
                 i += 1; // Skip the dd, we've processed it
@@ -2833,7 +2856,7 @@ fn emit_definition_list(
             stream.push(KfxToken::EndElement);
         } else {
             // Non-dt child (orphan dd or other), emit normally
-            walk_node_for_export(chapter, child_id, sch, ctx, stream);
+            walk_node_for_export(chapter, child_id, node.style, sch, ctx, stream);
         }
 
         i += 1;
@@ -2847,6 +2870,7 @@ fn emit_definition_list(
 fn emit_inline_content_flat(
     chapter: &Chapter,
     node_id: NodeId,
+    parent_style: crate::style::StyleId,
     sch: &crate::formats::kfx::schema::KfxSchema,
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
@@ -2855,12 +2879,7 @@ fn emit_inline_content_flat(
     let mut segments = Vec::new();
     flatten_inline_content(chapter, node_id, InlineState::default(), &mut segments);
 
-    let block_style = chapter
-        .node(node_id)
-        .and_then(|n| n.parent)
-        .and_then(|p| chapter.node(p))
-        .map_or(crate::style::StyleId::DEFAULT, |p| p.style);
-    emit_flattened_segments(segments, block_style, chapter, sch, ctx, stream);
+    emit_flattened_segments(segments, parent_style, chapter, sch, ctx, stream);
 }
 
 /// Convert a `TokenStream` into the KFX Ion a storyline's `content_list`
@@ -6178,5 +6197,130 @@ mod tests {
         assert!(v_kfx_style.get(KfxSymbol::MarginTop).is_none());
         assert!(v_kfx_style.get(KfxSymbol::PaddingTop).is_none());
         assert!(v_kfx_style.get(KfxSymbol::MarginRight).is_some());
+    }
+
+    #[test]
+    fn parent_style_diff_emits_explicit_resets_and_omits_redundant_inheritance() {
+        use crate::style::{ComputedStyle, FontStyle, TextTransform, WritingMode};
+
+        let mut chapter = Chapter::new();
+        let mut parent_style = ComputedStyle::default();
+        parent_style.font_style = FontStyle::Italic;
+        parent_style.text_transform = TextTransform::Uppercase;
+        let parent_sid = chapter.styles.intern(parent_style);
+
+        let mut child_reset = ComputedStyle::default();
+        child_reset.font_style = FontStyle::Normal;
+        child_reset.text_transform = TextTransform::None;
+        let reset_sid = chapter.styles.intern(child_reset);
+
+        let mut child_inherit = ComputedStyle::default();
+        child_inherit.font_style = FontStyle::Italic;
+        child_inherit.text_transform = TextTransform::Uppercase;
+        let inherit_sid = chapter.styles.intern(child_inherit);
+
+        let mut div = Node::new(Role::Container);
+        div.style = parent_sid;
+        let div_id = chapter.alloc_node(div);
+        chapter.append_child(chapter.root(), div_id);
+
+        let mut p_reset = Node::new(Role::Paragraph);
+        p_reset.style = reset_sid;
+        let p_reset_id = chapter.alloc_node(p_reset);
+        chapter.append_child(div_id, p_reset_id);
+        let t1 = chapter.append_text("normal");
+        let mut tn1 = Node::new(Role::Text);
+        tn1.text = t1;
+        let tn1_id = chapter.alloc_node(tn1);
+        chapter.append_child(p_reset_id, tn1_id);
+
+        let mut p_inherit = Node::new(Role::Paragraph);
+        p_inherit.style = inherit_sid;
+        let p_inherit_id = chapter.alloc_node(p_inherit);
+        chapter.append_child(div_id, p_inherit_id);
+        let t2 = chapter.append_text("italic");
+        let mut tn2 = Node::new(Role::Text);
+        tn2.text = t2;
+        let tn2_id = chapter.alloc_node(tn2);
+        chapter.append_child(p_inherit_id, tn2_id);
+
+        let mut ctx = ExportContext::new();
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+        let container_fields = ion.as_list().unwrap()[0].as_struct().unwrap();
+        let children = container_fields
+            .iter()
+            .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
+            .and_then(|(_, v)| v.as_list())
+            .expect("children");
+        let style_of = |item: &IonValue| -> u64 {
+            item.as_struct()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| *k == KfxSymbol::Style as u64)
+                .and_then(|(_, v)| v.as_symbol())
+                .unwrap()
+        };
+
+        let reset_kfx = ctx
+            .style_registry
+            .style_by_symbol(style_of(&children[0]))
+            .expect("reset child style");
+        assert_eq!(
+            reset_kfx.get(KfxSymbol::FontStyle),
+            Some(&crate::formats::kfx::style_schema::KfxValue::Symbol(
+                KfxSymbol::Normal
+            ))
+        );
+        assert_eq!(
+            reset_kfx.get(KfxSymbol::TextTransform),
+            Some(&crate::formats::kfx::style_schema::KfxValue::Symbol(
+                KfxSymbol::None
+            ))
+        );
+
+        // Inheriting child produces an empty diff → falls back to default s0.
+        assert_eq!(style_of(&children[1]), ctx.default_style_symbol);
+
+        // Vertical baseline keeps working and nested horizontal child omits redundant mode.
+        let mut v_ctx = ExportContext::new();
+        v_ctx.document_writing_mode = KfxSymbol::VerticalRl;
+        v_ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        let mut v_chap = Chapter::new();
+        let mut h_parent = ComputedStyle::default();
+        h_parent.writing_mode = WritingMode::HorizontalTb;
+        h_parent.font_style = FontStyle::Italic;
+        let hp_sid = v_chap.styles.intern(h_parent);
+        let mut h_child = ComputedStyle::default();
+        h_child.writing_mode = WritingMode::HorizontalTb;
+        h_child.font_style = FontStyle::Italic;
+        let hc_sid = v_chap.styles.intern(h_child);
+        let p_sym = v_ctx.register_style_id_with_parent(
+            hp_sid,
+            crate::style::StyleId::DEFAULT,
+            &v_chap.styles,
+            None,
+        );
+        let c_sym = v_ctx.register_style_id_with_parent(hc_sid, hp_sid, &v_chap.styles, None);
+        assert_ne!(p_sym, v_ctx.default_style_symbol);
+        assert_eq!(c_sym, v_ctx.default_style_symbol);
+
+        // Nested 1.2em inside 1.2em resolves via cascade to 1.44rem and does not compound.
+        let mut f_chap = Chapter::new();
+        let mut f_parent = ComputedStyle::default();
+        f_parent.font_size = crate::style::Length::Px(19.2); // 1.2em * 16px
+        let fp_sid = f_chap.styles.intern(f_parent);
+        let mut f_child = ComputedStyle::default();
+        f_child.font_size = crate::style::Length::Px(23.04); // 1.2em * 19.2px = 1.44rem
+        let fc_sid = f_chap.styles.intern(f_child);
+        let mut f_ctx = ExportContext::new();
+        let fc_sym = f_ctx.register_style_id_with_parent(fc_sid, fp_sid, &f_chap.styles, None);
+        let fc_kfx = f_ctx.style_registry.style_by_symbol(fc_sym).expect("font child");
+        assert_eq!(
+            fc_kfx.get(KfxSymbol::FontSize),
+            Some(&crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                value: 1.44,
+                unit: KfxSymbol::Rem,
+            })
+        );
     }
 }
