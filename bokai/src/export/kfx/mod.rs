@@ -1,4 +1,30 @@
 //! KFX format exporter: `KfxExporter` implements `Exporter` for Amazon's KFX.
+//!
+//! `build_kfx_container` is the reflowable route and reads as a table of
+//! contents: it surveys the book, then builds each fragment family in turn and
+//! serializes the container. The submodules follow that order:
+//!
+//! - `survey`: whole-book passes ahead of the build (link targets, writing
+//!   mode, body font, dominant font size).
+//! - `metadata_frags`: style, metadata, `book_metadata`, `content_features`
+//!   and `document_data` fragments.
+//! - `content`: per-chapter content, storyline and section entities; the
+//!   storyline Ion itself comes from `formats::kfx::storyline`.
+//! - `resources`: images (JPEG, JXR, rasterized SVG), fonts and anchors.
+//! - `navigation`: `book_navigation` (TOC, landmarks, headings, page lists).
+//! - `positions`: position, position-id and location maps.
+//! - `tests`: the reflowable route's tests.
+//!
+//! Two fixed-layout routes are bokai's own, absent upstream:
+//!
+//! - `manga_fxl`: image-only fixed-layout books (manga, picture books), which
+//!   `build_kfx_container` hands to `image_fxl_to_kfx`; its tests sit beside it.
+//! - `pdf` (feature `pdf`): `pdf_to_kfx`, a PDF-backed PDOC, called directly
+//!   rather than through `KfxExporter`. The FXL helpers the two routes share
+//!   live in `manga_fxl`, so a build without `pdf` keeps them.
+//!
+//! This file keeps the exporter, the container orchestration, and the
+//! container-level fragments (symbol table, format capabilities, entity map).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Seek, Write};

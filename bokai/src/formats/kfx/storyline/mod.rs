@@ -1,4 +1,17 @@
 //! KFX storyline parsing and IR building.
+//!
+//! Both directions pass through a flat `TokenStream`:
+//!
+//! - Import, `import`: storyline Ion → `TokenStream` (`tokenize_storyline`)
+//!   → IR (`build_ir_from_tokens`); `parse_storyline_to_ir` does both.
+//! - Export, `export`: IR → `TokenStream` (`ir_to_tokens`), with tate-chu-yoko,
+//!   table spans, drop caps and inline flattening.
+//! - Export, `ion_synth`: `TokenStream` → storyline Ion (`tokens_to_ion`),
+//!   carrying or deriving each text block's word boundaries.
+//! - `collapse`: the margin-collapsing pre-pass export runs before emitting.
+//! - `tests`: both directions' tests.
+//!
+//! `build_storyline_ion` chains the two export steps.
 
 use crate::formats::kfx::anchor_table::AnchorTable;
 use crate::formats::kfx::container::{SymbolTable, get_field};
