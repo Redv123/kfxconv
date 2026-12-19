@@ -45,9 +45,10 @@ impl MarginAdjust {
 
 /// The block-start space one blank line of a spacer paragraph of `style`
 /// takes, in root-em, as Kindle Previewer's conversions of `<p><br/></p>`
-/// write it: the spacer's line height in whole CSS px over 32, in units of
-/// the 1.2em line `normal` gives. `normal` counts 19px whatever the spacer's
-/// font size. A 1.75 line comes to 0.875lh before the next block's own line.
+/// write it: the spacer's line height in whole CSS px, rounded down, over
+/// 32, in units of the 1.2em line `normal` gives. `normal` counts 19px
+/// whatever the spacer's font size. A 1.75 line comes to 0.875lh before the
+/// next block's own line.
 fn spacer_line_abs_em(style: Option<&ComputedStyle>) -> f32 {
     let px = match style {
         Some(s) => match s.line_height {
@@ -59,7 +60,9 @@ fn spacer_line_abs_em(style: Option<&ComputedStyle>) -> f32 {
         },
         None => 19.2,
     };
-    px.round() * 1.2 / 32.0
+    // Whole px, cut down: 25.6px counts 25. The epsilon keeps a product
+    // that should be whole (1.75 x 16) from falling just short of it.
+    (px + 1e-3).floor() * 1.2 / 32.0
 }
 
 /// Whether `s` is only whitespace CSS collapses away: an ideographic space
@@ -776,6 +779,8 @@ mod tests {
             (lh(1.5), lh(1.5), 0.6),
             (big15.clone(), big15, 0.6),
             (lh(1.7), lh(1.7), 27.0 * 1.2 / 32.0 / 1.7),
+            // 25.6px rounds down to 25.
+            (lh(1.6), lh(1.6), 0.5859375),
         ];
         for (spacer, next, want) in cases {
             let mut chapter = Chapter::new();
