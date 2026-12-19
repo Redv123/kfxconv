@@ -2155,8 +2155,14 @@ fn walk_node_for_export(
     // Register the node's style: IR ComputedStyle → a deduplicated KFX style
     // symbol, named after `class_hint` ("bold", "vrtl") over an `s<N>`.
     let class_hint = chapter.semantics.class(node_id);
-    // `spans`: a cell's span, carried in its style.
-    let spans = cell_span_properties(chapter, node_id);
+    // `spans`: a cell's span, carried in its style; a drop cap's
+    // `dropcap_chars` / `dropcap_lines` ride the same way.
+    let mut spans = cell_span_properties(chapter, node_id);
+    if let Some((chars, lines)) = drop_cap_of(chapter, node_id) {
+        use crate::formats::kfx::style_schema::KfxValue;
+        spans.push((KfxSymbol::DropcapChars, KfxValue::Integer(chars)));
+        spans.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
+    }
     // Lists shed their authored start-edge indent, and table cells shed
     // authored min/max-width (column_format carries widths).
     let strip = match node.role {
@@ -2580,6 +2586,65 @@ enum FlatSegment {
     },
 }
 
+/// True for a floated (`float: left`) inline that opens its block with one to
+/// three characters set larger than the block's text: the CSS drop cap,
+/// which Kindle Previewer turns into the block's native `dropcap_*`.
+fn is_drop_cap_span(chapter: &Chapter, node_id: NodeId) -> bool {
+    drop_cap_span_metrics(chapter, node_id).is_some()
+}
+
+/// `(characters, font-size ratio to the block)` of a drop-cap span.
+fn drop_cap_span_metrics(chapter: &Chapter, node_id: NodeId) -> Option<(i64, f32)> {
+    use crate::formats::kfx::collapse::font_size_abs_em;
+    let node = chapter.node(node_id)?;
+    if node.role != Role::Inline {
+        return None;
+    }
+    let style = chapter.styles.get(node.style)?;
+    if style.float != crate::style::Float::Left {
+        return None;
+    }
+    let parent_id = node.parent?;
+    let parent = chapter.node(parent_id)?;
+    if is_inline_like_role(parent.role) {
+        return None;
+    }
+    // Only whitespace may come before it in the block.
+    for sibling in chapter.children(parent_id) {
+        if sibling == node_id {
+            break;
+        }
+        let s = chapter.node(sibling)?;
+        if s.role != Role::Text || !chapter.text(s.text).trim().is_empty() {
+            return None;
+        }
+    }
+    let mut text = String::new();
+    collect_text_recursive(chapter, node_id, &mut text);
+    let chars = text.trim().chars().count();
+    if !(1..=3).contains(&chars) {
+        return None;
+    }
+    let parent_abs = chapter.styles.get(parent.style).map_or(1.0, font_size_abs_em);
+    let ratio = font_size_abs_em(style) / parent_abs;
+    (ratio > 1.0).then_some((chars as i64, ratio))
+}
+
+/// `(dropcap_chars, dropcap_lines)` for a block opening with a drop-cap span.
+/// The lines follow Kindle Previewer's choices for a letter `ratio` times the
+/// body size, whatever its line height: `ceil(ratio × 13/24) + 1`, so 2em to
+/// 3.6em take 3 lines, 4em and 5em 4, 6em 5.
+fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i64)> {
+    let first = chapter.children(block_id).find(|c| {
+        chapter
+            .node(*c)
+            .is_some_and(|n| n.role != Role::Text || !chapter.text(n.text).trim().is_empty())
+    })?;
+    let (chars, ratio) = drop_cap_span_metrics(chapter, first)?;
+    let lines = (ratio * 13.0 / 24.0 - 1e-4).ceil() as i64 + 1;
+    Some((chars, lines.max(2)))
+}
+
 /// Concatenate every `Text` descendant of a node into `out`, which the
 /// `Role::Ruby` flatten arm reads the annotation content through.
 fn collect_text_recursive(chapter: &Chapter, node_id: NodeId, out: &mut String) {
@@ -2623,8 +2688,11 @@ fn flatten_inline_content(
         } else {
             state.link_node
         },
-        // Styles: innermost wins (child overrides parent)
-        style: if node.role == Role::Inline || node.role == Role::Link {
+        // Styles: innermost wins (child overrides parent). A drop cap's span
+        // gives its look to the block's `dropcap_*` and keeps no style.
+        style: if (node.role == Role::Inline || node.role == Role::Link)
+            && !is_drop_cap_span(chapter, node_id)
+        {
             Some(node.style)
         } else {
             state.style
@@ -6047,6 +6115,38 @@ mod tests {
         style.border_style_top = BorderStyle::Solid;
         style.border_width_top = Length::Px(0.0);
         assert!(!needs_container_wrapper(&style));
+    }
+
+    /// A block opening with a floated, enlarged letter carries Kindle's
+    /// native drop cap: one character at 4em over 4 lines, at 3em over 3.
+    #[test]
+    fn a_floated_initial_becomes_a_native_drop_cap() {
+        let mut chapter = Chapter::new();
+        let p = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(chapter.root(), p);
+        let mut cap = ComputedStyle::default();
+        cap.float = crate::style::Float::Left;
+        cap.font_size = Length::Px(64.0);
+        let mut span = Node::new(Role::Inline);
+        span.style = chapter.styles.intern(cap);
+        let span = chapter.alloc_node(span);
+        chapter.append_child(p, span);
+        let mut letter = Node::new(Role::Text);
+        letter.text = chapter.append_text("T");
+        let letter = chapter.alloc_node(letter);
+        chapter.append_child(span, letter);
+        let mut rest = Node::new(Role::Text);
+        rest.text = chapter.append_text("he rest.");
+        let rest = chapter.alloc_node(rest);
+        chapter.append_child(p, rest);
+        assert_eq!(drop_cap_of(&chapter, p), Some((1, 4)));
+        assert!(is_drop_cap_span(&chapter, span));
+
+        let mut small = ComputedStyle::default();
+        small.float = crate::style::Float::Left;
+        small.font_size = Length::Px(48.0);
+        chapter.node_mut(span).unwrap().style = chapter.styles.intern(small);
+        assert_eq!(drop_cap_of(&chapter, p), Some((1, 3)));
     }
 
     /// An opaque background takes the wrapper Kindle Previewer paints a
