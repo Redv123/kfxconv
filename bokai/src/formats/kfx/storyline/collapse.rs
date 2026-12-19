@@ -43,9 +43,31 @@ impl MarginAdjust {
     }
 }
 
-/// The block-start space one blank line of a spacer paragraph takes, in `lh`,
-/// as Kindle Previewer's conversions of `<p><br/></p>` write it.
-pub const SPACER_LINE_LH: f32 = 0.875;
+/// The block-start space one blank line of a spacer paragraph of `style`
+/// takes, in root-em, as Kindle Previewer's conversions of `<p><br/></p>`
+/// write it: the spacer's line height in whole CSS px over 32, in units of
+/// the 1.2em line `normal` gives. `normal` counts 19px whatever the spacer's
+/// font size. A 1.75 line comes to 0.875lh before the next block's own line.
+fn spacer_line_abs_em(style: Option<&ComputedStyle>) -> f32 {
+    let px = match style {
+        Some(s) => match s.line_height {
+            Length::Em(x) | Length::Rem(x) if x > 0.0 => 16.0 * font_size_abs_em(s) * x,
+            Length::Percent(p) if p > 0.0 => 16.0 * font_size_abs_em(s) * p / 100.0,
+            Length::Px(px) if px > 0.0 => px,
+            Length::Pt(pt) if pt > 0.0 => pt * 4.0 / 3.0,
+            _ => 19.2,
+        },
+        None => 19.2,
+    };
+    px.round() * 1.2 / 32.0
+}
+
+/// Whether `s` is only whitespace CSS collapses away: an ideographic space
+/// or a no-break space renders, so a paragraph of them has a line.
+fn css_collapsible_blank(s: &str) -> bool {
+    s.chars()
+        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
+}
 
 /// Per-node margin overrides produced by [`compute_margin_collapse`].
 pub type MarginAdjustMap = HashMap<NodeId, MarginAdjust>;
@@ -202,7 +224,7 @@ impl<'a> Collapser<'a> {
             return false;
         };
         match node.role {
-            Role::Text => !self.chapter.text(node.text).trim().is_empty(),
+            Role::Text => !css_collapsible_blank(self.chapter.text(node.text)),
             Role::Break => true,
             Role::Link | Role::Inline => self.has_visible_content(id),
             _ => false,
@@ -227,10 +249,10 @@ impl<'a> Collapser<'a> {
         };
         match node.role {
             Role::Break | Role::Image | Role::Rule | Role::Table => return true,
-            Role::Text => return !self.chapter.text(node.text).trim().is_empty(),
+            Role::Text => return !css_collapsible_blank(self.chapter.text(node.text)),
             _ => {}
         }
-        if !self.chapter.text(node.text).trim().is_empty() {
+        if !css_collapsible_blank(self.chapter.text(node.text)) {
             return true;
         }
         self.chapter
@@ -313,32 +335,62 @@ impl<'a> Collapser<'a> {
         {
             return None;
         }
-        if let Some(s) = self.style(id) {
-            let bordered = [
-                s.border_style_top,
-                s.border_style_right,
-                s.border_style_bottom,
-                s.border_style_left,
-            ]
-            .iter()
-            .any(|b| !matches!(b, BorderStyle::Unset | BorderStyle::None));
-            if bordered || s.background_color.is_some() || s.background_image.is_some() {
-                return None;
-            }
+        if self.paints(id) {
+            return None;
         }
-        let mut lines = 0;
+        // Each break ends a line; space CSS keeps after the last one, or with
+        // no break at all, is one more.
+        let mut breaks = 0;
+        let mut open_line = false;
+        self.spacer_line_breaks(id, &mut breaks, &mut open_line)?;
+        let lines = breaks + usize::from(open_line);
+        (lines > 0).then_some(lines)
+    }
+
+    /// Walk a spacer's inline content, counting its breaks and whether a line
+    /// is left open after the last; `None` when it holds anything but breaks,
+    /// whitespace and plain inline wrappers of them.
+    fn spacer_line_breaks(&self, id: NodeId, breaks: &mut usize, open_line: &mut bool) -> Option<()> {
         for c in self.chapter.children(id) {
             let child = self.chapter.node(c)?;
             if self.chapter.semantics.id(c).is_some() {
                 return None;
             }
             match child.role {
-                Role::Break => lines += 1,
-                Role::Text if self.chapter.text(child.text).trim().is_empty() => {}
+                Role::Break => {
+                    *breaks += 1;
+                    *open_line = false;
+                }
+                Role::Text => {
+                    let text = self.chapter.text(child.text);
+                    if !text.trim().is_empty() {
+                        return None;
+                    }
+                    if !css_collapsible_blank(text) {
+                        *open_line = true;
+                    }
+                }
+                Role::Inline if !self.paints(c) => self.spacer_line_breaks(c, breaks, open_line)?,
                 _ => return None,
             }
         }
-        (lines > 0).then_some(lines)
+        Some(())
+    }
+
+    /// Whether the node draws a border or a background of its own.
+    fn paints(&self, id: NodeId) -> bool {
+        self.style(id).is_some_and(|s| {
+            [
+                s.border_style_top,
+                s.border_style_right,
+                s.border_style_bottom,
+                s.border_style_left,
+            ]
+            .iter()
+            .any(|b| !matches!(b, BorderStyle::Unset | BorderStyle::None))
+                || s.background_color.is_some()
+                || s.background_image.is_some()
+        })
     }
 
     /// Whether the spacer `kids[at]` has a block after it, in the same writing
@@ -470,9 +522,9 @@ impl<'a> Collapser<'a> {
             let mut pending_wm: Option<WritingMode> = None;
             let mut first_at_level = true;
             // Space the dropped spacers before the next block hand it: their
-            // margins in root-em, their lines in `lh`.
+            // margins and their lines, both in root-em.
             let mut carry_em = 0.0f32;
-            let mut carry_lh = 0.0f32;
+            let mut carry_line_em = 0.0f32;
 
             for (at, &child) in kids.iter().enumerate() {
                 if self.is_blocking_inline(child) {
@@ -500,9 +552,8 @@ impl<'a> Collapser<'a> {
                     for (id, side) in set {
                         self.zero(id, side);
                     }
-                    // In lines of the spacer's own size, made relative to the
-                    // next block's line when it takes them.
-                    carry_lh += lines as f32 * SPACER_LINE_LH * line_box_abs_em(self.style(child));
+                    // Made relative to the next block's line when it takes them.
+                    carry_line_em += lines as f32 * spacer_line_abs_em(self.style(child));
                     self.map.entry(child).or_default().dropped = true;
                     pending = vec![(child, Side::End)];
                     pending_wm = Some(self.rendered_wm(child));
@@ -526,11 +577,11 @@ impl<'a> Collapser<'a> {
                     let set: Vec<_> = leading.iter().map(|&n| (n, Side::Start)).collect();
                     self.collapse_set(set, (child, Side::Start), 0.0);
                 }
-                if carry_lh > 0.0 {
-                    let lh = carry_lh / line_box_abs_em(self.style(child));
+                if carry_line_em > 0.0 {
+                    let lh = carry_line_em / line_box_abs_em(self.style(child));
                     self.map.entry(child).or_default().start_extra_lh = lh;
                     carry_em = 0.0;
-                    carry_lh = 0.0;
+                    carry_line_em = 0.0;
                 }
                 first_at_level = false;
 
@@ -692,12 +743,133 @@ mod tests {
         let map =
             compute_margin_collapse(&chapter, WritingMode::VerticalRl, WritingMode::VerticalRl);
         assert!(map[&s1].dropped && map[&s2].dropped);
-        assert_eq!(map[&p2].start_extra_lh, 2.0 * SPACER_LINE_LH);
+        // Two lines of 19px each (`normal`), against the next line's 1.2em.
+        assert_eq!(map[&p2].start_extra_lh, 2.0 * 19.0 / 32.0);
         assert!(
             map.get(&p1)
                 .is_none_or(|a| !a.dropped && a.start_extra_lh == 0.0)
         );
         assert!(map.get(&s3).is_none_or(|a| !a.dropped));
+    }
+
+    /// Kindle Previewer writes a spacer line as the spacer's own line height
+    /// in whole px over 32, in `lh` of the line height `normal` (1.2em) gives
+    /// the next block: 19/32 for `normal` whatever the font size, 24/32 at
+    /// `line-height: 1.5`, divided by the next block's line box over 1.2em.
+    #[test]
+    fn a_spacer_line_counts_its_own_line_height_in_px() {
+        let lh = |x: f32| {
+            let mut s = ComputedStyle::default();
+            s.line_height = Length::Em(x);
+            s
+        };
+        let mut big = ComputedStyle::default();
+        big.font_size = Length::Em(2.0);
+        let mut big15 = lh(1.5);
+        big15.font_size = Length::Em(1.5);
+        let cases = [
+            (ComputedStyle::default(), ComputedStyle::default(), 19.0 / 32.0),
+            (lh(2.0), ComputedStyle::default(), 1.0),
+            (ComputedStyle::default(), lh(2.0), 0.35625),
+            (big.clone(), ComputedStyle::default(), 19.0 / 32.0),
+            (ComputedStyle::default(), big, 19.0 / 64.0),
+            (lh(1.5), lh(1.5), 0.6),
+            (big15.clone(), big15, 0.6),
+            (lh(1.7), lh(1.7), 27.0 * 1.2 / 32.0 / 1.7),
+        ];
+        for (spacer, next, want) in cases {
+            let mut chapter = Chapter::new();
+            let root = chapter.root();
+            add_para(&mut chapter, root, ComputedStyle::default(), "一");
+            add_spacer(&mut chapter, root, spacer.clone());
+            let p = add_para(&mut chapter, root, next.clone(), "二");
+            let map = compute_margin_collapse(
+                &chapter,
+                WritingMode::HorizontalTb,
+                WritingMode::HorizontalTb,
+            );
+            let got = map[&p].start_extra_lh;
+            assert!(
+                (got - want).abs() < 1e-5,
+                "spacer {:?}/{:?}, next {:?}/{:?}: {got} != {want}",
+                spacer.font_size,
+                spacer.line_height,
+                next.font_size,
+                next.line_height
+            );
+        }
+    }
+
+    /// A paragraph of only ideographic spaces or no-break spaces renders a
+    /// line, as `<p><br/></p>` does, and drops as a spacer the same way; each
+    /// `<br/>` ends a line, and space after the last one makes one more.
+    #[test]
+    fn whitespace_css_keeps_makes_spacer_lines() {
+        let lines_of = |build: &dyn Fn(&mut Chapter, NodeId)| {
+            let mut chapter = Chapter::new();
+            let root = chapter.root();
+            add_para(&mut chapter, root, ComputedStyle::default(), "一");
+            let mut sp = Node::new(Role::Paragraph);
+            sp.style = chapter.styles.intern(ComputedStyle::default());
+            let sp = chapter.alloc_node(sp);
+            chapter.append_child(root, sp);
+            build(&mut chapter, sp);
+            let p = add_para(&mut chapter, root, ComputedStyle::default(), "二");
+            let map = compute_margin_collapse(
+                &chapter,
+                WritingMode::HorizontalTb,
+                WritingMode::HorizontalTb,
+            );
+            let dropped = map.get(&sp).is_some_and(|a| a.dropped);
+            let extra = map.get(&p).map_or(0.0, |a| a.start_extra_lh);
+            (dropped, (extra / (19.0 / 32.0)).round() as usize)
+        };
+        let text = |c: &mut Chapter, parent: NodeId, s: &str| {
+            let tr = c.append_text(s);
+            let mut tn = Node::new(Role::Text);
+            tn.text = tr;
+            let t = c.alloc_node(tn);
+            c.append_child(parent, t);
+        };
+        let br = |c: &mut Chapter, parent: NodeId| {
+            let b = c.alloc_node(Node::new(Role::Break));
+            c.append_child(parent, b);
+        };
+        assert_eq!(lines_of(&|c, p| text(c, p, "\u{3000}")), (true, 1));
+        assert_eq!(lines_of(&|c, p| text(c, p, "\u{a0}")), (true, 1));
+        assert_eq!(lines_of(&|c, p| text(c, p, "\u{3000}\u{3000}")), (true, 1));
+        assert_eq!(
+            lines_of(&|c, p| {
+                text(c, p, "\u{3000}");
+                br(c, p);
+            }),
+            (true, 1)
+        );
+        assert_eq!(
+            lines_of(&|c, p| {
+                text(c, p, "\u{3000}");
+                br(c, p);
+                br(c, p);
+            }),
+            (true, 2)
+        );
+        assert_eq!(
+            lines_of(&|c, p| {
+                br(c, p);
+                text(c, p, "\u{3000}");
+            }),
+            (true, 2)
+        );
+        assert_eq!(
+            lines_of(&|c, p| {
+                let span = c.alloc_node(Node::new(Role::Inline));
+                c.append_child(p, span);
+                text(c, span, "\u{3000}");
+            }),
+            (true, 1)
+        );
+        // Spaces CSS collapses make no line: the paragraph is empty.
+        assert_eq!(lines_of(&|c, p| text(c, p, " ")), (false, 0));
     }
 
     #[test]

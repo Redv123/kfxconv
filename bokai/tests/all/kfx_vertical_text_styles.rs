@@ -192,15 +192,16 @@ fn link_coloured_as_its_text_carries_no_colour() {
 }
 
 /// `<p><br/></p>` is a blank line, which Kindle's own conversions write as
-/// 0.875lh of block-start margin on the next paragraph (`margin_right` in
-/// vertical-rl), never as a paragraph of its own.
+/// block-start margin on the next paragraph (`margin_right` in vertical-rl),
+/// never as a paragraph of its own: 19/32 = 0.59375lh a line at line-height
+/// `normal`.
 #[test]
 fn spacer_paragraphs_become_block_start_margin() {
     let body = r#"<p>一</p><p><br/></p><p>二</p><p><br/></p><p><br/></p><p><br/></p><p><br/></p><p>三</p>"#;
     let set = style_settings(BASE_CSS, body);
     assert!(has(&set, "margin_right.unit", "lh"), "{set:?}");
-    assert!(has(&set, "margin_right.value", "0.875"), "{set:?}");
-    assert!(has(&set, "margin_right.value", "3.5"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "0.59375"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "2.375"), "{set:?}");
 
     let dir = build_epub(BASE_CSS, body);
     let mut book = Book::open(dir.path().join("book.epub")).expect("open epub");
