@@ -16,6 +16,8 @@ use crate::model::{Chapter, Node, NodeId, NoteRole, Role};
 use crate::style::CssDecl;
 use std::collections::HashMap;
 
+pub(crate) mod collapse;
+
 /// Context for tokenization including anchor resolution.
 struct TokenizeContext<'a> {
     symbols: &'a SymbolTable,
