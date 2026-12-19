@@ -699,6 +699,12 @@ pub struct ExportContext {
     /// The body-text `font-family` stack; `None` leaves every family untouched
     pub reader_font_family: Option<String>,
 
+    /// `16px` over the book's dominant computed font size (by characters):
+    /// every absolute `rem` font size is scaled by it, so the size most of the
+    /// text is set in reads at the reader's chosen size, as Kindle Previewer
+    /// writes it. `1.0` for a book set at the 16px default.
+    pub font_scale: f64,
+
     /// The embedded family the body is set in, lowercased: `document_data`
     /// `font_family`, which `default` resolves to under "Publisher Font"
     pub publisher_default_font: Option<String>,
@@ -856,6 +862,7 @@ impl ExportContext {
             style_writing_mode_baseline: KfxSymbol::HorizontalTb,
             has_publisher_fonts: false,
             reader_font_family: None,
+            font_scale: 1.0,
             publisher_default_font: None,
             document_direction: KfxSymbol::Ltr,
             chapter_root_text_align: crate::style::TextAlign::Start,
@@ -1119,6 +1126,7 @@ impl ExportContext {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
         merge_uniform_borders(&mut kfx_style);
+        self.scale_font_size(&mut kfx_style, &ir_style, parent_prepared.as_deref());
         line_height_to_lh(&mut kfx_style, &ir_style);
         if ir_style.display != crate::style::Display::Inline {
             block_axis_box_to_lh(
@@ -1131,6 +1139,50 @@ impl ExportContext {
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
         kfx_style
+    }
+
+    /// Scale an absolute `rem` font size by [`Self::font_scale`]. A block
+    /// whose size the parent diff left unstated still states it when the
+    /// scaled size differs from what it inherits (the reader's own 1rem at the
+    /// top level), so text at the old 16px default does not shrink with the
+    /// dominant size.
+    fn scale_font_size(
+        &self,
+        kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+        ir_style: &crate::style::ComputedStyle,
+        parent: Option<&crate::style::ComputedStyle>,
+    ) {
+        use crate::formats::kfx::collapse::font_size_abs_em;
+        use crate::formats::kfx::style_schema::KfxValue;
+        let scale = self.font_scale;
+        let rem = |v: f64| KfxValue::Dimensioned {
+            value: (v * 1e5).round() / 1e5,
+            unit: KfxSymbol::Rem,
+        };
+        // An `auto` size means no ancestor set one: the reader's 1rem.
+        let inherited = parent
+            .filter(|p| p.font_size != crate::style::Length::Auto)
+            .map_or(1.0, |p| font_size_abs_em(p) as f64 * scale);
+        let own = match kfx_style.get(KfxSymbol::FontSize).cloned() {
+            Some(KfxValue::Dimensioned {
+                value,
+                unit: KfxSymbol::Rem,
+            }) => value * scale,
+            Some(_) => return,
+            None if ir_style.display != crate::style::Display::Inline
+                && (scale - 1.0).abs() > 1e-6 =>
+            {
+                font_size_abs_em(ir_style) as f64 * scale
+            }
+            None => return,
+        };
+        // The size it inherits anyway goes unstated, as Previewer leaves it.
+        // A span keeps its own: it may sit in a block of another size.
+        if (own - inherited).abs() > 1e-4 || ir_style.display == crate::style::Display::Inline {
+            kfx_style.set(KfxSymbol::FontSize, rem(own));
+        } else {
+            kfx_style.unset(KfxSymbol::FontSize);
+        }
     }
 
     /// Attach the style's background picture. KFX names it with a symbol
@@ -1180,7 +1232,13 @@ impl ExportContext {
         class_hint: Option<&str>,
         is_link: bool,
     ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
-        if style_id == StyleId::DEFAULT && parent_id == StyleId::DEFAULT && !is_link {
+        // An unstyled block still states its size when the book's dominant
+        // size is not the reader's 1rem (see `scale_font_size`).
+        if style_id == StyleId::DEFAULT
+            && parent_id == StyleId::DEFAULT
+            && !is_link
+            && (self.font_scale - 1.0).abs() < 1e-6
+        {
             return None;
         }
         let key = (style_id, parent_id, class_hint.map(str::to_string), is_link);
@@ -1991,6 +2049,28 @@ mod tests {
 
     /// Sides stating a border field alike merge into its one-field form;
     /// sides that differ stay per side.
+    /// With most text at 13px, 13px is written as the reader's 1rem and an
+    /// unstyled 16px block states 16/13rem.
+    #[test]
+    fn the_dominant_font_size_becomes_1rem() {
+        use crate::formats::kfx::style_schema::KfxValue;
+        use crate::style::{ComputedStyle as Ir, Length};
+        let mut ctx = ExportContext::new();
+        ctx.font_scale = 16.0 / 13.0;
+        let mut small = Ir::default();
+        small.font_size = Length::Px(13.0);
+        let k = ctx.build_ir_style(&small);
+        assert_eq!(k.get(KfxSymbol::FontSize), None);
+        let k = ctx.build_ir_style(&Ir::default());
+        assert_eq!(
+            k.get(KfxSymbol::FontSize),
+            Some(&KfxValue::Dimensioned {
+                value: 1.23077,
+                unit: KfxSymbol::Rem,
+            })
+        );
+    }
+
     /// Block-axis margins go to `lh` over the element's own line height, as
     /// Kindle Previewer writes them; the inline axis keeps its unit.
     #[test]

@@ -305,6 +305,7 @@ fn build_kfx_container(
     // content-derived mode, not the document mode above, which
     // `primary-writing-mode` may force. Unforced, the two coincide.
     ctx.style_writing_mode_baseline = dominant_writing_mode_from_ir(book);
+    ctx.font_scale = 16.0 / dominant_font_px_from_ir(book);
     // A `default`-headed stack defers the body font — see `reader_font_family`.
     ctx.reader_font_family = body_font_stack(book);
     // A body set in the book's own typeface names it in `document_data`: that is
@@ -1395,6 +1396,42 @@ fn dominant_writing_mode_from_ir(book: &mut Book) -> KfxSymbol {
         }
     }
     pick_document_writing_mode(vrl, vlr)
+}
+
+/// The computed font size, in CSS px, most of the book's characters are set
+/// in. Kindle Previewer writes that size as 1rem.
+fn dominant_font_px_from_ir(book: &mut Book) -> f64 {
+    use crate::formats::kfx::collapse::font_size_abs_em;
+    use std::collections::HashMap;
+    let mut tally: HashMap<i64, usize> = HashMap::new();
+    let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
+    for chapter_id in chapter_ids {
+        let Ok(chapter) = book.load_chapter(chapter_id) else {
+            continue;
+        };
+        for id in chapter.iter_dfs() {
+            let Some(node) = chapter.node(id) else {
+                continue;
+            };
+            if node.role != crate::model::Role::Text || node.text.is_empty() {
+                continue;
+            }
+            let chars = chapter.text(node.text).chars().filter(|c| !c.is_whitespace()).count();
+            let style = node
+                .parent
+                .and_then(|p| chapter.node(p))
+                .and_then(|p| chapter.styles.get(p.style));
+            let px = style.map_or(16.0, |s| font_size_abs_em(s) as f64 * 16.0);
+            *tally.entry((px * 100.0).round() as i64).or_insert(0) += chars;
+        }
+    }
+    // Ties keep the larger size: the same pick every run.
+    tally
+        .into_iter()
+        .max_by_key(|(px, n)| (*n, *px))
+        .map(|(px, _)| px as f64 / 100.0)
+        .filter(|px| *px > 0.0)
+        .unwrap_or(16.0)
 }
 
 /// Choose the book-level writing mode from the count of vertical styles. Any
