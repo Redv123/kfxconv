@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use flate2::read::GzDecoder;
 
@@ -137,6 +137,72 @@ impl LookupDict {
         self.keys
             .iter()
             .any(|k| k.chars().any(|c| ('\u{3041}'..='\u{3096}').contains(&c)))
+    }
+
+    /// Whether `path` has a dictionary or headword-list extension supported by [`Self::open`].
+    pub fn is_supported_path(path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "azw" | "azw3" | "mobi" | "prc" | "gz" | "txt" | "headwords"
+                )
+            })
+    }
+
+    /// Load and merge every Japanese dictionary or headword list directly inside `dir`.
+    /// Non-Japanese dictionaries (without kana headwords) and unsupported files are skipped.
+    /// Open errors are reported to stderr; returns `None` if no Japanese dictionary was loaded.
+    pub fn load_dir(dir: &Path) -> Option<Self> {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !Self::is_supported_path(&path) {
+                    return None;
+                }
+                entry.metadata().ok()?.is_file().then_some(path)
+            })
+            .collect();
+        paths.sort();
+
+        let mut merged: Option<Self> = None;
+        for path in paths {
+            match Self::open(&path) {
+                Ok(dict) if dict.is_japanese() => match merged.as_mut() {
+                    Some(m) => m.extend(dict),
+                    None => merged = Some(dict),
+                },
+                Ok(_) => {}
+                Err(e) => eprintln!("bokai: lookup dictionary {}: {e}", path.display()),
+            }
+        }
+        merged
+    }
+
+    /// Load and merge Japanese dictionaries from `dirs`, deduplicating canonicalized directory
+    /// paths and skipping non-directories.
+    pub fn load_from_dirs(dirs: impl IntoIterator<Item = PathBuf>) -> Option<Self> {
+        let mut seen = HashSet::new();
+        let mut merged: Option<Self> = None;
+        for dir in dirs {
+            if !dir.is_dir() {
+                continue;
+            }
+            let canon = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if !seen.insert(canon) {
+                continue;
+            }
+            if let Some(dict) = Self::load_dir(&dir) {
+                match merged.as_mut() {
+                    Some(m) => m.extend(dict),
+                    None => merged = Some(dict),
+                }
+            }
+        }
+        merged
     }
 
     /// Add `other`'s headwords to these.
@@ -309,5 +375,65 @@ mod tests {
     #[test]
     fn rejects_empty_headword_text() {
         assert!(LookupDict::from_headwords_text("\n  \n×\n").is_err());
+    }
+
+    #[test]
+    fn loads_japanese_dictionaries_from_dirs_and_deduplicates() {
+        use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("bokai_lookup_dir_test_{}_{stamp}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        // Japanese .txt headword list (includes kana so `is_japanese()` is true)
+        std::fs::write(dir_a.join("ja.txt"), "七輪\n御猪口\nしちりん\n").unwrap();
+        // English-only .txt should be skipped
+        std::fs::write(dir_a.join("en.txt"), "hello\nworld\n").unwrap();
+        // Unsupported extension should be skipped even with Japanese text
+        std::fs::write(dir_a.join("ignored.md"), "魔法少女\n").unwrap();
+
+        // Japanese .gz headword list in dir_b
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all("可能性\nかのうせい\n".as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+        std::fs::write(dir_b.join("extra.headwords.gz"), gz).unwrap();
+
+        // load_dir on dir_a skips English and unsupported files
+        let only_a = LookupDict::load_dir(&dir_a).unwrap();
+        assert_eq!(only_a.len(), 3);
+        assert!(only_a.contains("七輪"));
+        assert!(only_a.contains("御猪口"));
+        assert!(!only_a.contains("hello"));
+        assert!(!only_a.contains("魔法少女"));
+
+        // load_from_dirs merges dir_a and dir_b and deduplicates repeated dirs
+        let alias_a = dir_a.join(".").join("..");
+        let merged = LookupDict::load_from_dirs([
+            dir_a.clone(),
+            dir_a.clone(),
+            alias_a.join("a"),
+            dir_b.clone(),
+            base.join("missing"),
+        ])
+        .unwrap();
+        assert_eq!(merged.len(), 5);
+        assert!(merged.contains("七輪"));
+        assert!(merged.contains("御猪口"));
+        assert!(merged.contains("可能性"));
+
+        // Only English -> None
+        let en_only = base.join("en_only");
+        std::fs::create_dir_all(&en_only).unwrap();
+        std::fs::write(en_only.join("words.txt"), "apple\nbanana\n").unwrap();
+        assert!(LookupDict::load_dir(&en_only).is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -12,6 +12,7 @@
 //! dictionary, so `魔法使い` or `可能性` is one tap and one lookup.
 
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::lookup_dict::LookupDict;
@@ -35,8 +36,9 @@ fn segmenter() -> &'static Segmenter {
     })
 }
 
-/// The environment variable naming a Kindle dictionary (`.azw`/`.mobi`) whose
-/// headwords guide merging, read once when no dictionary was set in code.
+/// The environment variable naming a Kindle dictionary (`.azw`/`.mobi`),
+/// headword list (`.gz`/`.txt`), or directory whose headwords guide merging.
+/// Setting it to an empty string disables dictionary loading and auto-discovery.
 pub const LOOKUP_DICT_ENV: &str = "BOKAI_JA_LOOKUP_DICT";
 
 /// The longest run of morphemes, and of characters, a merge may join.
@@ -61,17 +63,86 @@ pub fn set_lookup_dictionary(dict: Option<LookupDict>) {
     state.dict = dict.map(Arc::new);
 }
 
-/// The dictionary in force: the one set in code, else the one
-/// [`LOOKUP_DICT_ENV`] names, else none.
+/// First ancestor of `start` containing a `dictionaries` subdirectory.
+fn nearest_dictionaries_dir(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .map(|anc| anc.join("dictionaries"))
+        .find(|cand| cand.is_dir())
+}
+
+/// Default Sidle user data directory's `dictionaries/` subdirectory, matching
+/// `LibraryPaths::default_root().dictionaries_dir()` without extra dependencies.
+fn default_sidle_dictionaries_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        return std::env::var_os("HOME")
+            .filter(|p| !p.is_empty())
+            .map(|h| PathBuf::from(h).join("Library/Application Support/Sidle/dictionaries"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var_os("APPDATA")
+            .filter(|p| !p.is_empty())
+            .map(|a| PathBuf::from(a).join("Sidle").join("dictionaries"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
+            return Some(PathBuf::from(xdg).join("Sidle").join("dictionaries"));
+        }
+        std::env::var_os("HOME")
+            .filter(|p| !p.is_empty())
+            .map(|h| PathBuf::from(h).join(".local/share/Sidle/dictionaries"))
+    }
+}
+
+/// Discover and merge Japanese dictionaries from:
+/// 1. the nearest ancestor of the current working directory with `dictionaries/`,
+/// 2. the nearest ancestor of the current executable with `dictionaries/`,
+/// 3. the default Sidle user data directory's `dictionaries/`.
+fn discover_lookup_dictionary() -> Option<LookupDict> {
+    let mut dirs = Vec::new();
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(dir) = nearest_dictionaries_dir(&cwd)
+    {
+        dirs.push(dir);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+        && let Some(dir) = nearest_dictionaries_dir(parent)
+    {
+        dirs.push(dir);
+    }
+    if let Some(dir) = default_sidle_dictionaries_dir() {
+        dirs.push(dir);
+    }
+    LookupDict::load_from_dirs(dirs)
+}
+
+/// The dictionary in force: the one set via [`set_lookup_dictionary`], else the
+/// one named by [`LOOKUP_DICT_ENV`] (empty string explicitly disables), else
+/// any Japanese dictionaries auto-discovered in `dictionaries/`.
 pub fn lookup_dictionary() -> Option<Arc<LookupDict>> {
     let mut state = LOOKUP.lock().unwrap_or_else(|e| e.into_inner());
     if !state.env_read {
         state.env_read = true;
-        if let Some(path) = std::env::var_os(LOOKUP_DICT_ENV).filter(|p| !p.is_empty()) {
-            match LookupDict::open(&path) {
-                Ok(d) => state.dict = Some(Arc::new(d)),
-                Err(e) => eprintln!("bokai: {LOOKUP_DICT_ENV}={}: {e}", path.to_string_lossy()),
+        match std::env::var_os(LOOKUP_DICT_ENV) {
+            Some(val) if val.is_empty() => {}
+            Some(val) => {
+                let path = Path::new(&val);
+                if path.is_dir() {
+                    state.dict = LookupDict::load_dir(path).map(Arc::new);
+                } else {
+                    match LookupDict::open(path) {
+                        Ok(d) => state.dict = Some(Arc::new(d)),
+                        Err(e) => {
+                            eprintln!("bokai: {LOOKUP_DICT_ENV}={}: {e}", path.to_string_lossy())
+                        }
+                    }
+                }
             }
+            None => state.dict = discover_lookup_dictionary().map(Arc::new),
         }
     }
     state.dict.clone()
@@ -484,6 +555,16 @@ mod tests {
         let dict = LookupDict::from_words(["に‐は"]);
         let words = words_with("町には", &dict);
         assert_eq!(words.last().map(String::as_str), Some("には"));
+    }
+
+    #[test]
+    fn merges_shichirin_only_with_lookup_dictionary() {
+        let plain = word_boundaries_for_runs_with(std::iter::once(Some("七輪に手をかざす")), None);
+        assert_eq!(&slice_words("七輪に手をかざす", &plain)[..2], ["七", "輪"]);
+
+        let dict = LookupDict::from_words(["七輪", "しちりん"]);
+        let merged = words_with("七輪に手をかざす", &dict);
+        assert_eq!(merged.first().map(String::as_str), Some("七輪"));
     }
 
     #[test]

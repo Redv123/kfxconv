@@ -78,6 +78,13 @@ enum Command {
         /// document synthesis); 0, the default, uses every core.
         #[arg(short = 'j', long = "max-workers", default_value_t = 0)]
         max_workers: usize,
+
+        /// Kindle dictionary (`.azw`/`.mobi`), headword list (`.gz`/`.txt`), or directory whose
+        /// headwords guide Japanese word segmentation. Defaults to `$BOKAI_JA_LOOKUP_DICT`, else
+        /// auto-discovered `dictionaries/`.
+        #[cfg(feature = "ja-segment")]
+        #[arg(long)]
+        dict: Option<String>,
     },
 
     /// Extract hierarchical section tree (JSON)
@@ -310,8 +317,9 @@ enum KfxOp {
         input: String,
         /// KFX file to write (may be the input).
         output: String,
-        /// Kindle dictionary (`.azw`/`.mobi`) whose headwords guide merging. Defaults to
-        /// `$BOKAI_JA_LOOKUP_DICT`; without either, plain IPADIC.
+        /// Kindle dictionary (`.azw`/`.mobi`), headword list (`.gz`/`.txt`), or directory whose
+        /// headwords guide Japanese word segmentation. Defaults to `$BOKAI_JA_LOOKUP_DICT`, else
+        /// auto-discovered `dictionaries/`.
         #[arg(long)]
         dict: Option<String>,
     },
@@ -776,27 +784,44 @@ fn main() -> ExitCode {
             #[cfg(feature = "validate")]
             no_validate,
             max_workers,
+            #[cfg(feature = "ja-segment")]
+            dict,
         } => {
-            #[cfg(feature = "pdf")]
-            let ppd = ppd.as_deref();
-            #[cfg(not(feature = "pdf"))]
-            let ppd: Option<&str> = None;
-            #[cfg(feature = "validate")]
-            let validate_epub = !no_validate;
-            #[cfg(not(feature = "validate"))]
-            let validate_epub = false;
-            convert(
-                &input,
-                output.as_deref(),
-                from_format.as_deref(),
-                to_format.as_deref(),
-                quiet,
-                &merge_mode,
-                ppd,
-                writing_mode.as_deref(),
-                validate_epub,
-                max_workers,
-            )
+            #[cfg(feature = "ja-segment")]
+            let dict_res = dict.as_deref().map(load_lookup_dict_arg).transpose();
+            #[cfg(not(feature = "ja-segment"))]
+            let dict_res: Result<(), String> = Ok(());
+            match dict_res {
+                Err(e) => Err(e),
+                Ok(d) => {
+                    #[cfg(feature = "ja-segment")]
+                    if let Some(d) = d {
+                        bokai::text::ja_segment::set_lookup_dictionary(Some(d));
+                    }
+                    #[cfg(not(feature = "ja-segment"))]
+                    let _ = d;
+                    #[cfg(feature = "pdf")]
+                    let ppd = ppd.as_deref();
+                    #[cfg(not(feature = "pdf"))]
+                    let ppd: Option<&str> = None;
+                    #[cfg(feature = "validate")]
+                    let validate_epub = !no_validate;
+                    #[cfg(not(feature = "validate"))]
+                    let validate_epub = false;
+                    convert(
+                        &input,
+                        output.as_deref(),
+                        from_format.as_deref(),
+                        to_format.as_deref(),
+                        quiet,
+                        &merge_mode,
+                        ppd,
+                        writing_mode.as_deref(),
+                        validate_epub,
+                        max_workers,
+                    )
+                }
+            }
         }
         Command::Dump {
             file,
@@ -2967,14 +2992,23 @@ fn kfx_cmd(op: KfxOp) -> Result<(), String> {
 }
 
 #[cfg(feature = "ja-segment")]
-fn kfx_resegment(input: &str, output: &str, dict: Option<&str>) -> Result<(), String> {
+fn load_lookup_dict_arg(path: &str) -> Result<bokai::text::lookup_dict::LookupDict, String> {
     use bokai::text::lookup_dict::LookupDict;
 
+    let p = std::path::Path::new(path);
+    if p.is_dir() {
+        LookupDict::load_dir(p)
+            .ok_or_else(|| format!("{path}: no Japanese dictionary found in directory"))
+    } else {
+        LookupDict::open(p).map_err(|e| format!("{path}: {e}"))
+    }
+}
+
+#[cfg(feature = "ja-segment")]
+fn kfx_resegment(input: &str, output: &str, dict: Option<&str>) -> Result<(), String> {
     let bytes = std::fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
     let dict = match dict {
-        Some(path) => Some(std::sync::Arc::new(
-            LookupDict::open(path).map_err(|e| format!("{path}: {e}"))?,
-        )),
+        Some(path) => Some(std::sync::Arc::new(load_lookup_dict_arg(path)?)),
         None => bokai::text::ja_segment::lookup_dictionary(),
     };
     let (out, report) = bokai::formats::kfx::resegment::resegment(&bytes, dict.as_deref())
