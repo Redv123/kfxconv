@@ -1111,6 +1111,13 @@ impl ExportContext {
         if is_link {
             move_link_colour_into_states(&mut kfx_style, &ir_style, parent_ref);
         }
+        // A block paints its background as `fill_color`, a span as
+        // `text_background_color`; Kindle Previewer writes only the one.
+        if ir_style.display == crate::style::Display::Inline {
+            kfx_style.unset(KfxSymbol::FillColor);
+        } else {
+            kfx_style.unset(KfxSymbol::TextBackgroundColor);
+        }
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);

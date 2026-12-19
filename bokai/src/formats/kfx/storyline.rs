@@ -1865,9 +1865,13 @@ where
 use crate::formats::kfx::context::ExportContext;
 use crate::style::{ComputedStyle, Length};
 
-/// True for a `style` whose borders take a `type: container` around a nested
-/// `type: text`, the shape a bordered block draws its border in.
+/// True for a `style` whose borders or background take a `type: container`
+/// around a nested `type: text`, the shape a bordered block draws its border
+/// in and Kindle Previewer paints a block's `fill_color` on.
 fn needs_container_wrapper(style: &ComputedStyle) -> bool {
+    if style.background_color.is_some_and(|c| c.a != 0) {
+        return true;
+    }
     let has_top = style.border_style_top.draws()
         && !matches!(style.border_width_top, Length::Auto | Length::Px(0.0));
     let has_bottom = style.border_style_bottom.draws()
@@ -6042,6 +6046,17 @@ mod tests {
         // `BorderStyle::Solid` at zero width draws no border.
         style.border_style_top = BorderStyle::Solid;
         style.border_width_top = Length::Px(0.0);
+        assert!(!needs_container_wrapper(&style));
+    }
+
+    /// An opaque background takes the wrapper Kindle Previewer paints a
+    /// block's `fill_color` on; a transparent one does not.
+    #[test]
+    fn a_block_background_needs_the_container_wrapper() {
+        let mut style = ComputedStyle::default();
+        style.background_color = Some(crate::style::Color::rgb(238, 238, 238));
+        assert!(needs_container_wrapper(&style));
+        style.background_color = Some(crate::style::Color::TRANSPARENT);
         assert!(!needs_container_wrapper(&style));
     }
 
