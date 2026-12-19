@@ -733,6 +733,9 @@ fn build_style_fragments(ctx: &mut ExportContext) -> Vec<KfxFragment> {
     // `dominant_writing_mode_from_ir`; the ingest pipeline compares each style's
     // `writing_mode` against it.
 
+    // The body's line height becomes 1lh, the reader's own spacing.
+    ctx.style_registry.normalize_line_heights_to_lh();
+
     // Drain the registry into Ion fragments, stamping the book's content
     // language on each. Cloned first to free the second `ctx` borrow.
     let lang = ctx.content_language.clone();

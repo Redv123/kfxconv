@@ -368,6 +368,75 @@ impl StyleRegistry {
         result
     }
 
+    /// Make the book's dominant `line_height` 1lh, as store KFX carry body
+    /// text, the rest as ratios to it: the
+    /// reader's line-spacing setting then is the body spacing, and its
+    /// narrowest step matches a store book. Kindle Previewer instead writes an
+    /// EPUB's `line-height: 1.725` as 1.4375lh, which the reader multiplies
+    /// again, so even its narrowest step draws far looser than a store book.
+    /// Every other `line_height` keeps
+    /// its ratio to the dominant one. Block-axis margins and padding in `lh`
+    /// count the element's own line height, so they grow by the same factor
+    /// and keep their length in em. Dominant is the largest summed `uses`.
+    /// Returns the factor when one was applied.
+    pub fn normalize_line_heights_to_lh(&mut self) -> Option<f64> {
+        let mut tally: HashMap<u64, u64> = HashMap::new();
+        for (_, _, _, style, uses) in self.styles.values() {
+            if let Some(KfxValue::Dimensioned {
+                value,
+                unit: KfxSymbol::Lh,
+            }) = style.get(KfxSymbol::LineHeight)
+            {
+                *tally.entry(value.to_bits()).or_insert(0) += *uses;
+            }
+        }
+        // Tie-break by bit-pattern so an equal-usage tie picks the same
+        // dominant every run, whatever the map's iteration order.
+        let dominant = f64::from_bits(
+            tally
+                .into_iter()
+                .max_by_key(|(bits, c)| (*c, *bits))
+                .map(|(b, _)| b)?,
+        );
+        if !(dominant.is_finite() && dominant > 0.0) || dominant == 1.0 {
+            return None;
+        }
+        let round = |v: f64| (v * 1e5).round() / 1e5;
+        for (_, _, _, style, _) in self.styles.values_mut() {
+            for sym in [
+                KfxSymbol::LineHeight,
+                KfxSymbol::MarginTop,
+                KfxSymbol::MarginBottom,
+                KfxSymbol::MarginLeft,
+                KfxSymbol::MarginRight,
+                KfxSymbol::PaddingTop,
+                KfxSymbol::PaddingBottom,
+                KfxSymbol::PaddingLeft,
+                KfxSymbol::PaddingRight,
+            ] {
+                if let Some(KfxValue::Dimensioned {
+                    value,
+                    unit: KfxSymbol::Lh,
+                }) = style.get(sym).cloned()
+                {
+                    let scaled = if sym == KfxSymbol::LineHeight {
+                        value / dominant
+                    } else {
+                        value * dominant
+                    };
+                    style.set(
+                        sym,
+                        KfxValue::Dimensioned {
+                            value: round(scaled),
+                            unit: KfxSymbol::Lh,
+                        },
+                    );
+                }
+            }
+        }
+        Some(dominant)
+    }
+
     /// Get all styles without draining.
     pub fn styles(&self) -> impl Iterator<Item = (&u64, &ComputedStyle)> {
         self.styles.values().map(|(id, _, _, style, _)| (id, style))
@@ -606,6 +675,40 @@ mod tests {
 
         assert_eq!(id1, id2);
         assert_eq!(registry.len(), 1);
+    }
+
+    #[test]
+    fn the_dominant_line_height_becomes_the_readers_own() {
+        let lh = |v: f64| KfxValue::Dimensioned {
+            value: v,
+            unit: KfxSymbol::Lh,
+        };
+        let mut symbols = crate::formats::kfx::context::SymbolTable::new();
+        let default_sym = symbols.get_or_intern("s0");
+        let mut registry = StyleRegistry::new(default_sym);
+
+        // Body text at line-height 1.725 (1.4375lh), used three times.
+        let mut body = ComputedStyle::new();
+        body.set(KfxSymbol::LineHeight, lh(1.4375));
+        for _ in 0..3 {
+            registry.register(body.clone(), &mut symbols);
+        }
+        // A heading at line-height 1 with a 2em block-end margin in its own lh.
+        let mut heading = ComputedStyle::new();
+        heading.set(KfxSymbol::LineHeight, lh(1.0 / 1.2));
+        heading.set(KfxSymbol::MarginLeft, lh(2.0));
+        registry.register(heading, &mut symbols);
+
+        assert_eq!(registry.normalize_line_heights_to_lh(), Some(1.4375));
+        let got: Vec<_> = registry.styles().map(|(_, s)| s.clone()).collect();
+        let body = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_none());
+        let heading = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_some());
+        assert_eq!(body.unwrap().get(KfxSymbol::LineHeight), Some(&lh(1.0)));
+        let heading = heading.unwrap();
+        assert_eq!(heading.get(KfxSymbol::LineHeight), Some(&lh(0.57971)));
+        assert_eq!(heading.get(KfxSymbol::MarginLeft), Some(&lh(2.875)));
+        // Run again: already 1lh, nothing changes.
+        assert_eq!(registry.normalize_line_heights_to_lh(), None);
     }
 
     #[test]
