@@ -345,3 +345,22 @@ fn inferred_back_of_book_notes_are_endnotes() {
     );
     assert!(!note.fields.contains_key("position"), "{:?}", note.fields);
 }
+
+/// `text-combine-upright` combines a run only in vertical text; in a
+/// horizontal book Kindle Previewer drops it, so the run (`.hiv` around
+/// digits and note markers in Traditional Chinese templates) keeps its plain
+/// glyphs, no `text_combine` or tate-chu-yoko `writing_mode` in any style.
+#[test]
+fn text_combine_upright_is_dropped_in_horizontal_text() {
+    let css = ".hiv { -webkit-text-combine: horizontal; text-combine-upright: all; }\n\
+               .ref { font-size: smaller; vertical-align: super; }\n";
+    let body = r#"<p>見圖<span class="hiv">12</span>所示<span class="ref"><span class="hiv"><a href="c2.xhtml#n1" id="r1">04</a></span></span>。</p>"#;
+    let notes = r#"<p id="n1"><a href="c1.xhtml#r1">04</a> 註文。</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body), ("c2.xhtml", notes)]);
+    let combined: Vec<_> = ex
+        .styles
+        .iter()
+        .filter(|(_, f)| f.contains_key("text_combine") || f.contains_key("character_width"))
+        .collect();
+    assert!(combined.is_empty(), "{combined:?}");
+}

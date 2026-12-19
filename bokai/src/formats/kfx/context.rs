@@ -1135,6 +1135,12 @@ impl ExportContext {
                 self.rendered_writing_mode(ir_style.writing_mode),
             );
         }
+        // Text combines only in a vertical line: the line the run sits in
+        // is its parent's, since a tate-chu-yoko run often declares
+        // `horizontal-tb` itself. Kindle Previewer drops it in horizontal text.
+        if self.rendered_writing_mode(baseline_wm) == crate::style::WritingMode::HorizontalTb {
+            kfx_style.unset(KfxSymbol::TextCombine);
+        }
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
