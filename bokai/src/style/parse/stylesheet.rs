@@ -75,7 +75,21 @@ pub enum Origin {
 
 impl Stylesheet {
     /// Parse a CSS stylesheet from a string.
+    ///
+    /// `var()` reads the sheet's custom properties: each `--name` takes the
+    /// last value the sheet declares for it, wherever it is declared (in
+    /// practice on `:root`); per-element cascading of custom properties is
+    /// not modelled.
     pub fn parse(css: &str) -> Self {
+        if css.contains("var(") {
+            let custom = collect_custom_properties(css);
+            let substituted = substitute_vars(css, &custom);
+            return Self::parse_plain(&substituted);
+        }
+        Self::parse_plain(css)
+    }
+
+    fn parse_plain(css: &str) -> Self {
         let mut input = ParserInput::new(css);
         let mut parser = Parser::new(&mut input);
         let mut rules = Vec::new();
@@ -118,6 +132,115 @@ impl Stylesheet {
             }
         }
     }
+}
+
+/// Every custom property (`--name: value`) the sheet declares, by name, the
+/// last declaration winning.
+fn collect_custom_properties(css: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut input = ParserInput::new(css);
+    let mut parser = Parser::new(&mut input);
+    collect_declarations(&mut parser, &mut out);
+    out
+}
+
+/// Walk a token stream for `--name: value` declarations, entering every
+/// `{ … }` block, rules nested in `@media` included.
+fn collect_declarations(
+    p: &mut Parser<'_, '_>,
+    out: &mut std::collections::HashMap<String, String>,
+) {
+    use cssparser::Token;
+    loop {
+        let Ok(token) = p.next().cloned() else {
+            return;
+        };
+        match token {
+            Token::Ident(name) if name.starts_with("--") => {
+                if p.try_parse(|i| i.expect_colon()).is_err() {
+                    continue;
+                }
+                let value_start = p.position();
+                let _ = p.parse_until_before(cssparser::Delimiter::Semicolon, |i| {
+                    while i.next_including_whitespace_and_comments().is_ok() {}
+                    Ok::<_, ParseError<'_, ()>>(())
+                });
+                let value = p.slice_from(value_start).trim();
+                let value = value
+                    .strip_suffix("!important")
+                    .map_or(value, str::trim_end);
+                out.insert(name.to_string(), value.to_string());
+            }
+            Token::CurlyBracketBlock => {
+                let _ = p.parse_nested_block(|q| {
+                    collect_declarations(q, out);
+                    Ok::<_, ParseError<'_, ()>>(())
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Replace every `var(--name[, fallback])` in `css` by the custom property's
+/// value, else its fallback, else nothing (the declaration then fails to
+/// parse and drops, as an invalid one does). Values may themselves hold
+/// `var()`, resolved to a bounded depth.
+fn substitute_vars(css: &str, custom: &std::collections::HashMap<String, String>) -> String {
+    fn one_pass(css: &str, custom: &std::collections::HashMap<String, String>) -> String {
+        let mut out = String::with_capacity(css.len());
+        let mut rest = css;
+        while let Some(at) = rest.find("var(") {
+            // `var(` inside a longer identifier (`somevar(`) is not ours.
+            let prev = rest[..at].chars().next_back();
+            if prev.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+                out.push_str(&rest[..at + 4]);
+                rest = &rest[at + 4..];
+                continue;
+            }
+            out.push_str(&rest[..at]);
+            let body_start = at + 4;
+            // Find the matching close paren.
+            let mut depth = 1usize;
+            let mut end = None;
+            for (i, c) in rest[body_start..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(body_start + i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(end) = end else {
+                out.push_str(&rest[at..]);
+                return out;
+            };
+            let body = &rest[body_start..end];
+            let (name, fallback) = match body.find(',') {
+                Some(c) => (body[..c].trim(), Some(body[c + 1..].trim())),
+                None => (body.trim(), None),
+            };
+            if let Some(v) = custom.get(name).map(String::as_str).or(fallback) {
+                out.push_str(v);
+            }
+            rest = &rest[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+    let mut css = one_pass(css, custom);
+    for _ in 0..4 {
+        if !css.contains("var(") {
+            break;
+        }
+        css = one_pass(&css, custom);
+    }
+    css
 }
 
 /// Parse a bare declaration list — the contents of a `style=""` attribute.
@@ -329,6 +452,33 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for DeclarationListParser<'_> {
 mod tests {
     use super::*;
     use crate::style::WritingMode;
+
+    /// Publishers' templates set line height, margins and borders through
+    /// custom properties on `:root`; `var()` reads them, with its fallback
+    /// when the property is never defined.
+    #[test]
+    fn var_reads_custom_properties() {
+        use crate::style::properties::Length;
+        let sheet = Stylesheet::parse(
+            ":root { --lh-custom: 1.6em; }\n:root { --mgb-custom: 1em; }\n\
+             p { line-height: var(--lh-custom); margin-bottom: var( --mgb-custom ); \
+             margin-top: var(--missing, 2em); color: var(--tec, steelblue); }",
+        );
+        let p = sheet
+            .rules
+            .iter()
+            .find(|r| !r.declarations.is_empty() && r.selectors.len() == 1 && r.specificity.elements == 1)
+            .expect("p rule");
+        let d = &p.declarations;
+        let has = |f: &dyn Fn(&Declaration) -> bool| d.iter().any(f);
+        assert!(has(&|x| matches!(x, Declaration::LineHeight(Length::Em(v)) if (*v - 1.6).abs() < 1e-6)), "{d:?}");
+        assert!(has(&|x| matches!(x, Declaration::MarginBottom(Length::Em(v)) if *v == 1.0)), "{d:?}");
+        assert!(has(&|x| matches!(x, Declaration::MarginTop(Length::Em(v)) if *v == 2.0)), "{d:?}");
+        assert!(
+            has(&|x| matches!(x, Declaration::Color(c) if *c == crate::style::Color::rgb(70, 130, 180))),
+            "{d:?}"
+        );
+    }
 
     #[test]
     fn font_shorthand_expands_to_longhands() {
