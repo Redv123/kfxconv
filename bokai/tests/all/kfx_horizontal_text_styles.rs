@@ -364,3 +364,29 @@ fn text_combine_upright_is_dropped_in_horizontal_text() {
         .collect();
     assert!(combined.is_empty(), "{combined:?}");
 }
+
+/// A run styled as its paragraph, such as the `koboSpan` a Kobo-processed
+/// EPUB wraps every sentence in, takes no style_event, as in Kindle
+/// Previewer's conversions; a link to its `id` still lands on it.
+#[test]
+fn a_run_styled_as_its_block_takes_no_style_event() {
+    // `widows` is inherited, but counts the paragraph's lines, not a run's.
+    let css = "p { widows: 1; }\n.koboSpan { -webkit-text-combine: inherit; }\n.em { font-style: italic; }\n";
+    let body = r#"<p><span class="koboSpan" id="kobo.1.1">第一句。</span><span class="koboSpan" id="kobo.2.1">第二句<span class="em">強調</span>。</span></p>"#;
+    let back = r#"<p><a href="c1.xhtml#kobo.2.1">回去</a></p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body), ("c2.xhtml", back)]);
+    let texts = ex.texts();
+    let para = texts
+        .iter()
+        .find(|t| t.text.starts_with("第一句"))
+        .expect("paragraph");
+    let covered: Vec<_> = para.events.iter().map(|(c, _, _)| c.as_str()).collect();
+    assert_eq!(covered, ["強調"], "{:?}", para.events);
+    assert!(
+        para.events.iter().all(|(_, _, st)| !st.contains_key("keep_lines_together")),
+        "{:?}",
+        para.events
+    );
+    let link = texts.iter().find(|t| t.text == "回去").expect("link");
+    assert!(link.events.iter().any(|(_, has_link, _)| *has_link), "{:?}", link.events);
+}

@@ -1122,6 +1122,9 @@ impl ExportContext {
         // `text_background_color`; Kindle Previewer writes only the one.
         if ir_style.display == crate::style::Display::Inline {
             kfx_style.unset(KfxSymbol::FillColor);
+            // Orphans and widows count a block's lines; a run inherits them
+            // from its paragraph but has no lines of its own to keep.
+            kfx_style.unset(KfxSymbol::KeepLinesTogether);
         } else {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
@@ -1308,6 +1311,21 @@ impl ExportContext {
         };
         self.style_registry
             .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+    }
+
+    /// Whether a run styled `style_id` inside a block styled `parent_id`
+    /// states nothing its block does not, so a style_event for it would change
+    /// nothing.
+    pub fn inline_style_adds_nothing(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) -> bool {
+        style_id == parent_id
+            || self
+                .build_memoized_ir_style(style_id, parent_id, style_pool, None, false)
+                .is_none_or(|s| s.is_empty())
     }
 
     /// Register an IR style with extra KFX properties, a cell's `table_column_span` /

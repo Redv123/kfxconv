@@ -1132,21 +1132,30 @@ fn emit_flattened_segments(
                         ));
                     } else if let Some(style_id) = state.style {
                         let style_symbol = if state.link_to.is_some() {
-                            ctx.register_link_style_id_with_parent(
+                            Some(ctx.register_link_style_id_with_parent(
                                 style_id,
                                 block_style,
                                 &chapter.styles,
                                 state.class_hint.as_deref(),
-                            )
+                            ))
+                        } else if ctx.inline_style_adds_nothing(
+                            style_id,
+                            block_style,
+                            &chapter.styles,
+                        ) {
+                            // A run styled as its block (a `koboSpan`, a bare
+                            // `<span id>`) takes no style_event, as in Kindle
+                            // Previewer's conversions.
+                            None
                         } else {
-                            ctx.register_style_id_with_parent(
+                            Some(ctx.register_style_id_with_parent(
                                 style_id,
                                 block_style,
                                 &chapter.styles,
                                 state.class_hint.as_deref(),
-                            )
+                            ))
                         };
-                        span.style_symbol = Some(style_symbol);
+                        span.style_symbol = style_symbol;
                     }
 
                     // Build KFX attributes

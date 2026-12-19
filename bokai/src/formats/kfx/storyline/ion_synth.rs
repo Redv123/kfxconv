@@ -479,8 +479,11 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     span_info.offset = start_offset;
                     span_info.length = length;
 
-                    // Add a non-empty span as a style_event.
+                    // Add a non-empty span as a style_event, unless it states
+                    // nothing: no style over its block's and no link, note or
+                    // ruby (its anchor, if any, was made at its start).
                     if length > 0
+                        && (span_info.style_symbol.is_some() || !span_info.kfx_attrs.is_empty())
                         && let Some(current) = stack.last_mut()
                     {
                         current.add_style_event(span_info, ctx);
