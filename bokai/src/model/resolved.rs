@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::import::ChapterId;
-use crate::model::notes::detect_notes;
+use crate::model::notes::{NoteCitations, detect_notes, note_citations};
 use crate::model::{AnchorTarget, Chapter, GlobalNodeId, LandmarkType, NoteRole, Role};
 
 /// Book-level link resolution result, from `Book::resolve_links`: every link
@@ -26,6 +26,9 @@ pub struct ResolvedLinks {
 
     /// `NoteRole` per node. See `crate::model::notes`.
     notes: HashMap<GlobalNodeId, NoteRole>,
+
+    /// How each note body is cited. See `crate::model::notes`.
+    citations: NoteCitations,
 }
 
 impl ResolvedLinks {
@@ -84,6 +87,12 @@ impl ResolvedLinks {
     /// Every node carrying a `NoteRole`.
     pub fn note_roles(&self) -> &HashMap<GlobalNodeId, NoteRole> {
         &self.notes
+    }
+
+    /// How each note body is cited: from its own chapter, through a
+    /// `noteref`.
+    pub fn note_citations(&self) -> &NoteCitations {
+        &self.citations
     }
 
     /// Iterate all resolved links.
@@ -229,6 +238,7 @@ pub(crate) fn resolve_book_links(book: &mut crate::model::Book) -> std::io::Resu
     let nav_targets = nav_targets(book);
     let mut resolved = builder.build();
     resolved.notes = detect_notes(&chapters, &resolved, &nav_targets);
+    resolved.citations = note_citations(&chapters, &resolved, &resolved.notes);
 
     Ok(resolved)
 }

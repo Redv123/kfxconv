@@ -390,3 +390,93 @@ fn a_run_styled_as_its_block_takes_no_style_event() {
     let link = texts.iter().find(|t| t.text == "回去").expect("link");
     assert!(link.events.iter().any(|(_, has_link, _)| *has_link), "{:?}", link.events);
 }
+
+impl Exported {
+    /// The `yj.classification` and `position` on the element whose text
+    /// contains `needle` or on any element around it.
+    fn note_fields(&self, needle: &str) -> (Option<String>, Option<String>) {
+        fn walk(
+            ex: &Exported,
+            v: &IonValue,
+            needle: &str,
+            mut found: (Option<String>, Option<String>),
+        ) -> Option<(Option<String>, Option<String>)> {
+            let v = v.unwrap_annotated();
+            v.as_struct()?;
+            let fields = flat_fields(&ex.pkg, v);
+            if let Some(c) = fields.get("yj.classification") {
+                found.0 = Some(c.clone());
+            }
+            if let Some(p) = fields.get("position") {
+                found.1 = Some(p.clone());
+            }
+            let text = field(&ex.pkg, v, "content").and_then(|c| {
+                let name = sym(&ex.pkg, field(&ex.pkg, c, "name")?);
+                let index = field(&ex.pkg, c, "index")?.as_int()? as usize;
+                ex.content.get(&name)?.get(index).cloned()
+            });
+            if text.is_some_and(|t| t.contains(needle)) {
+                return Some(found);
+            }
+            field(&ex.pkg, v, "content_list")
+                .and_then(|l| l.as_list())
+                .unwrap_or_default()
+                .iter()
+                .find_map(|c| walk(ex, c, needle, found.clone()))
+        }
+        for e in self.pkg.entities() {
+            if self.pkg.symbols().resolve(e.type_id() as u64) != "storyline" {
+                continue;
+            }
+            let v = e.parse_ion().expect("ion");
+            if let Some(hit) = walk(self, &v, needle, (None, None)) {
+                return hit;
+            }
+        }
+        panic!("no element holds {needle:?}");
+    }
+}
+
+/// Notes found by their links that sit in the same file as their references
+/// are a chapter's notes, `yj.chapternote`, as Kindle Previewer classifies
+/// them; only notes cited from another file are `yj.endnote`.
+#[test]
+fn inferred_notes_in_their_chapter_are_chapternotes() {
+    let ex = Exported::new(
+        "",
+        &[(
+            "c1.xhtml",
+            r#"<p>正文<a id="footnote-1-backlink" href="c1.xhtml#footnote-1">1</a>。</p>
+<div class="foot footnotes"><hr/>
+<div id="footnote-1"><p class="footnote"><a href="c1.xhtml#footnote-1-backlink">1</a>譯注：同檔注文。</p></div></div>"#,
+        )],
+    );
+    assert_eq!(
+        ex.note_fields("同檔注文"),
+        (Some("yj.chapternote".into()), None)
+    );
+}
+
+/// An `epub:type="footnote"` note is a `footnote` placed at the page foot only
+/// when its reference says `epub:type="noteref"`; cited through
+/// `role="doc-noteref"` alone, as InDesign exports, Kindle Previewer finds it
+/// by its links and makes it a chapter's note.
+#[test]
+fn a_footnote_is_a_footnote_only_through_a_noteref() {
+    let body = |noteref: &str| {
+        format!(
+            r#"<p>正文<span id="fn-backlink"><a role="doc-noteref"{noteref} href="c1.xhtml#fn">1</a></span>。</p>
+<div class="_idFootnotes"><div id="fn" class="_idFootnote" role="doc-footnote" epub:type="footnote"><p><a href="c1.xhtml#fn-backlink">註1</a>：腳注文。</p></div></div>"#
+        )
+    };
+    let indesign = Exported::new("", &[("c1.xhtml", &body(""))]);
+    assert_eq!(
+        indesign.note_fields("腳注文"),
+        (Some("yj.chapternote".into()), None)
+    );
+    let marked = Exported::new("", &[("c1.xhtml", &body(r#" epub:type="noteref""#))]);
+    assert_eq!(
+        marked.note_fields("腳注文"),
+        (Some("footnote".into()), Some("footer".into()))
+    );
+}

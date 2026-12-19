@@ -35,7 +35,7 @@ pub use position::{AxisSlice, Coordinate, Point, PositionError, PositionMap, Pos
 pub use search::Match;
 pub use text::SourceText;
 
-pub use notes::NoteRole;
+pub use notes::{NoteCitations, NoteRole};
 pub use resolved::ResolvedLinks;
 
 pub use font::FontFace;

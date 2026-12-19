@@ -2,19 +2,34 @@
 
 use super::*;
 
-/// The note classification of `elem`, from its `epub:type` or its `NoteRole`.
-/// A note body known only from its links (`NoteRole::Body`, no `epub:type`)
-/// is `yj.endnote`, as Kindle Previewer classifies such notes, without the
-/// `position: footer` a `footnote` takes.
+/// The note classification of `elem`, from its `epub:type` or its `NoteRole`,
+/// as Kindle Previewer classifies notes. A note body known from its links
+/// (`NoteRole::Body`) is `yj.chapternote` when a reference in its own chapter
+/// cites it, else `yj.endnote`; neither takes the `position: footer` a
+/// `footnote` does. An `epub:type="footnote"` body found by its links is a
+/// `footnote` only when a reference marked `noteref` cites it (InDesign marks
+/// its references with `role="doc-noteref"` alone).
 fn element_note_classification(elem: &ElementStart, ctx: &ExportContext) -> Option<u64> {
+    let found_by_links = elem
+        .node_id
+        .is_some_and(|id| ctx.note_role(id) == Some(NoteRole::Body));
     if let Some(classification) = elem
         .get_semantic(SemanticTarget::EpubType)
         .and_then(note_classification)
     {
-        return Some(classification);
+        let unmarked_footnote = classification == KfxSymbol::Footnote as u64
+            && found_by_links
+            && !elem.node_id.is_some_and(|id| ctx.note_cited_by_noteref(id));
+        if !unmarked_footnote {
+            return Some(classification);
+        }
     }
-    let node_id = elem.node_id?;
-    (ctx.note_role(node_id) == Some(NoteRole::Body)).then_some(KfxSymbol::YjEndnote as u64)
+    let node_id = elem.node_id.filter(|_| found_by_links)?;
+    Some(if ctx.note_cited_from_own_chapter(node_id) {
+        KfxSymbol::YjChapternote as u64
+    } else {
+        KfxSymbol::YjEndnote as u64
+    })
 }
 
 /// Push `$615 yj.classification` for a note body, and `$183 position` =

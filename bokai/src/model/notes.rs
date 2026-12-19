@@ -303,6 +303,75 @@ pub(crate) fn detect_notes(
     roles
 }
 
+/// How a note body is cited, for the classification Kindle Previewer gives
+/// it in KFX: a body a reference in its own chapter cites reads as a chapter's
+/// note, one cited only from elsewhere as the book's; a reference marked
+/// `epub:type="noteref"` keeps an `epub:type="footnote"` body a footnote.
+#[derive(Debug, Clone, Default)]
+pub struct NoteCitations {
+    /// `NoteRole::Body` blocks a `NoteRole::Reference` in the same chapter cites.
+    pub from_own_chapter: HashSet<GlobalNodeId>,
+    /// Blocks an internal link marked `epub:type` `noteref` (on the link or an
+    /// inline element around it) lands in.
+    pub by_noteref: HashSet<GlobalNodeId>,
+}
+
+/// The `NoteCitations` of `roles`, the result of [`detect_notes`] over the
+/// same `chapters` and `resolved`.
+pub(crate) fn note_citations(
+    chapters: &[(ChapterId, Arc<Chapter>)],
+    resolved: &ResolvedLinks,
+    roles: &HashMap<GlobalNodeId, NoteRole>,
+) -> NoteCitations {
+    let by_id: HashMap<ChapterId, &Arc<Chapter>> =
+        chapters.iter().map(|(id, c)| (*id, c)).collect();
+    let mut out = NoteCitations::default();
+    for (source, target) in resolved.iter() {
+        let AnchorTarget::Internal(target) = target else {
+            continue;
+        };
+        let (Some(from_chapter), Some(to_chapter)) =
+            (by_id.get(&source.chapter), by_id.get(&target.chapter))
+        else {
+            continue;
+        };
+        let Some(to) = enclosing_block(to_chapter, target.node) else {
+            continue;
+        };
+        let to = GlobalNodeId::new(target.chapter, to);
+        if source.chapter == target.chapter
+            && roles.get(&source) == Some(&NoteRole::Reference)
+            && roles.get(&to) == Some(&NoteRole::Body)
+        {
+            out.from_own_chapter.insert(to);
+        }
+        if marked_noteref(from_chapter, source.node) {
+            out.by_noteref.insert(to);
+        }
+    }
+    out
+}
+
+/// True when `node` or an inline element around it carries `epub:type`
+/// `noteref`.
+fn marked_noteref(chapter: &Chapter, node: NodeId) -> bool {
+    let mut current = Some(node);
+    while let Some(id) = current {
+        let Some(n) = chapter.node(id).filter(|n| is_inline(n.role)) else {
+            return false;
+        };
+        if chapter
+            .semantics
+            .epub_type(id)
+            .is_some_and(|t| t.split_whitespace().any(|t| t == "noteref"))
+        {
+            return true;
+        }
+        current = n.parent;
+    }
+    false
+}
+
 /// True when `first` sorts before `second` in `order`.
 fn precedes(
     order: &HashMap<GlobalNodeId, ReadingOrder>,

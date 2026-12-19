@@ -714,6 +714,7 @@ pub struct ExportContext {
 
     /// `NoteRole` per node, read through [`Self::note_role`].
     note_roles: HashMap<GlobalNodeId, NoteRole>,
+    note_citations: crate::model::NoteCitations,
 
     /// Set when any exported storyline contains a `Role::Table`.
     pub has_tables: bool,
@@ -868,6 +869,7 @@ impl ExportContext {
             chapter_root_text_align: crate::style::TextAlign::Start,
             content_language: String::new(),
             note_roles: HashMap::new(),
+            note_citations: Default::default(),
             has_tables: false,
         }
     }
@@ -1716,6 +1718,29 @@ impl ExportContext {
     /// Set the `NoteRole` map for this export.
     pub fn set_note_roles(&mut self, roles: HashMap<GlobalNodeId, NoteRole>) {
         self.note_roles = roles;
+    }
+
+    /// Record how each note body is cited (see `crate::model::NoteCitations`).
+    pub fn set_note_citations(&mut self, citations: crate::model::NoteCitations) {
+        self.note_citations = citations;
+    }
+
+    /// Whether a reference in the current chapter cites the note body `node`.
+    pub fn note_cited_from_own_chapter(&self, node_id: NodeId) -> bool {
+        self.current_chapter.is_some_and(|c| {
+            self.note_citations
+                .from_own_chapter
+                .contains(&GlobalNodeId::new(c, node_id))
+        })
+    }
+
+    /// Whether a link marked `epub:type` `noteref` lands in `node`.
+    pub fn note_cited_by_noteref(&self, node_id: NodeId) -> bool {
+        self.current_chapter.is_some_and(|c| {
+            self.note_citations
+                .by_noteref
+                .contains(&GlobalNodeId::new(c, node_id))
+        })
     }
 
     /// The `NoteRole` of `node_id` within `current_chapter`.
