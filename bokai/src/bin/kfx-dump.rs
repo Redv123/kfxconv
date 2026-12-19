@@ -123,13 +123,26 @@ fn main() -> IonResult<()> {
         return Ok(());
     }
 
+    // A store `.kfx-zip`: dump each container in it, reading the book's
+    // symbols from whichever container carries them (`metadata.kfx`).
+    if data.len() >= 4 && &data[0..4] == b"PK\x03\x04" && !args.stat {
+        let members = kfx_zip_containers(&data);
+        let shared = members.iter().find_map(|(_, c)| container_doc_symbols(c));
+        for (name, container) in &members {
+            println!("##### {name} #####");
+            dump_kfx_container(container, args.resolve, shared.as_ref())?;
+        }
+        return Ok(());
+    }
+
     // Check for KFX container format (starts with "CONT")
     if data.len() >= 4 && &data[0..4] == b"CONT" {
         if args.stat {
             dump_kfx_stats(&data)?;
         } else {
             eprintln!("Detected KFX container format");
-            dump_kfx_container(&data, args.resolve)?;
+            let shared = sibling_doc_symbols(&args.file, &data);
+            dump_kfx_container(&data, args.resolve, shared.as_ref())?;
         }
     } else if data.len() >= 4 && data[0..4] == ION_BVM {
         if args.stat {
@@ -174,8 +187,68 @@ fn read_u64_le(data: &[u8], offset: usize) -> Option<u64> {
         .map(u64::from_le_bytes)
 }
 
-/// Parse and dump a KFX container file
-fn dump_kfx_container(data: &[u8], resolve: bool) -> IonResult<()> {
+/// A container's own document symbols as (first local id, names), or `None`
+/// when it states none. A store book's containers leave theirs empty and
+/// share the one in `metadata.kfx`.
+fn container_doc_symbols(data: &[u8]) -> Option<(usize, Vec<String>)> {
+    if data.get(0..4)? != b"CONT" {
+        return None;
+    }
+    let info_offset = read_u32_le(data, 10)? as usize;
+    let info_length = read_u32_le(data, 14)? as usize;
+    let info = data.get(info_offset..info_offset.checked_add(info_length)?)?;
+    let (offset, length) = parse_container_info_for_doc_symbols(info)?;
+    if length == 0 {
+        return None;
+    }
+    let fragment = data.get(offset..offset.checked_add(length)?)?;
+    let (base, syms) = SymbolTable::from_fragment(Some(fragment)).into_parts();
+    (!syms.is_empty()).then_some((base as usize, syms))
+}
+
+/// The symbols a container without its own borrows from the book's
+/// `metadata.kfx` beside it, as in an unpacked `.kfx-zip`.
+fn sibling_doc_symbols(path: &str, data: &[u8]) -> Option<(usize, Vec<String>)> {
+    if container_doc_symbols(data).is_some() {
+        return None;
+    }
+    let sibling = std::path::Path::new(path).with_file_name("metadata.kfx");
+    let shared = container_doc_symbols(&fs::read(&sibling).ok()?)?;
+    eprintln!(
+        "No document symbols here; using {} ({} symbols)",
+        sibling.display(),
+        shared.1.len()
+    );
+    Some(shared)
+}
+
+/// Every KFX container in a `.kfx-zip`, by entry name, in archive order.
+fn kfx_zip_containers(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
+        eprintln!("Not a readable zip archive");
+        std::process::exit(1);
+    };
+    let mut out = Vec::new();
+    for i in 0..archive.len() {
+        let Ok(mut entry) = archive.by_index(i) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if entry.read_to_end(&mut bytes).is_ok() && bytes.starts_with(b"CONT") {
+            out.push((entry.name().to_string(), bytes));
+        }
+    }
+    out
+}
+
+/// Parse and dump a KFX container file. `shared_symbols` stands in for a
+/// container that carries no document symbols of its own.
+fn dump_kfx_container(
+    data: &[u8],
+    resolve: bool,
+    shared_symbols: Option<&(usize, Vec<String>)>,
+) -> IonResult<()> {
     if data.len() < 18 {
         eprintln!("Container too short: {} bytes", data.len());
         return Ok(());
@@ -243,6 +316,13 @@ fn dump_kfx_container(data: &[u8], resolve: bool) -> IonResult<()> {
                 );
                 eprintln!();
             }
+        }
+
+        if extended_symbols.is_empty()
+            && let Some((base, syms)) = shared_symbols
+        {
+            base_symbol_count = *base;
+            extended_symbols = syms.clone();
         }
 
         // Try to extract index table info from container info
