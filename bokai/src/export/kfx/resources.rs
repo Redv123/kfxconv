@@ -1,0 +1,399 @@
+//! Images, JXR, SVG, fonts and anchors as resource fragments.
+
+use super::*;
+
+/// Build an external_resource fragment ($164) - metadata about a resource.
+/// Default per-band quantizer for grayscale-JXR plates: ~Amazon's per-image
+/// size on LN content at high fidelity (the `8/16/32` point of a QP sweep).
+const JXR_DEFAULT_QP: crate::jxr::QpSet = crate::jxr::QpSet {
+    dc: 8,
+    lp: 16,
+    hp: 32,
+};
+
+/// The cover image's bytes as the JPEG §13.3 asks for: an SVG rasterizes and a
+/// JPEG-XR decodes through the codec `crate::image` lacks, both landing on the
+/// same JFIF path. `None` means the bytes stand as they are.
+pub(super) fn cover_jpeg_for_kfx(data: &[u8]) -> Option<Vec<u8>> {
+    #[cfg(feature = "svg")]
+    if let Some(img) = crate::image::svg::rasterize(data) {
+        return crate::image::jpeg::encode_as_jpeg(&img);
+    }
+    if crate::image::ImageFormat::sniff(data) == Some(crate::image::ImageFormat::Jxr) {
+        let (bytes, format, _) = crate::formats::kfx::jxr::transcode(data, "cover").ok()?;
+        return (format == "jpg").then_some(bytes);
+    }
+    crate::image::jpeg::sanitize_for_kfx(data)
+}
+
+/// Reject vector art a build without the `svg` feature cannot rasterize. KFX
+/// carries no vector resource format: the verbatim bytes reach the device as a
+/// resource that draws nothing.
+#[cfg(not(feature = "svg"))]
+pub(super) fn reject_unrasterizable_svg(href: &str, data: &[u8]) -> io::Result<()> {
+    if crate::image::svg::looks_like_svg(data) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{href}: SVG art needs the `svg` feature — KFX has no vector resource format"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "svg")]
+pub(super) fn reject_unrasterizable_svg(_href: &str, _data: &[u8]) -> io::Result<()> {
+    Ok(())
+}
+
+/// Prepare a media asset's bytes for KFX bundling: a raster image is re-encoded
+/// as JPEG-XR in `mode`, and an SVG is rasterized onto the same path. A font or
+/// an encode failure takes the JPEG sanitize path.
+pub(super) fn encode_asset_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Vec<u8> {
+    if let Some(jxr) = encode_jxr_asset(data, mode) {
+        return jxr;
+    }
+    #[cfg(feature = "svg")]
+    if let Some(img) = crate::image::svg::rasterize(data)
+        && let Some(jxr) = encode_dynimg_jxr(&img, mode)
+    {
+        return jxr;
+    }
+    crate::image::jpeg::sanitize_for_kfx(data).unwrap_or_else(|| data.to_vec())
+}
+
+/// Decode a raster image and re-encode it as JPEG-XR in the requested
+/// [`ColorMode`][crate::jxr::ColorMode]: `8bppGray` or `24bppRGB`. `None` for bytes that
+/// aren't a decodable raster or exceed the encoder's range.
+pub(super) fn encode_jxr_asset(data: &[u8], mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
+    let img = ::image::load_from_memory(data).ok()?;
+    encode_dynimg_jxr(&img, mode)
+}
+
+/// Encode a decoded raster as JPEG-XR in the requested
+/// [`ColorMode`][crate::jxr::ColorMode]. Shared by [`encode_jxr_asset`] and the
+/// fixed-layout manga thumbnailer.
+pub(super) fn encode_dynimg_jxr(img: &::image::DynamicImage, mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
+    use crate::jxr::{ChromaSampling, ColorMode, EncodeOptions, ImageInput, encode_with_options};
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 || w > (1 << 16) || h > (1 << 16) {
+        return None;
+    }
+    // Flatten alpha over white first, matching the JPEG path's
+    // `flatten_to_rgb`: the plate formats here (8bppGray, 24bppRGB) carry none,
+    // and `to_luma8`/`to_rgb8` drop the channel without compositing.
+    let flattened;
+    let img = if img.color().has_alpha() {
+        flattened = crate::image::jpeg::flatten_alpha_over_white(img);
+        &flattened
+    } else {
+        img
+    };
+    let planes: Vec<Vec<u8>> = match mode {
+        ColorMode::Grayscale => vec![img.to_luma8().into_raw()],
+        ColorMode::Color => {
+            // De-interleave RGB8 into three planar channels (`ImageInput` layout).
+            let raw = img.to_rgb8().into_raw();
+            let n = (w * h) as usize;
+            let (mut r, mut g, mut b) = (vec![0u8; n], vec![0u8; n], vec![0u8; n]);
+            for i in 0..n {
+                r[i] = raw[i * 3];
+                g[i] = raw[i * 3 + 1];
+                b[i] = raw[i * 3 + 2];
+            }
+            vec![r, g, b]
+        }
+        // The gray/RGB raster modes are the ones wired here. A new ColorMode
+        // reaching this site trips the debug_assert.
+        _ => {
+            debug_assert!(false, "encode_jxr_asset: unhandled ColorMode {mode:?}");
+            return None;
+        }
+    };
+    let input = ImageInput {
+        width: w,
+        height: h,
+        planes: &planes,
+        premultiplied_alpha: false,
+    };
+    let opts = EncodeOptions {
+        qp: JXR_DEFAULT_QP,
+        // Every colour Kindle is a Kaleido panel: colour resolves at 150 ppi
+        // against 300 ppi luma, so 4:4:4 stores chroma no device can display.
+        // Ignored on the grayscale path, which never reaches the chroma arms.
+        chroma: ChromaSampling::Yuv420,
+        ..Default::default()
+    };
+    encode_with_options(&input, mode, opts).ok()
+}
+
+pub(super) fn build_external_resource_fragment(
+    href: &str,
+    data: &[u8],
+    ctx: &mut ExportContext,
+) -> KfxFragment {
+    // Generate a short resource name (e.g., "e0", "e1", etc.)
+    let resource_name = generate_resource_name(href, ctx);
+    let resource_name_symbol = ctx.symbols.get_or_intern(&resource_name);
+
+    let mut fields = Vec::new();
+
+    // resource_name - the symbolic name for this resource
+    fields.push((
+        KfxSymbol::ResourceName as u64,
+        IonValue::Symbol(resource_name_symbol),
+    ));
+
+    // location - path to the bcRawMedia entity
+    let location = format!("resource/{}", resource_name);
+    fields.push((KfxSymbol::Location as u64, IonValue::String(location)));
+
+    // format - file type symbol
+    let format_symbol = detect_format_symbol(href, data);
+    fields.push((KfxSymbol::Format as u64, IonValue::Symbol(format_symbol)));
+
+    // For images, try to extract dimensions
+    if let Some((width, height)) = crate::util::extract_image_dimensions(data) {
+        fields.push((KfxSymbol::ResourceWidth as u64, IonValue::Int(width as i64)));
+        fields.push((
+            KfxSymbol::ResourceHeight as u64,
+            IonValue::Int(height as i64),
+        ));
+    }
+
+    // mime type for images
+    if let Some(mime) = crate::util::detect_mime_type(href, data) {
+        fields.push((KfxSymbol::Mime as u64, IonValue::String(mime.to_string())));
+    }
+
+    let ion = IonValue::Struct(fields);
+    KfxFragment::new(KfxSymbol::ExternalResource, &resource_name, ion)
+}
+
+/// Build a resource fragment (bcRawMedia $417) - the actual bytes.
+pub(super) fn build_resource_fragment(href: &str, data: &[u8], ctx: &mut ExportContext) -> KfxFragment {
+    // Use resource/ prefix to distinguish from external_resource fragment
+    let resource_name = generate_resource_name(href, ctx);
+    let raw_name = format!("resource/{}", resource_name);
+
+    // Register the prefixed name as a symbol
+    ctx.symbols.get_or_intern(&raw_name);
+
+    // Create raw fragment for binary resources
+    KfxFragment::raw(KfxSymbol::Bcrawmedia as u64, &raw_name, data.to_vec())
+}
+
+/// Build a font resource fragment (bcRawFont $418) — a typeface's raw bytes, with
+/// no `external_resource` beside it: that fragment describes a picture and KFX's
+/// format enum has no font member. Amazon writes bcRawFont plus a `font` ($262).
+pub(super) fn build_font_resource_fragment(href: &str, data: &[u8], ctx: &mut ExportContext) -> KfxFragment {
+    let resource_name = generate_resource_name(href, ctx);
+    let raw_name = format!("resource/{}", resource_name);
+    ctx.symbols.get_or_intern(&raw_name);
+    KfxFragment::raw(KfxSymbol::Bcrawfont as u64, &raw_name, data.to_vec())
+}
+
+/// Build font entity fragments ($262) from @font-face rules, linking
+/// font_family names to resource locations.
+pub(super) fn build_font_fragments(book: &mut Book, ctx: &mut ExportContext) -> Vec<KfxFragment> {
+    use crate::style::{FontStyle, FontWeight};
+
+    let mut fragments = Vec::new();
+    let font_faces = book.font_faces();
+
+    for font_face in font_faces {
+        // Check if the font file exists as a resource
+        let resource_name = match ctx.resource_registry.get_name(&font_face.src) {
+            Some(name) => name.to_string(),
+            None => {
+                // Try without leading path components
+                let filename = std::path::Path::new(&font_face.src)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&font_face.src);
+
+                // The matching resource, lexicographically smallest of the
+                // matches — a deterministic pick, not HashMap order.
+                let found = ctx
+                    .resource_registry
+                    .iter()
+                    .map(|(href, _)| href)
+                    .filter(|href| href.ends_with(filename))
+                    .min()
+                    .and_then(|href| ctx.resource_registry.get_name(href))
+                    .map(|s| s.to_string());
+                match found {
+                    Some(name) => name,
+                    None => continue, // Skip if font file not found
+                }
+            }
+        };
+
+        // Build location path
+        let location = format!("resource/{}", resource_name);
+
+        // The original font family name, as styles reference it
+        let font_family = font_face.font_family.clone();
+
+        // Convert font_weight to KFX symbol
+        let weight_symbol = match font_face.font_weight {
+            FontWeight(w) if w >= 700 => KfxSymbol::Bold,
+            _ => KfxSymbol::Normal,
+        };
+
+        // Convert font_style to KFX symbol
+        let style_symbol = match font_face.font_style {
+            FontStyle::Italic | FontStyle::Oblique => KfxSymbol::Italic,
+            FontStyle::Normal => KfxSymbol::Normal,
+        };
+
+        // Build font entity ION structure
+        let ion = IonValue::Struct(vec![
+            (
+                KfxSymbol::FontFamily as u64,
+                IonValue::String(font_family.clone()),
+            ),
+            (
+                KfxSymbol::FontStyle as u64,
+                IonValue::Symbol(style_symbol as u64),
+            ),
+            (KfxSymbol::Location as u64, IonValue::String(location)),
+            (
+                KfxSymbol::FontWeight as u64,
+                IonValue::Symbol(weight_symbol as u64),
+            ),
+            (
+                KfxSymbol::FontStretch as u64,
+                IonValue::Symbol(KfxSymbol::Normal as u64),
+            ),
+        ]);
+
+        // A `font` fragment carries no name of its own: a book holds one per
+        // embedded face, each reached through its `location`.
+        fragments.push(KfxFragment::nameless(KfxSymbol::Font, ion));
+    }
+
+    fragments
+}
+
+/// Build anchor fragments ($266) for every recorded anchor. Returns
+/// (fragments, anchor_ids_by_fragment), the latter fragment_id → anchor symbol
+/// IDs for position_map.
+pub(super) fn build_anchor_fragments(ctx: &mut ExportContext) -> (Vec<KfxFragment>, HashMap<u64, Vec<u64>>) {
+    let mut fragments = Vec::new();
+    let mut anchor_ids_by_fragment: HashMap<u64, Vec<u64>> = HashMap::new();
+
+    // §9.3 — every `link_to` names an anchor a fragment defines. A target id
+    // sitting on a node the export flattens is placed at its chapter's start,
+    // where the navigation fallback puts one.
+    for (chapter, symbol) in ctx.anchor_registry.stranded_targets() {
+        let Some(fragment_id) = ctx.anchor_registry.get_chapter_position(chapter) else {
+            continue;
+        };
+        let section_id = ctx
+            .chapter_fragments
+            .get(&chapter)
+            .copied()
+            .unwrap_or(fragment_id);
+        ctx.anchor_registry
+            .place_anchor(symbol, fragment_id, section_id);
+    }
+
+    // Get resolved internal anchors from the AnchorRegistry
+    let resolved_anchors = ctx.anchor_registry.drain_anchors();
+
+    for anchor in resolved_anchors {
+        // Intern the anchor symbol to get its ID
+        let anchor_symbol_id = ctx.symbols.get_or_intern(&anchor.symbol);
+
+        // Track which anchors belong to which SECTION for position_map
+        // Key by section_id (page_template ID), not fragment_id (content ID)
+        anchor_ids_by_fragment
+            .entry(anchor.section_id)
+            .or_default()
+            .push(anchor_symbol_id);
+
+        // Build position struct - uses content fragment_id for navigation target
+        let mut pos_fields = Vec::new();
+        pos_fields.push((
+            KfxSymbol::Id as u64,
+            IonValue::Int(anchor.fragment_id as i64),
+        ));
+        // Only include offset when non-zero - reference KFX omits offset for fragment-only positions
+        if anchor.offset > 0 {
+            pos_fields.push((
+                KfxSymbol::Offset as u64,
+                IonValue::Int(anchor.offset as i64),
+            ));
+        }
+
+        let ion = IonValue::Struct(vec![
+            (
+                KfxSymbol::AnchorName as u64,
+                IonValue::Symbol(anchor_symbol_id),
+            ),
+            (KfxSymbol::Position as u64, IonValue::Struct(pos_fields)),
+        ]);
+
+        fragments.push(KfxFragment::new(KfxSymbol::Anchor, &anchor.symbol, ion));
+    }
+
+    // Get external anchors (http/https links) from the AnchorRegistry
+    let external_anchors = ctx.anchor_registry.drain_external_anchors();
+
+    for anchor in external_anchors {
+        // Intern the anchor symbol to get its ID
+        let anchor_symbol_id = ctx.symbols.get_or_intern(&anchor.symbol);
+
+        // An external anchor carries uri, not position
+        let ion = IonValue::Struct(vec![
+            (KfxSymbol::Uri as u64, IonValue::String(anchor.uri.clone())),
+            (
+                KfxSymbol::AnchorName as u64,
+                IonValue::Symbol(anchor_symbol_id),
+            ),
+        ]);
+
+        fragments.push(KfxFragment::new(KfxSymbol::Anchor, &anchor.symbol, ion));
+    }
+
+    (fragments, anchor_ids_by_fragment)
+}
+
+/// Generate a short resource name for a given href.
+fn generate_resource_name(href: &str, ctx: &mut ExportContext) -> String {
+    ctx.resource_registry.get_or_create_name(href)
+}
+
+/// Build resource_path fragment ($395), listing additional resource paths. A
+/// simple conversion leaves the entries array empty.
+pub(super) fn build_resource_path_fragment() -> KfxFragment {
+    let ion = IonValue::Struct(vec![(KfxSymbol::Entries as u64, IonValue::List(vec![]))]);
+    KfxFragment::nameless(KfxSymbol::ResourcePath, ion)
+}
+
+/// Detect format symbol from file extension/magic bytes.
+///
+/// Delegates to the pure `detect_media_format()` utility and maps to KFX symbol.
+pub(super) fn detect_format_symbol(href: &str, data: &[u8]) -> u64 {
+    let format = detect_media_format(href, data);
+    format_to_kfx_symbol(format)
+}
+
+/// Check if a path is a media asset (image, font, etc.)
+pub(super) fn is_media_asset(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    matches!(
+        ext.to_lowercase().as_str(),
+        "jpg" | "jpeg" | "png" | "gif" | "svg" | "webp" | "ttf" | "otf" | "woff" | "woff2"
+    )
+}
+
+/// Check if a path is a font asset. Fonts are always bundled: `@font-face`
+/// matching in `build_font_fragments` reaches them, section image refs do not.
+pub(super) fn is_font_asset(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    matches!(
+        ext.to_lowercase().as_str(),
+        "ttf" | "otf" | "woff" | "woff2"
+    )
+}
