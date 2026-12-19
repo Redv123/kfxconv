@@ -551,6 +551,14 @@ pub(super) fn positions_per_page(language: &str) -> i64 {
 /// one every `per_page` positions along the same pid axis `location_boundaries`
 /// walks, each targeting the `{id, offset}` its page begins at.
 pub(super) fn build_approximate_page_list_entries(secs: &[SectionPos], per_page: i64) -> Vec<IonValue> {
+    // Pure-image / zero-text reflowable books have only placeholder `span = 1`
+    // entries; synthesizing a 1–2 page `page_list` from them is misleading.
+    if !secs
+        .iter()
+        .any(|s| s.eids.iter().any(|&(_, span)| span > 1))
+    {
+        return Vec::new();
+    }
     let mut entries = Vec::new();
     let mut base = 0i64;
     let mut next = 0i64;

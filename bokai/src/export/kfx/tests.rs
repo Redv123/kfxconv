@@ -207,6 +207,23 @@ fn approximate_pages_fall_every_1850_positions_along_the_pid_axis() {
 }
 
 #[test]
+fn image_only_reflowable_books_omit_approximate_page_list() {
+    let secs = vec![
+        SectionPos {
+            name: "c0".into(),
+            sym: 0,
+            eids: vec![(10, 1), (11, 1)],
+        },
+        SectionPos {
+            name: "c1".into(),
+            sym: 0,
+            eids: vec![(20, 1), (21, 1)],
+        },
+    ];
+    assert!(build_approximate_page_list_entries(&secs, KFX_POSITIONS_PER_PAGE).is_empty());
+}
+
+#[test]
 fn cjk_books_take_smaller_virtual_pages() {
     assert_eq!(positions_per_page("ja"), KFX_CJK_POSITIONS_PER_PAGE);
     assert_eq!(positions_per_page("zh-TW"), KFX_CJK_POSITIONS_PER_PAGE);
@@ -1647,6 +1664,28 @@ mod resource_export_tests {
             px(2, 2) <= 15,
             "opaque content stays black, got {}",
             px(2, 2)
+        );
+    }
+
+    #[test]
+    fn color_mode_preserves_jpeg_while_grayscale_encodes_jxr() {
+        let img = ::image::DynamicImage::ImageRgb8(::image::ImageBuffer::from_fn(
+            16,
+            16,
+            |x, _| ::image::Rgb([(x * 16) as u8, 128, 64]),
+        ));
+        let jpg = crate::image::jpeg::encode_as_jpeg(&img).expect("encode test JPEG");
+        let color_out = encode_asset_for_kfx(&jpg, crate::jxr::ColorMode::Color);
+        assert_eq!(
+            crate::image::ImageFormat::sniff(&color_out),
+            Some(crate::image::ImageFormat::Jpeg),
+            "ColorMode::Color must keep JPEG without re-encoding to JXR"
+        );
+        let gray_out = encode_asset_for_kfx(&jpg, crate::jxr::ColorMode::Grayscale);
+        assert_eq!(
+            crate::image::ImageFormat::sniff(&gray_out),
+            Some(crate::image::ImageFormat::Jxr),
+            "ColorMode::Grayscale must still encode JPEG-XR"
         );
     }
 

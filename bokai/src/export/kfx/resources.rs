@@ -45,10 +45,16 @@ pub(super) fn reject_unrasterizable_svg(_href: &str, _data: &[u8]) -> io::Result
     Ok(())
 }
 
-/// Prepare a media asset's bytes for KFX bundling: a raster image is re-encoded
-/// as JPEG-XR in `mode`, and an SVG is rasterized onto the same path. A font or
-/// an encode failure takes the JPEG sanitize path.
+/// Prepare a media asset's bytes for KFX bundling: in `ColorMode::Color`, a
+/// JPEG stays JPEG (stripped of APP1–APP15/COM metadata) rather than being
+/// re-encoded as JPEG-XR; `ColorMode::Grayscale` and non-JPEG rasters encode
+/// as JPEG-XR, and an SVG rasterizes onto the same path.
 pub(super) fn encode_asset_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Vec<u8> {
+    if mode == crate::jxr::ColorMode::Color
+        && crate::image::ImageFormat::sniff(data) == Some(crate::image::ImageFormat::Jpeg)
+    {
+        return crate::image::jpeg::sanitize_for_kfx(data).unwrap_or_else(|| data.to_vec());
+    }
     if let Some(jxr) = encode_jxr_asset(data, mode) {
         return jxr;
     }

@@ -96,17 +96,32 @@ pub(super) fn image_fxl_to_kfx(
     let container_id = generate_container_id(&book.metadata().title);
     let mut ctx = ExportContext::new();
 
-    // Book-level layout signals: a manga is horizontal_tb text with an rtl page
-    // turn, `document_direction` resolving rtl from the spine's
-    // page-progression-direction. Both reach document_data and the reading order.
+    // Book-level layout signals: `document_direction` is the inline axis
+    // (`$ltr` for `vertical_rl`, `$rtl` only for horizontal RTL), while
+    // `turns_rtl` tracks page-turn progression for spread pairing, spread-image
+    // splitting, and `reading_orders[0].page_progression_direction`.
     let writing_mode = book_writing_mode(book);
     let direction = document_direction(book, writing_mode);
+    let turns_rtl = book
+        .metadata()
+        .page_progression_direction
+        .as_deref()
+        .map(str::trim)
+        .map(|d| d.eq_ignore_ascii_case("rtl"))
+        .unwrap_or(false)
+        || writing_mode == KfxSymbol::VerticalRl;
     ctx.document_writing_mode = writing_mode;
     // FXL/image path: no reflowable text styles override, and the per-style
     // baseline tracks the document mode.
     ctx.style_writing_mode_baseline = writing_mode;
     ctx.document_direction = direction;
-    let ppd_sym = Some(direction);
+    let ppd_sym = if writing_mode == KfxSymbol::VerticalRl && turns_rtl {
+        None
+    } else if turns_rtl {
+        Some(KfxSymbol::Rtl)
+    } else {
+        Some(direction)
+    };
 
     let color_mode = book.image_color_mode();
     let language = book.metadata().language.clone();
@@ -207,12 +222,23 @@ pub(super) fn image_fxl_to_kfx(
         let (w, h) = crate::util::extract_image_dimensions(&raw).unwrap_or((0, 0));
         let split =
             i > 0 && portrait_canvas && is_facing_spread_image(w, h, box_w, box_h, viewports[i]);
-        if split && let Some(halves) = split_spread_image(&raw, color_mode, direction) {
+        if split && let Some(halves) = split_spread_image(&raw, color_mode, turns_rtl) {
             let (first, second) = halves;
+            let (first_side, second_side) = if turns_rtl {
+                (
+                    crate::model::PageSpread::Right,
+                    crate::model::PageSpread::Left,
+                )
+            } else {
+                (
+                    crate::model::PageSpread::Left,
+                    crate::model::PageSpread::Right,
+                )
+            };
             encs.push(first);
-            origin.push((i, Some(crate::model::PageSpread::Left)));
+            origin.push((i, Some(first_side)));
             encs.push(second);
-            origin.push((i, Some(crate::model::PageSpread::Right)));
+            origin.push((i, Some(second_side)));
             continue;
         }
         let img = encode_asset_for_kfx(&raw, color_mode);
@@ -242,37 +268,48 @@ pub(super) fn image_fxl_to_kfx(
         ctx.resource_registry.register(&href, &mut ctx.symbols);
     }
     // `standalone_cover` is the cover's own JPEG copy, emitted beside the page
-    // resources under `MANGA_COVER_RSRC`. A page plate is JPEG-XR, which the
-    // library tile renders blank.
-    let standalone_cover: Option<MangaEnc> = cover_href
-        .as_deref()
-        .and_then(|c| Some((c.to_string(), resolve(c)?)))
-        .and_then(|(c, path)| {
-            let raw = book.load_asset(&path).ok()?;
-            let (w, h) = crate::util::extract_image_dimensions(&raw)?;
-            ctx.resource_registry.assign_name(&c, MANGA_COVER_RSRC);
-            ctx.symbols.get_or_intern(MANGA_COVER_RSRC);
-            ctx.symbols
-                .get_or_intern(&format!("resource/{MANGA_COVER_RSRC}"));
-            ctx.symbols.get_or_intern(MANGA_COVER_THUMB);
-            ctx.symbols
-                .get_or_intern(&format!("resource/{MANGA_COVER_THUMB}"));
-            let (thumb, tw, th) = make_cover_thumbnail(&raw).unwrap_or((Vec::new(), 0, 0));
-            Some(MangaEnc {
-                img: cover_jpeg_for_kfx(&raw).unwrap_or(raw.clone()),
-                w,
-                h,
-                thumb,
-                tw,
-                th,
+    // resources under `MANGA_COVER_RSRC`. When page 0 is already a JPEG cover
+    // (as in `ColorMode::Color` JPEG manga), `e0` itself serves as the cover.
+    let page0_is_jpeg = encs.first().is_some_and(|e| {
+        crate::image::ImageFormat::sniff(&e.img) == Some(crate::image::ImageFormat::Jpeg)
+    });
+    let standalone_cover: Option<MangaEnc> = if cover_is_page0 && page0_is_jpeg {
+        None
+    } else {
+        cover_href
+            .as_deref()
+            .and_then(|c| Some((c.to_string(), resolve(c)?)))
+            .and_then(|(c, path)| {
+                let raw = book.load_asset(&path).ok()?;
+                let (w, h) = crate::util::extract_image_dimensions(&raw)?;
+                ctx.resource_registry.assign_name(&c, MANGA_COVER_RSRC);
+                ctx.symbols.get_or_intern(MANGA_COVER_RSRC);
+                ctx.symbols
+                    .get_or_intern(&format!("resource/{MANGA_COVER_RSRC}"));
+                ctx.symbols.get_or_intern(MANGA_COVER_THUMB);
+                ctx.symbols
+                    .get_or_intern(&format!("resource/{MANGA_COVER_THUMB}"));
+                let (thumb, tw, th) = make_cover_thumbnail(&raw).unwrap_or((Vec::new(), 0, 0));
+                Some(MangaEnc {
+                    img: cover_jpeg_for_kfx(&raw).unwrap_or(raw.clone()),
+                    w,
+                    h,
+                    thumb,
+                    tw,
+                    th,
+                })
             })
-        });
+    };
 
     // The cover resource a fixed-layout book names in its `$258 metadata`:
-    // `MANGA_COVER_RSRC` for a cover the spine never shows, page 0's `e0`.
-    let cover_resource_sym = standalone_cover
-        .is_some()
-        .then(|| ctx.symbols.get_or_intern(MANGA_COVER_RSRC));
+    // `MANGA_COVER_RSRC` for a standalone cover, or page 0's `e0`.
+    let cover_resource_sym = if standalone_cover.is_some() {
+        Some(ctx.symbols.get_or_intern(MANGA_COVER_RSRC))
+    } else if cover_is_page0 {
+        Some(ctx.symbols.get_or_intern("e0"))
+    } else {
+        None
+    };
 
     // Shared image styles (the reference KFX's `sJ` inner-container fill and
     // `sG` page-box image placement), interned once up front.
@@ -280,7 +317,7 @@ pub(super) fn image_fxl_to_kfx(
     let sg_sym = ctx.symbols.get_or_intern("sG");
 
     // ---- Group pages into units, allocate section / story / EIDs ----
-    let groups = manga_page_groups(&origin, portrait_canvas);
+    let groups = manga_page_groups(&origin, portrait_canvas, turns_rtl);
 
     // Emitted page index → its image EID (nav targets) and spine ChapterId → page
     // index (TOC target resolution), filled as units are built.
@@ -598,6 +635,7 @@ pub(super) fn image_fxl_to_kfx(
 fn manga_page_groups(
     origin: &[(usize, Option<crate::model::PageSpread>)],
     portrait_canvas: bool,
+    turns_rtl: bool,
 ) -> Vec<Vec<usize>> {
     use crate::model::PageSpread;
     let n = origin.len();
@@ -612,7 +650,8 @@ fn manga_page_groups(
     let mut i = 1;
     while i < n {
         let pairs = match (origin[i].1, origin.get(i + 1).and_then(|o| o.1)) {
-            (Some(PageSpread::Left), Some(PageSpread::Right)) => true,
+            (Some(PageSpread::Right), Some(PageSpread::Left)) if turns_rtl => true,
+            (Some(PageSpread::Left), Some(PageSpread::Right)) if !turns_rtl => true,
             (Some(_), _) => false,
             (None, Some(_)) => false,
             (None, _) => i + 1 < n,
@@ -662,7 +701,7 @@ fn is_facing_spread_image(
 fn split_spread_image(
     raw: &[u8],
     mode: crate::jxr::ColorMode,
-    direction: KfxSymbol,
+    turns_rtl: bool,
 ) -> Option<(MangaEnc, MangaEnc)> {
     let img = ::image::load_from_memory(raw).ok()?;
     let (w, h) = (img.width(), img.height());
@@ -673,8 +712,13 @@ fn split_spread_image(
     let build = |x: u32, cw: u32| -> Option<MangaEnc> {
         let half = img.crop_imm(x, 0, cw, h);
         let (thumb, tw, th) = manga_thumbnail_of(&half, mode).unwrap_or((Vec::new(), 0, 0));
+        let encoded = if mode == crate::jxr::ColorMode::Color {
+            crate::image::jpeg::encode_as_jpeg(&half).or_else(|| encode_dynimg_jxr(&half, mode))?
+        } else {
+            encode_dynimg_jxr(&half, mode)?
+        };
         Some(MangaEnc {
-            img: encode_dynimg_jxr(&half, mode)?,
+            img: encoded,
             w: cw,
             h,
             thumb,
@@ -684,7 +728,7 @@ fn split_spread_image(
     };
     let left = build(0, mid)?;
     let right = build(mid, w - mid)?;
-    Some(if direction == KfxSymbol::Rtl {
+    Some(if turns_rtl {
         (right, left)
     } else {
         (left, right)
@@ -714,7 +758,11 @@ fn manga_thumbnail_of(
 ) -> Option<(Vec<u8>, u32, u32)> {
     let thumb = img.thumbnail(MANGA_THUMB_W, MANGA_THUMB_H);
     let (tw, th) = (thumb.width(), thumb.height());
-    let bytes = encode_dynimg_jxr(&thumb, mode)?;
+    let bytes = if mode == crate::jxr::ColorMode::Color {
+        crate::image::jpeg::encode_as_jpeg(&thumb).or_else(|| encode_dynimg_jxr(&thumb, mode))?
+    } else {
+        encode_dynimg_jxr(&thumb, mode)?
+    };
     Some((bytes, tw, th))
 }
 
@@ -1578,7 +1626,7 @@ mod manga_fxl_tests {
     /// order — the facing order the device reads.
     #[test]
     fn page_groups_cover_solo_then_pairs_with_odd_tail() {
-        let g = |n: usize| manga_page_groups(&undeclared(n), true);
+        let g = |n: usize| manga_page_groups(&undeclared(n), true, false);
         assert!(g(0).is_empty());
         assert_eq!(g(1), vec![vec![0]]);
         assert_eq!(g(2), vec![vec![0], vec![1]]);
@@ -1590,12 +1638,13 @@ mod manga_fxl_tests {
     }
 
     /// A source that states each page's side pairs on that statement, not on
-    /// position: a left page opens a facing pair and the right page closes it,
-    /// and a page whose partner is missing stands alone.
+    /// position: in LTR a left page opens a facing pair and the right page
+    /// closes it; in RTL a right page opens the pair and the left page closes
+    /// it. A page whose partner is missing stands alone.
     #[test]
     fn page_groups_follow_the_declared_spread_sides() {
         use crate::model::PageSpread::{Left, Right};
-        let pages = [
+        let ltr_pages = [
             (0, Some(Right)),
             (1, Some(Left)),
             (2, Some(Right)),
@@ -1604,7 +1653,20 @@ mod manga_fxl_tests {
             (5, Some(Right)),
         ];
         assert_eq!(
-            manga_page_groups(&pages, true),
+            manga_page_groups(&ltr_pages, true, false),
+            vec![vec![0], vec![1, 2], vec![3], vec![4, 5]]
+        );
+
+        let rtl_pages = [
+            (0, Some(Left)),
+            (1, Some(Right)),
+            (2, Some(Left)),
+            (3, Some(Right)),
+            (4, Some(Right)),
+            (5, Some(Left)),
+        ];
+        assert_eq!(
+            manga_page_groups(&rtl_pages, true, true),
             vec![vec![0], vec![1, 2], vec![3], vec![4, 5]]
         );
     }
@@ -1613,7 +1675,7 @@ mod manga_fxl_tests {
     #[test]
     fn a_landscape_canvas_pairs_nothing() {
         assert_eq!(
-            manga_page_groups(&undeclared(4), false),
+            manga_page_groups(&undeclared(4), false, false),
             vec![vec![0], vec![1], vec![2], vec![3]]
         );
     }
