@@ -15,24 +15,18 @@ pub struct TextDecorationValue {
 }
 
 pub(crate) fn parse_color(input: &mut Parser<'_, '_>) -> Option<Color> {
-    // Try named colors first. CSS idents are ASCII-case-insensitive, so we
-    // lowercase before matching to catch `currentColor`, `Red`, etc.
+    // Try named colors first: every CSS named colour (`steelblue`, `olive`…),
+    // matched ASCII-case-insensitively as CSS idents are.
     if let Ok(token) = input.try_parse(|i| i.expect_ident_cloned()) {
         let lower = token.as_ref().to_ascii_lowercase();
         let color = match lower.as_str() {
-            "black" => Color::BLACK,
-            "white" => Color::WHITE,
-            "red" => Color::rgb(255, 0, 0),
-            "green" => Color::rgb(0, 128, 0),
-            "blue" => Color::rgb(0, 0, 255),
-            "yellow" => Color::rgb(255, 255, 0),
-            "cyan" => Color::rgb(0, 255, 255),
-            "magenta" => Color::rgb(255, 0, 255),
-            "gray" | "grey" => Color::rgb(128, 128, 128),
             "transparent" => Color::TRANSPARENT,
             // `currentColor` means "the current `color` property value."
             "currentcolor" => Color::BLACK,
-            _ => return None,
+            name => {
+                let (r, g, b) = cssparser::color::parse_named_color(name).ok()?;
+                Color::rgb(r, g, b)
+            }
         };
         return Some(color);
     }

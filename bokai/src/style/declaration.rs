@@ -574,6 +574,22 @@ mod tests {
         assert_eq!(margin("0pt"), Length::Px(0.0));
     }
 
+    /// Every CSS named colour reads, not only the basic sixteen: publishers
+    /// write `steelblue` and `olive` as readily as `red`.
+    #[test]
+    fn named_colors_read_in_full() {
+        let color = |v: &str| match parse_decl("color", v).as_slice() {
+            [Declaration::Color(c)] => *c,
+            other => panic!("{v}: {other:?}"),
+        };
+        assert_eq!(color("steelblue"), Color::rgb(70, 130, 180));
+        assert_eq!(color("Olive"), Color::rgb(128, 128, 0));
+        assert_eq!(color("rebeccapurple"), Color::rgb(102, 51, 153));
+        assert_eq!(color("green"), Color::rgb(0, 128, 0));
+        assert_eq!(color("transparent"), Color::TRANSPARENT);
+        assert!(parse_decl("color", "notacolor").is_empty());
+    }
+
     #[test]
     fn parse_inline_decl_round_trip() {
         let decl = parse_inline_decl(" width: 100% ; ; text-align: center ");
