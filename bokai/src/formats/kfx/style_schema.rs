@@ -1772,6 +1772,15 @@ fn background_size_axis(ir_style: &ir_style::ComputedStyle, vertical: bool) -> O
 /// Extract a CSS string from an IR `ComputedStyle` field, `None` at the
 /// field's default. `IrField::WritingMode` compares against
 /// `doc_writing_mode` in place of the CSS-spec default.
+fn is_opaque_black(c: ir_style::Color) -> bool {
+    (c.r, c.g, c.b, c.a) == (0, 0, 0, 255)
+}
+
+fn border_colour_css(c: Option<ir_style::Color>) -> Option<String> {
+    c.filter(|c| !is_opaque_black(*c))
+        .map(|c| c.to_css_string())
+}
+
 pub fn extract_ir_field(
     ir_style: &ir_style::ComputedStyle,
     field: IrField,
@@ -1919,11 +1928,17 @@ pub fn extract_ir_field_with_parent(
                 None
             }
         }
+        // Opaque black over an unset or black inherited colour is the reader's
+        // own text colour: Kindle Previewer writes none, leaving night mode free
+        // to invert it. Black inside a coloured parent still resets it.
         IrField::Color => {
-            if ir_style.color != parent.color {
-                ir_style.color.map(|c| c.to_css_string())
-            } else {
+            if ir_style.color == parent.color
+                || (ir_style.color.is_some_and(is_opaque_black)
+                    && parent.color.is_none_or(is_opaque_black))
+            {
                 None
+            } else {
+                ir_style.color.map(|c| c.to_css_string())
             }
         }
         IrField::BackgroundColor => ir_style
@@ -2173,10 +2188,12 @@ pub fn extract_ir_field_with_parent(
                 None
             }
         }
-        IrField::BorderColorTop => ir_style.border_color_top.map(|c| c.to_css_string()),
-        IrField::BorderColorRight => ir_style.border_color_right.map(|c| c.to_css_string()),
-        IrField::BorderColorBottom => ir_style.border_color_bottom.map(|c| c.to_css_string()),
-        IrField::BorderColorLeft => ir_style.border_color_left.map(|c| c.to_css_string()),
+        // A black border is KFX's default stroke: Kindle Previewer writes no
+        // colour for it, whatever the text colour.
+        IrField::BorderColorTop => border_colour_css(ir_style.border_color_top),
+        IrField::BorderColorRight => border_colour_css(ir_style.border_color_right),
+        IrField::BorderColorBottom => border_colour_css(ir_style.border_color_bottom),
+        IrField::BorderColorLeft => border_colour_css(ir_style.border_color_left),
         IrField::BorderRadiusTopLeft => {
             if ir_style.border_radius_top_left != default.border_radius_top_left {
                 Some(ir_style.border_radius_top_left.to_css_string())
@@ -3214,6 +3231,26 @@ mod tests {
         assert_eq!(
             extract_ir_field(&styled, IrField::Color, ir_style::WritingMode::default()),
             Some("#ff0000".to_string())
+        );
+    }
+
+    /// Black text over the reader's default colour, and any black border,
+    /// write no colour; black inside a red parent still resets it.
+    #[test]
+    fn black_is_the_default_text_and_border_colour() {
+        use crate::style::{Color, ComputedStyle};
+        let wm = ir_style::WritingMode::default();
+        let mut black = ComputedStyle::default();
+        black.color = Some(Color::rgb(0, 0, 0));
+        black.border_color_top = Some(Color::rgb(0, 0, 0));
+        assert_eq!(extract_ir_field(&black, IrField::Color, wm), None);
+        assert_eq!(extract_ir_field(&black, IrField::BorderColorTop, wm), None);
+
+        let mut red = ComputedStyle::default();
+        red.color = Some(Color::rgb(255, 0, 0));
+        assert_eq!(
+            extract_ir_field_with_parent(&black, &red, IrField::Color, wm),
+            Some("#000000".to_string())
         );
     }
 
