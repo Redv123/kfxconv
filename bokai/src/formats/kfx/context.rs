@@ -1118,6 +1118,7 @@ impl ExportContext {
         } else {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
+        merge_uniform_borders(&mut kfx_style);
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
@@ -1747,6 +1748,52 @@ fn resolve_logical_alignment(
 
 /// Complete a tate-chu-yoko (縦中横) style: `text_combine: all` takes
 /// `writing_mode: horizontal_tb`, `character_width: auto` and no `language`.
+/// Collapse each border field the four sides state alike into its one-field
+/// form (`border_style`, `border_weight`, `border_color`), as Kindle
+/// Previewer writes them; fields the sides state differently stay per side.
+fn merge_uniform_borders(kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle) {
+    use KfxSymbol as S;
+    for (all, sides) in [
+        (
+            S::BorderStyle,
+            [
+                S::BorderStyleTop,
+                S::BorderStyleRight,
+                S::BorderStyleBottom,
+                S::BorderStyleLeft,
+            ],
+        ),
+        (
+            S::BorderWeight,
+            [
+                S::BorderWeightTop,
+                S::BorderWeightRight,
+                S::BorderWeightBottom,
+                S::BorderWeightLeft,
+            ],
+        ),
+        (
+            S::BorderColor,
+            [
+                S::BorderColorTop,
+                S::BorderColorRight,
+                S::BorderColorBottom,
+                S::BorderColorLeft,
+            ],
+        ),
+    ] {
+        let Some(first) = kfx_style.get(sides[0]).cloned() else {
+            continue;
+        };
+        if sides[1..].iter().all(|s| kfx_style.get(*s) == Some(&first)) {
+            for s in sides {
+                kfx_style.unset(s);
+            }
+            kfx_style.set(all, first);
+        }
+    }
+}
+
 fn finalize_tatechuyoko(kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle) {
     use crate::formats::kfx::style_schema::KfxValue;
     if matches!(
@@ -1842,6 +1889,40 @@ impl Default for ExportContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sides stating a border field alike merge into its one-field form;
+    /// sides that differ stay per side.
+    #[test]
+    fn uniform_border_sides_merge_into_one_field() {
+        use crate::formats::kfx::style_schema::KfxValue;
+        let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
+        let solid = KfxValue::Symbol(KfxSymbol::Solid);
+        let thin = KfxValue::Dimensioned {
+            value: 0.45,
+            unit: KfxSymbol::Pt,
+        };
+        let thick = KfxValue::Dimensioned {
+            value: 0.9,
+            unit: KfxSymbol::Pt,
+        };
+        for s in [
+            KfxSymbol::BorderStyleTop,
+            KfxSymbol::BorderStyleRight,
+            KfxSymbol::BorderStyleBottom,
+            KfxSymbol::BorderStyleLeft,
+        ] {
+            style.set(s, solid.clone());
+        }
+        style.set(KfxSymbol::BorderWeightTop, thin.clone());
+        style.set(KfxSymbol::BorderWeightRight, thin.clone());
+        style.set(KfxSymbol::BorderWeightBottom, thin.clone());
+        style.set(KfxSymbol::BorderWeightLeft, thick.clone());
+        merge_uniform_borders(&mut style);
+        assert_eq!(style.get(KfxSymbol::BorderStyle), Some(&solid));
+        assert_eq!(style.get(KfxSymbol::BorderStyleTop), None);
+        assert_eq!(style.get(KfxSymbol::BorderWeight), None);
+        assert_eq!(style.get(KfxSymbol::BorderWeightLeft), Some(&thick));
+    }
 
     #[test]
     fn test_symbol_table_shared_symbols() {

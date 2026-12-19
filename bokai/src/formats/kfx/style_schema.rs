@@ -3029,7 +3029,43 @@ pub fn import_kfx_style(
         ..ir_style::ComputedStyle::default()
     };
 
-    for (kfx_symbol, kfx_value) in props {
+    // `border_style` / `border_weight` / `border_color` state all four sides.
+    let expanded: Vec<(u64, IonValue)> = props
+        .iter()
+        .flat_map(|(sym, value)| {
+            use KfxSymbol as S;
+            let sides = match *sym {
+                s if s == S::BorderStyle as u64 => Some([
+                    S::BorderStyleTop,
+                    S::BorderStyleRight,
+                    S::BorderStyleBottom,
+                    S::BorderStyleLeft,
+                ]),
+                s if s == S::BorderWeight as u64 => Some([
+                    S::BorderWeightTop,
+                    S::BorderWeightRight,
+                    S::BorderWeightBottom,
+                    S::BorderWeightLeft,
+                ]),
+                s if s == S::BorderColor as u64 => Some([
+                    S::BorderColorTop,
+                    S::BorderColorRight,
+                    S::BorderColorBottom,
+                    S::BorderColorLeft,
+                ]),
+                _ => None,
+            };
+            match sides {
+                Some(sides) => sides
+                    .iter()
+                    .map(|s| (*s as u64, value.clone()))
+                    .collect::<Vec<_>>(),
+                None => vec![(*sym, value.clone())],
+            }
+        })
+        .collect();
+
+    for (kfx_symbol, kfx_value) in &expanded {
         // Every rule backed by the KFX symbol applies, in schema order.
         for rule in schema.get_all_by_kfx_symbol(*kfx_symbol) {
             if let Some(css_value) = rule.transform.inverse(kfx_value)
@@ -3747,6 +3783,36 @@ mod tests {
         assert_eq!(
             rule.transform.inverse(&kfx_value),
             Some("rgba(255,0,0,0.502)".to_string())
+        );
+    }
+
+    /// `border_style` / `border_weight` import onto all four sides.
+    #[test]
+    fn a_one_field_border_imports_onto_every_side() {
+        let schema = StyleSchema::standard();
+        let props = vec![
+            (
+                KfxSymbol::BorderStyle as u64,
+                IonValue::Symbol(KfxSymbol::Solid as u64),
+            ),
+            (
+                KfxSymbol::BorderWeight as u64,
+                IonValue::Struct(vec![
+                    (KfxSymbol::Value as u64, IonValue::Float(0.45)),
+                    (
+                        KfxSymbol::Unit as u64,
+                        IonValue::Symbol(KfxSymbol::Pt as u64),
+                    ),
+                ]),
+            ),
+        ];
+        let s = import_kfx_style(schema, &props, ir_style::WritingMode::default());
+        assert_eq!(s.border_style_top, ir_style::BorderStyle::Solid);
+        assert_eq!(s.border_style_left, ir_style::BorderStyle::Solid);
+        assert_eq!(s.border_width_bottom, s.border_width_right);
+        assert_ne!(
+            s.border_width_bottom,
+            ir_style::ComputedStyle::default().border_width_bottom
         );
     }
 
