@@ -32,6 +32,9 @@ pub struct MarginAdjust {
     /// A spacer paragraph whose lines moved to the next block's margin: the
     /// export writes nothing for it.
     pub dropped: bool,
+    /// Horizontal text: where the node sits across the page, for its
+    /// inline-axis lengths in percent.
+    pub inline: InlineBox,
 }
 
 impl MarginAdjust {
@@ -40,7 +43,20 @@ impl MarginAdjust {
             && self.end_abs_em.is_none()
             && self.start_extra_lh == 0.0
             && !self.dropped
+            && self.inline == InlineBox::default()
     }
+}
+
+/// Where a block of horizontal text sits across the page, which Kindle
+/// Previewer's percentages of a margin and an indent depend on.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InlineBox {
+    /// The share of the page width the block's ancestors take up with their
+    /// exported side margins and padding: its percentages are of what is left.
+    pub inset: f32,
+    /// An ancestor, the body's own included, indents the left edge: an
+    /// indent then counts in percent like the margin it lines up with.
+    pub left_inset: bool,
 }
 
 /// The block-start space one blank line of a spacer paragraph of `style`
@@ -105,8 +121,48 @@ pub fn compute_margin_collapse(
         done: HashSet::new(),
     };
     c.process_container(chapter.root());
+    if doc_wm == WritingMode::HorizontalTb {
+        let root = chapter.root();
+        let left = chapter
+            .node(root)
+            .and_then(|n| chapter.styles.get(n.style))
+            .is_some_and(|s| has_left_inset(s));
+        c.place_inline(
+            root,
+            InlineBox {
+                inset: 0.0,
+                left_inset: left,
+            },
+        );
+    }
     c.map.retain(|_, adj| !adj.is_identity());
     c.map
+}
+
+/// A side margin or padding in root-em, as Kindle Previewer counts it toward
+/// a percentage of the page: px as 0.45pt, 12pt to the em; `None` for a
+/// percentage or `auto`.
+fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
+    match len {
+        Length::Em(x) => Some(x * abs_font),
+        Length::Rem(x) => Some(x),
+        Length::Pt(x) => Some(x / 12.0),
+        Length::Px(x) => Some(x * 0.45 / 12.0),
+        _ => None,
+    }
+}
+
+fn is_nonzero(len: Length) -> bool {
+    match len {
+        Length::Auto => false,
+        Length::Px(x) | Length::Pt(x) | Length::Em(x) | Length::Rem(x) | Length::Percent(x) => {
+            x != 0.0
+        }
+    }
+}
+
+fn has_left_inset(style: &ComputedStyle) -> bool {
+    is_nonzero(style.margin_left) || is_nonzero(style.padding_left)
 }
 
 /// Resolve a style's `font_size` into a multiple of the 16px root default.
@@ -508,6 +564,65 @@ impl<'a> Collapser<'a> {
             }
         }
         self.assign(carrier.0, carrier.1, value);
+    }
+
+    /// Record where each block below `id` sits across the page, given where
+    /// `id`'s own content box does. A table's cells take their widths from
+    /// its columns, so nothing passes into one.
+    fn place_inline(&mut self, id: NodeId, inner: InlineBox) {
+        let kids: Vec<NodeId> = self.chapter.children(id).collect();
+        for child in kids {
+            let Some(node) = self.chapter.node(child) else {
+                continue;
+            };
+            let Some(style) = self.chapter.styles.get(node.style) else {
+                continue;
+            };
+            if style.display == Display::Inline
+                || matches!(
+                    node.role,
+                    Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+                )
+            {
+                continue;
+            }
+            if inner != InlineBox::default() {
+                self.map.entry(child).or_default().inline = inner;
+            }
+            if matches!(node.role, Role::Table | Role::Image | Role::Rule) {
+                continue;
+            }
+            // A list's start-edge indent is not exported.
+            let is_list = matches!(node.role, Role::UnorderedList | Role::OrderedList);
+            let abs = font_size_abs_em(style);
+            let width = 1.0 - inner.inset;
+            let mut inset = inner.inset;
+            let mut left = inner.left_inset;
+            for (len, start) in [
+                (style.margin_left, true),
+                (style.padding_left, true),
+                (style.margin_right, false),
+                (style.padding_right, false),
+            ] {
+                if start && is_list {
+                    continue;
+                }
+                let share = match len {
+                    Length::Percent(p) => width * p / 100.0,
+                    other => inline_length_root_em(other, abs).map_or(0.0, |em| em / 32.0),
+                };
+                inset += share;
+                left |= start && share != 0.0;
+            }
+            let inset = inset.clamp(0.0, 0.9);
+            self.place_inline(
+                child,
+                InlineBox {
+                    inset,
+                    left_inset: left,
+                },
+            );
+        }
     }
 
     fn process_container(&mut self, id: NodeId) {

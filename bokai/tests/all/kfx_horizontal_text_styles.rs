@@ -480,3 +480,98 @@ fn a_footnote_is_a_footnote_only_through_a_noteref() {
         (Some("footnote".into()), Some("footer".into()))
     );
 }
+
+impl Exported {
+    /// The dimensioned `field` of the style named `style_name`, as
+    /// `(value, unit)`.
+    fn length(&self, style_name: &str, field_name: &str) -> Option<(f64, String)> {
+        for e in self.pkg.entities() {
+            if self.pkg.symbols().resolve(e.type_id() as u64) != "style" {
+                continue;
+            }
+            let v = e.parse_ion().expect("ion");
+            let v = v.unwrap_annotated();
+            if field(&self.pkg, v, "style_name")
+                .map(|n| sym(&self.pkg, n))
+                .as_deref()
+                != Some(style_name)
+            {
+                continue;
+            }
+            let len = field(&self.pkg, v, field_name)?;
+            let value = match field(&self.pkg, len, "value")?.unwrap_annotated() {
+                IonValue::Decimal(s) => s.parse().ok()?,
+                IonValue::Float(f) => *f,
+                IonValue::Int(i) => *i as f64,
+                _ => return None,
+            };
+            let unit = sym(&self.pkg, field(&self.pkg, len, "unit")?);
+            return Some((value, unit));
+        }
+        None
+    }
+}
+
+/// Horizontal margins are a percentage of a 384pt page, as Kindle Previewer
+/// writes them, so a quotation keeps its measure at a larger font: 1em of a
+/// 16px font is 3.125%, at 1.5em 4.688%, 12pt 3.125%, 16px (7.2pt) 1.875%.
+/// An indent beside a margin, or a negative one, follows into percent; a
+/// positive indent alone stays in em.
+#[test]
+fn horizontal_margins_are_a_percentage_of_the_page() {
+    let css = ".a { margin-left: 2em; margin-right: 1em; }\n\
+               .b { font-size: 1.5em; margin-left: 1em; }\n\
+               .c { margin-left: 12pt; margin-right: 16px; }\n\
+               .d { margin-left: 1em; text-indent: -1em; }\n\
+               .e { text-indent: 2em; }\n\
+               .f { text-indent: 16px; }\n\
+               .g { margin-left: 0.3em; text-indent: 2em; }\n";
+    let body = r#"<p class="a">甲</p><p class="b">乙</p><p class="c">丙</p><p class="d">丁</p><p class="e">戊</p><p class="f">己</p><p class="g">庚</p><p>正文正文正文正文正文正文正文正文</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    let pct = |v: f64| Some((v, "percent".to_string()));
+    let em = |v: f64| Some((v, "em".to_string()));
+    assert_eq!(ex.length("a", "margin_left"), pct(6.25));
+    assert_eq!(ex.length("a", "margin_right"), pct(3.125));
+    assert_eq!(ex.length("b", "margin_left"), pct(4.688));
+    assert_eq!(ex.length("c", "margin_left"), pct(3.125));
+    assert_eq!(ex.length("c", "margin_right"), pct(1.875));
+    assert_eq!(ex.length("d", "margin_left"), pct(3.125));
+    assert_eq!(ex.length("d", "text_indent"), pct(-3.125));
+    assert_eq!(ex.length("e", "text_indent"), em(2.0));
+    assert_eq!(ex.length("f", "text_indent"), em(0.6));
+    assert_eq!(ex.length("g", "margin_left"), pct(0.938));
+    assert_eq!(ex.length("g", "text_indent"), pct(6.25));
+}
+
+/// An indent counts in percent under an ancestor's left margin too, the
+/// body's included, and a percentage is of the containing block: inside a
+/// wrapper padded 1em, 2em is 6.25% of the page but 6.452% of the wrapper,
+/// as Kindle Previewer writes it for a wrapper it keeps.
+#[test]
+fn an_indent_under_an_indented_ancestor_is_a_percentage_of_its_container() {
+    let css = "body { margin-left: 1em; }\np { text-indent: 2em; }\n";
+    let body = r#"<p class="plain">甲</p><p>正文正文正文正文正文正文正文正文</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    assert_eq!(
+        ex.length("plain", "text_indent"),
+        Some((6.25, "percent".to_string()))
+    );
+
+    let css =
+        "p { text-indent: 2em; }\n.pad { padding-left: 1em; }\n.right { margin-right: 2em; }\n";
+    let body = r#"<div class="pad"><p class="inner">乙</p></div><div class="right"><p class="beside">丙</p></div><p>正文正文正文正文正文正文正文正文</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    assert_eq!(
+        ex.length("pad", "padding_left"),
+        Some((3.125, "percent".to_string()))
+    );
+    assert_eq!(
+        ex.length("inner", "text_indent"),
+        Some((6.452, "percent".to_string()))
+    );
+    // A right margin alone leaves the first line's start where it was.
+    assert_eq!(
+        ex.length("beside", "text_indent"),
+        Some((2.0, "em".to_string()))
+    );
+}

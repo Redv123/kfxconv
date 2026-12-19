@@ -610,10 +610,11 @@ pub struct ExportContext {
     pub style_registry: StyleRegistry,
 
     /// Memo for the `register_style_id` family, keyed by `(StyleId, parent
-    /// StyleId, class hint, is_link)`. Cleared per chapter: a StyleId names one
-    /// chapter's `StylePool`.
+    /// StyleId, class hint, is_link, inline box)`, the box as its inset's bits
+    /// and left flag. Cleared per chapter: a StyleId names one chapter's
+    /// `StylePool`.
     ir_style_memo: HashMap<
-        (StyleId, StyleId, Option<String>, bool),
+        (StyleId, StyleId, Option<String>, bool, (u32, bool)),
         crate::formats::kfx::style_registry::ComputedStyle,
     >,
 
@@ -1089,7 +1090,7 @@ impl ExportContext {
         &self,
         ir_style: &crate::style::ComputedStyle,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
-        self.build_ir_style_inner(ir_style, None, false)
+        self.build_ir_style_inner(ir_style, None, false, Default::default())
     }
 
     fn build_ir_style_inner(
@@ -1097,6 +1098,7 @@ impl ExportContext {
         ir_style: &crate::style::ComputedStyle,
         parent: Option<&crate::style::ComputedStyle>,
         is_link: bool,
+        inline: crate::formats::kfx::collapse::InlineBox,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
         use crate::formats::kfx::style_schema::KfxValue;
         let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
@@ -1134,11 +1136,9 @@ impl ExportContext {
         self.scale_font_size(&mut kfx_style, &ir_style, parent_prepared.as_deref());
         line_height_to_lh(&mut kfx_style, &ir_style);
         if ir_style.display != crate::style::Display::Inline {
-            block_axis_box_to_lh(
-                &mut kfx_style,
-                &ir_style,
-                self.rendered_writing_mode(ir_style.writing_mode),
-            );
+            let wm = self.rendered_writing_mode(ir_style.writing_mode);
+            block_axis_box_to_lh(&mut kfx_style, &ir_style, wm);
+            inline_axis_box_to_percent(&mut kfx_style, &ir_style, wm, inline);
         }
         // Text combines only in a vertical line: the line the run sits in
         // is its parent's, since a tate-chu-yoko run often declares
@@ -1231,7 +1231,7 @@ impl ExportContext {
         &self,
         ir_style: &crate::style::ComputedStyle,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
-        self.build_ir_style_inner(ir_style, None, true)
+        self.build_ir_style_inner(ir_style, None, true, Default::default())
     }
 
     /// Look up or build the memoized base KFX style for `(style_id, parent_id)`.
@@ -1243,6 +1243,27 @@ impl ExportContext {
         class_hint: Option<&str>,
         is_link: bool,
     ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
+        self.build_memoized_ir_style_in(
+            style_id,
+            parent_id,
+            style_pool,
+            class_hint,
+            is_link,
+            Default::default(),
+        )
+    }
+
+    /// [`Self::build_memoized_ir_style`] for a block placed at `inline`
+    /// across the page.
+    fn build_memoized_ir_style_in(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+        class_hint: Option<&str>,
+        is_link: bool,
+        inline: crate::formats::kfx::collapse::InlineBox,
+    ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
         // An unstyled block still states its size when the book's dominant
         // size is not the reader's 1rem (see `scale_font_size`).
         if style_id == StyleId::DEFAULT
@@ -1252,7 +1273,13 @@ impl ExportContext {
         {
             return None;
         }
-        let key = (style_id, parent_id, class_hint.map(str::to_string), is_link);
+        let key = (
+            style_id,
+            parent_id,
+            class_hint.map(str::to_string),
+            is_link,
+            (inline.inset.to_bits(), inline.left_inset),
+        );
         if let Some(cached) = self.ir_style_memo.get(&key) {
             return Some(cached.clone());
         }
@@ -1265,7 +1292,7 @@ impl ExportContext {
         let parent = (parent_id != StyleId::DEFAULT)
             .then(|| style_pool.get(parent_id))
             .flatten();
-        let built = self.build_ir_style_inner(ir_style, parent, is_link);
+        let built = self.build_ir_style_inner(ir_style, parent, is_link, inline);
         self.ir_style_memo.insert(key, built.clone());
         Some(built)
     }
@@ -1367,7 +1394,14 @@ impl ExportContext {
             return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
         }
         let mut kfx_style = self
-            .build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, false)
+            .build_memoized_ir_style_in(
+                style_id,
+                parent_id,
+                style_pool,
+                class_hint,
+                false,
+                adjust.inline,
+            )
             .unwrap_or_default();
         let wm = style_pool
             .get(style_id)
@@ -1418,8 +1452,7 @@ impl ExportContext {
         match strip {
             RoleStrip::None => {}
             RoleStrip::ListIndent => match wm {
-                crate::style::WritingMode::VerticalRl
-                | crate::style::WritingMode::VerticalLr => {
+                crate::style::WritingMode::VerticalRl | crate::style::WritingMode::VerticalLr => {
                     kfx_style.unset(KfxSymbol::MarginTop);
                     kfx_style.unset(KfxSymbol::PaddingTop);
                 }
@@ -1850,6 +1883,81 @@ fn block_axis_box_to_lh(
             },
         );
     }
+}
+
+/// Write horizontal text's inline-axis margins, padding and indent as Kindle
+/// Previewer does: as a percentage of a 384pt (32em at 16px) page, so a
+/// quotation block keeps its width when the reader enlarges the font. A
+/// length counts in points first: own em against the CSS font size, rem as
+/// 12pt, px as 0.45pt. The percentage is of the containing block, what
+/// `inline.inset` leaves of the page, and keeps three decimals, a half
+/// rounded up.
+///
+/// `text_indent` takes the same percentage beside a left margin or padding,
+/// its own or an ancestor's (the body's too), where the two must cancel on
+/// the first line, and always when negative: a hanging indent hangs against
+/// some margin. A positive indent with no margin stays in own em, as
+/// Previewer writes it.
+fn inline_axis_box_to_percent(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    ir_style: &crate::style::ComputedStyle,
+    wm: crate::style::WritingMode,
+    inline: crate::formats::kfx::collapse::InlineBox,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    if wm != crate::style::WritingMode::HorizontalTb {
+        return;
+    }
+    let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
+    // The containing block's share of the page.
+    let width = 1.0 - inline.inset as f64;
+    // A length in root-em (12pt), or `None` for a unit it does not take.
+    let root_em = |value: f64, unit: KfxSymbol, percent_of_container: bool| match unit {
+        KfxSymbol::Em => Some(value * abs),
+        KfxSymbol::Rem => Some(value),
+        KfxSymbol::Pt => Some(value / 12.0),
+        KfxSymbol::Px => Some(value / 16.0),
+        KfxSymbol::Percent if percent_of_container => Some(value * 0.32 * width),
+        _ => None,
+    };
+    let percent = |root_em: f64| KfxValue::Dimensioned {
+        value: (root_em * 3125.0 / width + 0.5 + 1e-7).floor() / 1000.0,
+        unit: KfxSymbol::Percent,
+    };
+    for sym in [
+        KfxSymbol::MarginLeft,
+        KfxSymbol::MarginRight,
+        KfxSymbol::PaddingLeft,
+        KfxSymbol::PaddingRight,
+    ] {
+        if let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(sym).cloned()
+            && let Some(r) = root_em(value, unit, false)
+        {
+            kfx_style.set(sym, percent(r));
+        }
+    }
+    let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(KfxSymbol::TextIndent).cloned()
+    else {
+        return;
+    };
+    let Some(indent) = root_em(value, unit, true) else {
+        return;
+    };
+    let has_margin = inline.left_inset
+        || [KfxSymbol::MarginLeft, KfxSymbol::PaddingLeft]
+        .into_iter()
+        .any(|sym| {
+            matches!(kfx_style.get(sym), Some(KfxValue::Dimensioned { value, .. }) if *value != 0.0)
+        });
+    let indent = if has_margin || indent < 0.0 {
+        percent(indent)
+    } else {
+        KfxValue::Dimensioned {
+            value: (indent / abs * 1e5).round() / 1e5,
+            unit: KfxSymbol::Em,
+        }
+    };
+    kfx_style.set(KfxSymbol::TextIndent, indent);
 }
 
 fn add_lh_to_margin(
