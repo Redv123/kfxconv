@@ -1,6 +1,6 @@
 //! Per-chapter reader metadata, derived from the IR rather than re-scanned.
 
-mod common;
+use crate::common;
 
 use bokai::Book;
 use bokai::model::Format;

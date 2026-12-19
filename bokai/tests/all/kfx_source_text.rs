@@ -1,6 +1,6 @@
 //! The base text a KFX stores per element, read through the public API.
 
-mod common;
+use crate::common;
 
 use bokai::Book;
 use bokai::model::Format;

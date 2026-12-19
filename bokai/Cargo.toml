@@ -170,20 +170,6 @@ name = "kfx-compare"
 path = "src/bin/kfx-compare.rs"
 required-features = ["bin", "nbk"]
 
-# Integration tests that exercise an optional capability, each gated on its
-# feature.
-[[test]]
-name = "azw3_epub_export"
-required-features = ["validate"]
+# Every integration test links into one binary, `tests/all`; a test that
+# exercises an optional capability is gated on its feature there.
 
-[[test]]
-name = "epub_spine_reorder"
-required-features = ["validate"]
-
-[[test]]
-name = "validate_source_kfx"
-required-features = ["validate"]
-
-[[test]]
-name = "kfx_pdf_pages"
-required-features = ["pdf"]

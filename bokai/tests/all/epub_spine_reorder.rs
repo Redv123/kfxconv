@@ -1,6 +1,6 @@
 //! Repairing a spine that contradicts the book's own navigation.
 
-mod misordered_epub;
+use crate::misordered_epub;
 
 use bokai::formats::epub::spine_repair::{
     Misordering, current_spine, declared_spine_misordering, propose_spine, repair_spine, set_spine,

@@ -1,6 +1,6 @@
 //! Source element ids carried on IR nodes, per chapter.
 
-mod common;
+use crate::common;
 
 use bokai::Book;
 use bokai::model::Format;

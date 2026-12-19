@@ -29,6 +29,18 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+# Local iteration: tests and probe builds. Optimised enough that the suite
+# runs fast, without release's thin LTO and single codegen unit, which make
+# every test binary a slow serial link.
+#
+#   cargo test --profile fast -p bokai
+#   cargo build --profile fast -p bokai --features nbk --bin bokai --bin kfx-compare
+[profile.fast]
+inherits = "dev"
+opt-level = 1
+debug = false
+incremental = true
+
 # The on-device build. `panic = "abort"` emits no unwind tables, and ends the
 # process on a panic in `bokai::util::parallel_map`, which joins with `expect`.
 [profile.device]

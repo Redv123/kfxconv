@@ -1,6 +1,6 @@
 //! Where `data-eid` lands, not just which ids appear.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

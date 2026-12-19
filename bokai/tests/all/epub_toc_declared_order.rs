@@ -1,7 +1,7 @@
 //! A rendered package keeps the book's declared TOC order; a shipped container
 //! sorts it into spine order.
 
-mod misordered_epub;
+use crate::misordered_epub;
 
 use std::io::Cursor;
 

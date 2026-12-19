@@ -1,6 +1,6 @@
 //! The reading-position scale a KFX defines, read through the public API.
 
-mod common;
+use crate::common;
 
 use bokai::Book;
 use bokai::model::Format;

@@ -2,10 +2,10 @@
 
 use bokai::formats::krds::{Anchor, Annotation, Kind, Store};
 
-const COLORED: &[u8] = include_bytes!("fixtures/krds/colored_highlights.yjr");
-const MONOCHROME: &[u8] = include_bytes!("fixtures/krds/monochrome_highlights.yjr");
-const NO_ANNOTATIONS: &[u8] = include_bytes!("fixtures/krds/no_annotations.yjr");
-const READING_STATE: &[u8] = include_bytes!("fixtures/krds/reading_state.yjf");
+const COLORED: &[u8] = include_bytes!("../fixtures/krds/colored_highlights.yjr");
+const MONOCHROME: &[u8] = include_bytes!("../fixtures/krds/monochrome_highlights.yjr");
+const NO_ANNOTATIONS: &[u8] = include_bytes!("../fixtures/krds/no_annotations.yjr");
+const READING_STATE: &[u8] = include_bytes!("../fixtures/krds/reading_state.yjf");
 
 #[test]
 fn every_device_sidecar_re_encodes_byte_for_byte() {
