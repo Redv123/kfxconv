@@ -1119,6 +1119,13 @@ impl ExportContext {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
         merge_uniform_borders(&mut kfx_style);
+        if ir_style.display != crate::style::Display::Inline {
+            block_axis_box_to_lh(
+                &mut kfx_style,
+                &ir_style,
+                self.rendered_writing_mode(ir_style.writing_mode),
+            );
+        }
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
@@ -1340,6 +1347,10 @@ impl ExportContext {
                 kfx_style.unset(KfxSymbol::MinWidth);
                 kfx_style.unset(KfxSymbol::MaxWidth);
             }
+        }
+        // The margin adjust above writes em; restate the block axis in lh.
+        if let Some(ir_style) = style_pool.get(style_id) {
+            block_axis_box_to_lh(&mut kfx_style, ir_style, wm);
         }
         for (symbol, value) in extras {
             kfx_style.set(*symbol, value.clone());
@@ -1646,6 +1657,72 @@ impl ExportContext {
 /// where the style has no margin there, as Kindle Previewer writes it, and
 /// otherwise with an `em` margin turned into `lh` through the element's own
 /// line height (`own_lh_em`).
+/// A style's line height in its own em, CSS `normal` taken as 1.2.
+fn own_line_height_em(style: &crate::style::ComputedStyle) -> f32 {
+    use crate::style::Length;
+    let font_px = crate::formats::kfx::collapse::font_size_abs_em(style) * 16.0;
+    let lh = match style.line_height {
+        Length::Em(x) => x,
+        Length::Percent(p) => p / 100.0,
+        Length::Px(v) => v / font_px,
+        Length::Pt(v) => v * 96.0 / 72.0 / font_px,
+        Length::Rem(r) => r * 16.0 / font_px,
+        Length::Auto => 1.2,
+    };
+    if lh.is_finite() && lh > 0.0 { lh } else { 1.2 }
+}
+
+/// Write the margins and padding on a style's block axis in `lh`, as Kindle
+/// Previewer does, so they follow the reader's line-spacing setting: the
+/// length in the element's own em over its own line height (1.5em at the
+/// default 1.2 is 1.25lh, at `line-height: 1.5` 1lh). Points count against
+/// the CSS font size (12pt is 1em at 16px), a percentage as 0.32 root-em per
+/// percent. The inline axis keeps its units.
+fn block_axis_box_to_lh(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    ir_style: &crate::style::ComputedStyle,
+    wm: crate::style::WritingMode,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    use crate::style::WritingMode;
+    let syms = match wm {
+        WritingMode::HorizontalTb => [
+            KfxSymbol::MarginTop,
+            KfxSymbol::MarginBottom,
+            KfxSymbol::PaddingTop,
+            KfxSymbol::PaddingBottom,
+        ],
+        WritingMode::VerticalRl | WritingMode::VerticalLr => [
+            KfxSymbol::MarginRight,
+            KfxSymbol::MarginLeft,
+            KfxSymbol::PaddingRight,
+            KfxSymbol::PaddingLeft,
+        ],
+    };
+    let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
+    let lh_em = own_line_height_em(ir_style) as f64;
+    for sym in syms {
+        let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(sym).cloned() else {
+            continue;
+        };
+        let em = match unit {
+            KfxSymbol::Em => value,
+            KfxSymbol::Rem => value / abs,
+            KfxSymbol::Pt => value / 12.0 / abs,
+            KfxSymbol::Px => value / 16.0 / abs,
+            KfxSymbol::Percent => value * 0.32 / abs,
+            _ => continue,
+        };
+        kfx_style.set(
+            sym,
+            KfxValue::Dimensioned {
+                value: (em / lh_em * 1e5).round() / 1e5,
+                unit: KfxSymbol::Lh,
+            },
+        );
+    }
+}
+
 fn add_lh_to_margin(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     sym: KfxSymbol,
@@ -1892,6 +1969,42 @@ mod tests {
 
     /// Sides stating a border field alike merge into its one-field form;
     /// sides that differ stay per side.
+    /// Block-axis margins go to `lh` over the element's own line height, as
+    /// Kindle Previewer writes them; the inline axis keeps its unit.
+    #[test]
+    fn block_axis_margins_are_written_in_lh() {
+        use crate::formats::kfx::style_schema::KfxValue;
+        use crate::style::{ComputedStyle as Ir, Length, WritingMode};
+        let em = |v| KfxValue::Dimensioned {
+            value: v,
+            unit: KfxSymbol::Em,
+        };
+        let lh = |v| KfxValue::Dimensioned {
+            value: v,
+            unit: KfxSymbol::Lh,
+        };
+        let mut k = crate::formats::kfx::style_registry::ComputedStyle::new();
+        k.set(KfxSymbol::MarginTop, em(1.5));
+        k.set(KfxSymbol::MarginLeft, em(2.0));
+        k.set(
+            KfxSymbol::MarginBottom,
+            KfxValue::Dimensioned {
+                value: 12.0,
+                unit: KfxSymbol::Pt,
+            },
+        );
+        let mut ir = Ir::default();
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb);
+        assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.25)));
+        assert_eq!(k.get(KfxSymbol::MarginBottom), Some(&lh(0.83333)));
+        assert_eq!(k.get(KfxSymbol::MarginLeft), Some(&em(2.0)));
+
+        k.set(KfxSymbol::MarginTop, em(1.5));
+        ir.line_height = Length::Em(1.5);
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb);
+        assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.0)));
+    }
+
     #[test]
     fn uniform_border_sides_merge_into_one_field() {
         use crate::formats::kfx::style_schema::KfxValue;

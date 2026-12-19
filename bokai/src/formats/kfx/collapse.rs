@@ -153,7 +153,9 @@ impl<'a> Collapser<'a> {
             Length::Rem(x) => Some(x),
             Length::Px(x) => Some(x / 16.0),
             // KFX writes points as authored and 1px as 0.45pt.
-            Length::Pt(x) => Some(x / crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX as f32 / 16.0),
+            Length::Pt(x) => {
+                Some(x / crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX as f32 / 16.0)
+            }
             Length::Percent(p) => Some(p / 100.0 * 32.0),
         }
     }
@@ -647,16 +649,16 @@ mod tests {
         assert_eq!(
             k1.get(KfxSymbol::MarginRight),
             Some(&KfxValue::Dimensioned {
-                value: 1.0,
-                unit: KfxSymbol::Em,
+                value: 0.83333,
+                unit: KfxSymbol::Lh,
             })
         );
         let k2 = ctx.style_registry.style_by_symbol(style_of(1)).unwrap();
         assert_eq!(
             k2.get(KfxSymbol::MarginRight),
             Some(&KfxValue::Dimensioned {
-                value: 2.0,
-                unit: KfxSymbol::Em,
+                value: 1.66667,
+                unit: KfxSymbol::Lh,
             })
         );
         let _ = (p1, p2);
