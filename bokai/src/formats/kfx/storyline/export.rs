@@ -1,0 +1,1236 @@
+//! Export: IR → `TokenStream`.
+
+use super::*;
+
+/// True for a `style` whose borders or background take a `type: container`
+/// around a nested `type: text`, the shape a bordered block draws its border
+/// in and Kindle Previewer paints a block's `fill_color` on.
+pub(super) fn needs_container_wrapper(style: &ComputedStyle) -> bool {
+    if style.background_color.is_some_and(|c| c.a != 0) {
+        return true;
+    }
+    let has_top = style.border_style_top.draws()
+        && !matches!(style.border_width_top, Length::Auto | Length::Px(0.0));
+    let has_bottom = style.border_style_bottom.draws()
+        && !matches!(style.border_width_bottom, Length::Auto | Length::Px(0.0));
+    let has_left = style.border_style_left.draws()
+        && !matches!(style.border_width_left, Length::Auto | Length::Px(0.0));
+    let has_right = style.border_style_right.draws()
+        && !matches!(style.border_width_right, Length::Auto | Length::Px(0.0));
+    has_top || has_bottom || has_left || has_right
+}
+
+/// Whether text carrying `style` sets vertically, the axis tate-chu-yoko
+/// combines in.
+fn sets_vertically(chapter: &Chapter, style: crate::style::StyleId, ctx: &ExportContext) -> bool {
+    let authored = chapter
+        .styles
+        .get(style)
+        .map(|s| s.writing_mode)
+        .unwrap_or_default();
+    matches!(
+        ctx.rendered_writing_mode(authored),
+        crate::style::WritingMode::VerticalRl | crate::style::WritingMode::VerticalLr
+    )
+}
+
+/// True for a tate-chu-yoko candidate: `text` of one or two ASCII letters or
+/// digits, at least one a digit (`12`, `A1`, `4K`), never `1999` or `OK`.
+pub(super) fn is_tatechuyoko_run(text: &str) -> bool {
+    matches!(text.len(), 1 | 2)
+        && text.bytes().all(|b| b.is_ascii_alphanumeric())
+        && text.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// Emit a plain (non-tate-chu-yoko) vertical text slice. In Traditional Chinese
+/// (`zh-tw`) vertical text, Kindle's line breaker allows breaking before
+/// `U+2026` (`…`), stranding `……` at the start of the next line. Wrapping the
+/// preceding non-opening, non-whitespace character together with the `…+` run
+/// in a native KFX `nobreak: true` (`$45`) inline `style_event` keeps them
+/// together without inserting any extra characters.
+fn emit_vertical_plain_slice(text: &str, ctx: &mut ExportContext, stream: &mut TokenStream) {
+    if ctx.content_language != "zh-tw" || !text.contains('\u{2026}') {
+        stream.push(KfxToken::Text(text.to_string()));
+        return;
+    }
+
+    let mut emitted_to = 0usize;
+    let mut prev: Option<(usize, char)> = None;
+    let mut iter = text.char_indices().peekable();
+    while let Some((at, ch)) = iter.next() {
+        if ch == '\u{2026}' {
+            // Advance across the whole contiguous `…+` run.
+            let mut run_end = at + ch.len_utf8();
+            while let Some(&(next_at, next_ch)) = iter.peek() {
+                if next_ch == '\u{2026}' {
+                    run_end = next_at + next_ch.len_utf8();
+                    iter.next();
+                } else {
+                    break;
+                }
+            }
+            if let Some((prev_at, p)) = prev
+                && prev_at >= emitted_to
+                && !p.is_whitespace()
+                && !matches!(
+                    p,
+                    '「' | '『'
+                        | '（'
+                        | '［'
+                        | '｛'
+                        | '〈'
+                        | '《'
+                        | '【'
+                        | '〔'
+                        | '〖'
+                        | '〘'
+                        | '〚'
+                        | '('
+                        | '['
+                )
+            {
+                if emitted_to < prev_at {
+                    stream.push(KfxToken::Text(text[emitted_to..prev_at].to_string()));
+                }
+                let mut span = SpanStart::new(Role::Inline, 0, 0);
+                span.style_symbol = Some(ctx.register_nobreak_style());
+                stream.push(KfxToken::StartSpan(span));
+                stream.push(KfxToken::Text(text[prev_at..run_end].to_string()));
+                stream.push(KfxToken::EndSpan);
+                emitted_to = run_end;
+            }
+            prev = Some((at, ch));
+        } else {
+            prev = Some((at, ch));
+        }
+    }
+    if emitted_to < text.len() {
+        stream.push(KfxToken::Text(text[emitted_to..].to_string()));
+    }
+}
+
+/// Emit a vertically set text run, each tate-chu-yoko (縦中横) candidate inside it
+/// as its own inline element carrying the combine style
+/// [`ExportContext::register_tatechuyoko_style`] registers.
+pub(super) fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut TokenStream) {
+    let bytes = text.as_bytes();
+    let mut plain_from = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_alphanumeric() {
+            at += 1;
+            continue;
+        }
+        let mut end = at;
+        while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+            end += 1;
+        }
+        // A run touching other ASCII text (`?s=46`, `v1.2`, `1/2`) belongs to
+        // that Latin run, which the line lays sideways as a whole.
+        let touches_latin = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_graphic());
+        let isolated = !touches_latin(at.checked_sub(1).and_then(|i| bytes.get(i)))
+            && !touches_latin(bytes.get(end));
+        if isolated && is_tatechuyoko_run(&text[at..end]) {
+            if plain_from < at {
+                emit_vertical_plain_slice(&text[plain_from..at], ctx, stream);
+            }
+            stream.push(KfxToken::InlineElement(InlineElement {
+                text: text[at..end].to_string(),
+                style_symbol: ctx.register_tatechuyoko_style(),
+            }));
+            plain_from = end;
+        }
+        at = end;
+    }
+    if plain_from < bytes.len() {
+        emit_vertical_plain_slice(&text[plain_from..], ctx, stream);
+    }
+}
+
+/// True for a role that flattens into its parent's inline text run with no
+/// KFX structure of its own: `Text` and `Break` become characters, `Link`,
+/// `Inline` and `Ruby` become style_events.
+fn is_inline_like_role(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Text | Role::Inline | Role::Link | Role::Ruby | Role::RubyText | Role::Break
+    )
+}
+
+/// Convert an IR chapter to a `TokenStream`, the first stage of export.
+pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
+    let sch = schema();
+    let mut stream = TokenStream::new();
+
+    ctx.chapter_root_text_align = chapter
+        .node(chapter.root())
+        .and_then(|root| chapter.styles.get(root.style))
+        .map(|s| s.text_align)
+        .unwrap_or_default();
+
+    let adjust = crate::formats::kfx::collapse::compute_margin_collapse(
+        chapter,
+        ctx.ir_style_baseline_writing_mode(),
+        ctx.ir_document_writing_mode(),
+    );
+
+    walk_node_for_export(
+        chapter,
+        chapter.root(),
+        crate::style::StyleId::DEFAULT,
+        &adjust,
+        sch,
+        ctx,
+        &mut stream,
+    );
+    stream
+}
+
+/// Walk a node and emit tokens for export, taking every attribute through
+/// the schema. `Link` and `Inline` emit `StartSpan` / `EndSpan`, which
+/// become style_events.
+fn walk_node_for_export(
+    chapter: &Chapter,
+    node_id: NodeId,
+    parent_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
+    sch: &crate::formats::kfx::schema::KfxSchema,
+    ctx: &mut ExportContext,
+    stream: &mut TokenStream,
+) {
+    let node = match chapter.node(node_id) {
+        Some(n) => n,
+        None => return,
+    };
+    // A spacer paragraph whose blank lines became the next block's margin.
+    if adjust.get(&node_id).is_some_and(|a| a.dropped) {
+        return;
+    }
+
+    // Root node: walk children, wrapping each loose inline child in a
+    // synthetic Paragraph; the root `IonBuilder` drops bare text.
+    if node.role == Role::Root {
+        for child_id in chapter.children(node_id) {
+            let Some(child) = chapter.node(child_id) else {
+                continue;
+            };
+            if matches!(
+                child.role,
+                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+            ) {
+                // Wrap in a synthetic Paragraph, the element holding the run's
+                // style_events.
+                let mut wrapper = ElementStart::new(Role::Paragraph);
+                wrapper.style_symbol = Some(ctx.cite_default_style());
+                stream.push(KfxToken::start_element(wrapper));
+                walk_node_for_export(
+                    chapter,
+                    child_id,
+                    crate::style::StyleId::DEFAULT,
+                    adjust,
+                    sch,
+                    ctx,
+                    stream,
+                );
+                stream.push(KfxToken::EndElement);
+            } else {
+                walk_node_for_export(chapter, child_id, parent_style, adjust, sch, ctx, stream);
+            }
+        }
+        return;
+    }
+
+    // Text nodes: emit just the text, not a container
+    if node.role == Role::Text {
+        if !node.text.is_empty() {
+            let text = chapter.text(node.text);
+            if !text.is_empty() {
+                let style = node
+                    .parent
+                    .and_then(|p| chapter.node(p))
+                    .map_or(crate::style::StyleId::DEFAULT, |p| p.style);
+                if sets_vertically(chapter, style, ctx) {
+                    emit_text_with_tatechuyoko(text, ctx, stream);
+                } else {
+                    stream.push(KfxToken::Text(text.to_string()));
+                }
+            }
+        }
+        return;
+    }
+
+    // Break nodes: emit a newline character
+    if node.role == Role::Break {
+        stream.push(KfxToken::Text("\n".to_string()));
+        return;
+    }
+
+    // Inline elements (Link, Inline, Ruby): `emit_inline_content_flat`, its
+    // style_events never overlapping, each carrying its ancestors' state.
+    if node.role == Role::Link || node.role == Role::Inline || node.role == Role::Ruby {
+        emit_inline_content_flat(chapter, node_id, parent_style, adjust, sch, ctx, stream);
+        return;
+    }
+
+    // `Role::RubyText` belongs to its parent `Role::Ruby`, read there during
+    // flattening; outside a `<ruby>` it is dropped.
+    if node.role == Role::RubyText {
+        return;
+    }
+
+    // Build element start with semantics
+    let mut elem = ElementStart::new(node.role);
+    elem.node_id = Some(node_id);
+    // The id the source gave this element, handed back out by `claim_id`.
+    elem.source_element = chapter.semantics.source_element(node_id);
+    // Carry the source's word segmentation back out; `IonBuilder::build`
+    // re-emits it where it sums to the element's span.
+    if let Some(boundaries) = chapter.semantics.word_boundaries(node_id) {
+        elem.word_boundaries = boundaries.to_vec();
+    }
+
+    // Register the node's style: IR ComputedStyle → a deduplicated KFX style
+    // symbol, named after `class_hint` ("bold", "vrtl") over an `s<N>`.
+    let class_hint = chapter.semantics.class(node_id);
+    // `spans`: a cell's span, carried in its style; a drop cap's
+    // `dropcap_chars` / `dropcap_lines` ride the same way.
+    let mut spans = cell_span_properties(chapter, node_id);
+    if let Some((chars, lines)) = drop_cap_of(chapter, node_id) {
+        use crate::formats::kfx::style_schema::KfxValue;
+        spans.push((KfxSymbol::DropcapChars, KfxValue::Integer(chars)));
+        spans.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
+    }
+    // Lists shed their authored start-edge indent, and table cells shed
+    // authored min/max-width (column_format carries widths).
+    let strip = match node.role {
+        Role::UnorderedList | Role::OrderedList => crate::formats::kfx::context::RoleStrip::ListIndent,
+        Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
+        _ => crate::formats::kfx::context::RoleStrip::None,
+    };
+    let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
+    let style_symbol = ctx.register_style_id_with_options(
+        node.style,
+        parent_style,
+        &chapter.styles,
+        class_hint,
+        &spans,
+        strip,
+        node_adjust,
+    );
+    elem.style_symbol = Some(style_symbol);
+
+    // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
+    // `Role::Image`, or `Role::TableCell` (which is already `type: container`).
+    elem.needs_container_wrapper = !matches!(node.role, Role::Rule | Role::Image | Role::TableCell)
+        && chapter
+            .styles
+            .get(node.style)
+            .map(needs_container_wrapper)
+            .unwrap_or(false);
+
+    // Whether this element has block-level children: a bordered `<div>` of `<p>`
+    // lines becomes one bordered `type: container`; a bordered leaf `<p>` keeps
+    // the inner-text wrapper.
+    elem.has_block_children = chapter.children(node_id).any(|c| {
+        chapter
+            .node(c)
+            .is_some_and(|n| !is_inline_like_role(n.role))
+    });
+
+    // A `type: container`'s `layout` is its children's block-progression axis,
+    // keyed to the box's own resolved writing mode: `horizontal` for vertical
+    // text (縦書き), `vertical` for horizontal-tb.
+    if elem.needs_container_wrapper || node.role == Role::TableCell {
+        use crate::style::WritingMode;
+        let wm = chapter
+            .styles
+            .get(node.style)
+            .map(|s| ctx.rendered_writing_mode(s.writing_mode))
+            .unwrap_or_else(|| ctx.ir_document_writing_mode());
+        let layout = match wm {
+            WritingMode::VerticalRl | WritingMode::VerticalLr => KfxSymbol::Horizontal,
+            WritingMode::HorizontalTb => KfxSymbol::Vertical,
+        };
+        elem.container_layout = Some(layout as u64);
+    }
+
+    // Attribute export through the schema
+    let export_ctx = crate::formats::kfx::transforms::ExportContext {
+        spine_map: None,
+        resource_registry: Some(&ctx.resource_registry),
+    };
+    let mut kfx_attrs = sch.export_attributes(
+        node.role,
+        |target| match target {
+            SemanticTarget::Href => chapter.semantics.href(node_id).map(|s| s.to_string()),
+            SemanticTarget::Src => chapter.semantics.src(node_id).map(|s| s.to_string()),
+            SemanticTarget::Alt => chapter.semantics.alt(node_id).map(|s| s.to_string()),
+            SemanticTarget::Id => chapter.semantics.id(node_id).map(|s| s.to_string()),
+            SemanticTarget::EpubType => chapter.semantics.epub_type(node_id).map(|s| s.to_string()),
+        },
+        &export_ctx,
+    );
+
+    // A `link_to` carries the anchor symbol its href reaches; an href that
+    // reaches nothing carries no link.
+    kfx_attrs.retain_mut(|(field_id, value)| {
+        if *field_id != sym!(LinkTo) {
+            return true;
+        }
+        match ctx.anchor_registry.link_symbol(value) {
+            Some(symbol) => {
+                *value = symbol;
+                true
+            }
+            None => false,
+        }
+    });
+
+    // Store the transformed KFX attributes for tokens_to_ion
+    elem.kfx_attrs = kfx_attrs;
+
+    // The element's own semantic map, beside the KFX attributes above.
+    if let Some(href) = chapter.semantics.href(node_id) {
+        elem.set_semantic(SemanticTarget::Href, href.to_string());
+    }
+    if let Some(src) = chapter.semantics.src(node_id) {
+        elem.set_semantic(SemanticTarget::Src, src.to_string());
+        // Intern any referenced resources.
+        ctx.resource_registry.register(src, &mut ctx.symbols);
+    }
+    if let Some(alt) = chapter.semantics.alt(node_id) {
+        elem.set_semantic(SemanticTarget::Alt, alt.to_string());
+    }
+    if let Some(id) = chapter.semantics.id(node_id) {
+        elem.set_semantic(SemanticTarget::Id, id.to_string());
+    }
+    if let Some(epub_type) = chapter.semantics.epub_type(node_id) {
+        elem.set_semantic(SemanticTarget::EpubType, epub_type.to_string());
+    }
+
+    // A `Role::Table` carries viewer features, border collapsing, and its
+    // `<colgroup>` as `column_format` (falling back to text-volume heuristic
+    // widths when no `<colgroup>` is authored).
+    if node.role == Role::Table {
+        ctx.has_tables = true;
+        elem.table_features = true;
+        elem.table_border_collapse = chapter
+            .styles
+            .get(node.style)
+            .is_some_and(|s| s.border_collapse == crate::style::BorderCollapse::Collapse);
+        elem.column_format = collect_column_format(chapter, node_id, ctx);
+        if elem.column_format.is_empty() {
+            elem.column_format = table_column_widths(chapter, node_id)
+                .into_iter()
+                .map(|w| ColumnFormat {
+                    fields: vec![(
+                        KfxSymbol::Width as u64,
+                        crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                            value: (w * 1e4).round() / 1e4,
+                            unit: KfxSymbol::Percent,
+                        },
+                    )],
+                    span: None,
+                })
+                .collect();
+        }
+    }
+
+    elem.list_start = chapter.semantics.list_start(node_id);
+
+    stream.push(KfxToken::start_element(elem));
+
+    if node.role == Role::TableCell {
+        // Table cells are `$270` containers: any inline flow must live inside a
+        // default-styled `$269` text run child so containers carry no bare text
+        // ref and cell borders are not drawn twice.
+        let mut run_open = false;
+        let open_run = |ctx: &mut ExportContext, stream: &mut TokenStream, run_open: &mut bool| {
+            if !*run_open {
+                let mut run = ElementStart::new(Role::Paragraph);
+                run.style_symbol = Some(ctx.cite_default_style());
+                stream.push(KfxToken::start_element(run));
+                *run_open = true;
+            }
+        };
+        if !node.text.is_empty() {
+            let text = chapter.text(node.text);
+            if !text.is_empty() {
+                open_run(ctx, stream, &mut run_open);
+                if sets_vertically(chapter, node.style, ctx) {
+                    emit_vertical_plain_slice(text, ctx, stream);
+                } else {
+                    stream.push(KfxToken::Text(text.to_string()));
+                }
+            }
+        }
+        for child in chapter.children(node_id) {
+            let Some(child_node) = chapter.node(child) else {
+                continue;
+            };
+            if child_node.role == Role::ColumnGroup {
+                continue;
+            }
+            if matches!(
+                child_node.role,
+                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+            ) {
+                open_run(ctx, stream, &mut run_open);
+            } else if run_open {
+                stream.push(KfxToken::EndElement);
+                run_open = false;
+            }
+            walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
+        }
+        if run_open {
+            stream.push(KfxToken::EndElement);
+        }
+    } else {
+        // Emit text content if present
+        if !node.text.is_empty() {
+            let text = chapter.text(node.text);
+            if !text.is_empty() {
+                if sets_vertically(chapter, node.style, ctx) {
+                    emit_vertical_plain_slice(text, ctx, stream);
+                } else {
+                    stream.push(KfxToken::Text(text.to_string()));
+                }
+            }
+        }
+
+        // Walk children, the column group excepted: its table's `column_format`
+        // consumes it.
+        for child in chapter.children(node_id) {
+            if chapter
+                .node(child)
+                .is_some_and(|n| n.role == Role::ColumnGroup)
+            {
+                continue;
+            }
+            walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
+        }
+    }
+
+    stream.push(KfxToken::EndElement);
+}
+
+/// Per-column widths (percent) for a table's `column_format` when no `<colgroup>`
+/// is authored, estimated from non-spanning text volume per column.
+fn table_column_widths(chapter: &Chapter, table_id: NodeId) -> Vec<f64> {
+    fn subtree_text_chars(chapter: &Chapter, id: NodeId) -> usize {
+        let mut n = 0;
+        if let Some(node) = chapter.node(id)
+            && !node.text.is_empty()
+        {
+            n += chapter.text(node.text).chars().count();
+        }
+        for child in chapter.children(id) {
+            n += subtree_text_chars(chapter, child);
+        }
+        n
+    }
+    fn visit_row(chapter: &Chapter, row_id: NodeId, totals: &mut Vec<usize>) {
+        let mut col = 0usize;
+        for cell in chapter.children(row_id) {
+            if chapter.node(cell).map(|n| n.role) != Some(Role::TableCell) {
+                continue;
+            }
+            let span = chapter.semantics.col_span(cell).unwrap_or(1).max(1) as usize;
+            if span == 1 {
+                if totals.len() <= col {
+                    totals.resize(col + 1, 0);
+                }
+                totals[col] += subtree_text_chars(chapter, cell);
+            }
+            col += span;
+        }
+    }
+
+    let mut totals: Vec<usize> = Vec::new();
+    for child in chapter.children(table_id) {
+        match chapter.node(child).map(|n| n.role) {
+            Some(Role::TableRow) => visit_row(chapter, child, &mut totals),
+            Some(Role::TableHead | Role::TableBody) => {
+                for row in chapter.children(child) {
+                    if chapter.node(row).map(|n| n.role) == Some(Role::TableRow) {
+                        visit_row(chapter, row, &mut totals);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if totals.len() < 2 {
+        return Vec::new();
+    }
+    let sum: usize = totals.iter().sum();
+    if sum == 0 {
+        return vec![90.0 / totals.len() as f64; totals.len()];
+    }
+    totals
+        .iter()
+        .map(|&t| (90.0 * t as f64 / sum as f64).max(8.0))
+        .collect()
+}
+
+/// Read `$148 table_column_span` / `$149 table_row_span` out of a named
+/// style's properties. A span of one is the absent case.
+pub(super) fn cell_spans_from_style(props: &[(u64, IonValue)]) -> (Option<u32>, Option<u32>) {
+    let span_of = |field: u64| {
+        get_field(props, field)
+            .and_then(|v| v.as_int())
+            .filter(|n| *n > 1)
+            .map(|n| n as u32)
+    };
+    (span_of(sym!(TableColumnSpan)), span_of(sym!(TableRowSpan)))
+}
+
+/// A cell's span as KFX style properties, empty for a node that spans one.
+fn cell_span_properties(
+    chapter: &Chapter,
+    node_id: NodeId,
+) -> Vec<(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)> {
+    use crate::formats::kfx::style_schema::KfxValue;
+    let mut out = Vec::new();
+    if let Some(n) = chapter.semantics.col_span(node_id).filter(|n| *n > 1) {
+        out.push((KfxSymbol::TableColumnSpan, KfxValue::Integer(n as i64)));
+    }
+    if let Some(n) = chapter.semantics.row_span(node_id).filter(|n| *n > 1) {
+        out.push((KfxSymbol::TableRowSpan, KfxValue::Integer(n as i64)));
+    }
+    out
+}
+
+/// Find a table's column group: a direct child, or one level down inside a row
+/// section.
+fn find_column_group(chapter: &Chapter, table: NodeId) -> Option<NodeId> {
+    let is_group = |id: NodeId| {
+        chapter
+            .node(id)
+            .is_some_and(|n| n.role == Role::ColumnGroup)
+            .then_some(id)
+    };
+    chapter.children(table).find_map(|child| {
+        is_group(child).or_else(|| {
+            matches!(
+                chapter.node(child).map(|n| n.role),
+                Some(Role::TableHead | Role::TableBody)
+            )
+            .then(|| chapter.children(child).find_map(is_group))
+            .flatten()
+        })
+    })
+}
+
+/// Collect a table's `<col>` entries into KFX `column_format` entries. A
+/// column's width arrives as the node's computed style; the entry takes the
+/// geometry properties, and a `<col>` inherits the rest from the table.
+fn collect_column_format(
+    chapter: &Chapter,
+    table: NodeId,
+    ctx: &ExportContext,
+) -> Vec<ColumnFormat> {
+    const GEOMETRY: &[KfxSymbol] = &[KfxSymbol::Width, KfxSymbol::SizingBounds];
+    let Some(group) = find_column_group(chapter, table) else {
+        return Vec::new();
+    };
+    // One entry per `<col>`, placeholders included: the list is positional.
+    chapter
+        .children(group)
+        .map(|col| {
+            let fields = chapter
+                .node(col)
+                .and_then(|n| chapter.styles.get(n.style))
+                .map(|ir_style| {
+                    ctx.kfx_properties(ir_style)
+                        .into_iter()
+                        .filter(|(sym, _)| GEOMETRY.contains(sym))
+                        .map(|(sym, value)| (sym as u64, value))
+                        .collect()
+                })
+                .unwrap_or_default();
+            ColumnFormat {
+                fields,
+                span: chapter.semantics.col_span(col),
+            }
+        })
+        .collect()
+}
+
+// Inline flattening: nested Link/Inline/Text become flat KFX style_events over
+// disjoint text ranges, one per text leaf, each carrying its ancestors'
+// attributes.
+
+/// Active state during inline flattening - accumulated from ancestors.
+#[derive(Clone, Default)]
+pub(super) struct InlineState {
+    /// Active link target (from Link ancestor), as anchor symbol string
+    pub(super) link_to: Option<String>,
+    /// The node `link_to` came from, keying `ExportContext::note_role`.
+    link_node: Option<NodeId>,
+    /// Active style (innermost wins)
+    pub(super) style: Option<crate::style::StyleId>,
+    /// Active epub:type for noteref detection
+    epub_type: Option<String>,
+    /// Active element ID (for anchor creation)
+    pub(super) element_id: Option<String>,
+    /// Active node ID (for anchor creation with GlobalNodeId)
+    pub(super) node_id: Option<NodeId>,
+    /// Source `class` attribute of the inline node owning the active style,
+    /// innermost wins: the registered style's name (`bold`, `tcy`) over an
+    /// `s<N>`.
+    class_hint: Option<String>,
+    /// Ruby annotation text from a Ruby ancestor (the `<rt>` content), emitted
+    /// as a `ruby_name` + `ruby_id` style_event on each base segment.
+    ruby_annotation: Option<String>,
+    /// `super` or `sub` from the nearest inline (self included) that sets it.
+    /// `vertical-align` is not inherited, but text nested in a raised inline
+    /// is raised with it: `<sup><a>1</a></sup>` keeps the link superscript.
+    raised: Option<crate::style::VerticalAlign>,
+}
+
+/// True when `state` names a `noteref` `epub:type` or a `NoteRole::Reference`.
+fn is_note_reference(state: &InlineState, ctx: &ExportContext) -> bool {
+    if let Some(epub_type) = &state.epub_type
+        && epub_type.split_whitespace().any(|t| t == "noteref")
+    {
+        return true;
+    }
+    state
+        .link_node
+        .and_then(|node_id| ctx.note_role(node_id))
+        .is_some_and(|role| role == NoteRole::Reference)
+}
+
+/// A flattened segment with its computed state: text, an inline `<img>`
+/// (`Image`), or a textless id (`Marker`).
+pub(super) enum FlatSegment {
+    Text {
+        text: String,
+        state: InlineState,
+    },
+    // `Image` carries only `node_id`, `walk_node_for_export` reading its src,
+    // alt and style; no ruby, `link_to` or inline style reaches it.
+    Image {
+        node_id: NodeId,
+    },
+    /// An id with no text of its own (an empty `<a id=…>`, an id on an inline
+    /// element around only an image), emitted as a zero-length span at its
+    /// offset.
+    Marker {
+        state: InlineState,
+    },
+}
+
+/// True for a floated (`float: left`) inline that opens its block with one to
+/// three characters set larger than the block's text: the CSS drop cap,
+/// which Kindle Previewer turns into the block's native `dropcap_*`.
+pub(super) fn is_drop_cap_span(chapter: &Chapter, node_id: NodeId) -> bool {
+    drop_cap_span_metrics(chapter, node_id).is_some()
+}
+
+/// `(characters, font-size ratio to the block)` of a drop-cap span.
+fn drop_cap_span_metrics(chapter: &Chapter, node_id: NodeId) -> Option<(i64, f32)> {
+    use crate::formats::kfx::collapse::font_size_abs_em;
+    let node = chapter.node(node_id)?;
+    if node.role != Role::Inline {
+        return None;
+    }
+    let style = chapter.styles.get(node.style)?;
+    if style.float != crate::style::Float::Left {
+        return None;
+    }
+    let parent_id = node.parent?;
+    let parent = chapter.node(parent_id)?;
+    if is_inline_like_role(parent.role) {
+        return None;
+    }
+    // Only whitespace may come before it in the block.
+    for sibling in chapter.children(parent_id) {
+        if sibling == node_id {
+            break;
+        }
+        let s = chapter.node(sibling)?;
+        if s.role != Role::Text || !chapter.text(s.text).trim().is_empty() {
+            return None;
+        }
+    }
+    let mut text = String::new();
+    collect_text_recursive(chapter, node_id, &mut text);
+    let chars = text.trim().chars().count();
+    if !(1..=3).contains(&chars) {
+        return None;
+    }
+    let parent_abs = chapter.styles.get(parent.style).map_or(1.0, font_size_abs_em);
+    let ratio = font_size_abs_em(style) / parent_abs;
+    (ratio > 1.0).then_some((chars as i64, ratio))
+}
+
+/// `(dropcap_chars, dropcap_lines)` for a block opening with a drop-cap span.
+/// The lines follow Kindle Previewer's choices for a letter `ratio` times the
+/// body size, whatever its line height: `ceil(ratio × 13/24) + 1`, so 2em to
+/// 3.6em take 3 lines, 4em and 5em 4, 6em 5.
+pub(super) fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i64)> {
+    let first = chapter.children(block_id).find(|c| {
+        chapter
+            .node(*c)
+            .is_some_and(|n| n.role != Role::Text || !chapter.text(n.text).trim().is_empty())
+    })?;
+    let (chars, ratio) = drop_cap_span_metrics(chapter, first)?;
+    let lines = (ratio * 13.0 / 24.0 - 1e-4).ceil() as i64 + 1;
+    Some((chars, lines.max(2)))
+}
+
+/// Concatenate every `Text` descendant of a node into `out`, which the
+/// `Role::Ruby` flatten arm reads the annotation content through.
+fn collect_text_recursive(chapter: &Chapter, node_id: NodeId, out: &mut String) {
+    let Some(node) = chapter.node(node_id) else {
+        return;
+    };
+    if node.role == Role::Text && !node.text.is_empty() {
+        out.push_str(chapter.text(node.text));
+    }
+    for cid in chapter.children(node_id) {
+        collect_text_recursive(chapter, cid, out);
+    }
+}
+
+/// Flatten inline content into segments with computed state: a depth-first
+/// walk accumulating `link_to` and `style` on the way down and emitting a
+/// segment at each `Text` leaf.
+pub(super) fn flatten_inline_content(
+    chapter: &Chapter,
+    node_id: NodeId,
+    state: InlineState,
+    segments: &mut Vec<FlatSegment>,
+) {
+    let node = match chapter.node(node_id) {
+        Some(n) => n,
+        None => return,
+    };
+
+    // `effective_state`: this node's merge of `state`, tracking both
+    // `element_id` and `node_id` (for `GlobalNodeId` lookup).
+    let has_id = chapter.semantics.id(node_id).is_some();
+    let effective_state = InlineState {
+        // Links: propagate down (newest wins if nested)
+        link_to: chapter
+            .semantics
+            .href(node_id)
+            .map(|s| s.to_string())
+            .or(state.link_to),
+        link_node: if chapter.semantics.href(node_id).is_some() {
+            Some(node_id)
+        } else {
+            state.link_node
+        },
+        // Styles: innermost wins (child overrides parent). A drop cap's span
+        // gives its look to the block's `dropcap_*` and keeps no style.
+        style: if (node.role == Role::Inline || node.role == Role::Link)
+            && !is_drop_cap_span(chapter, node_id)
+        {
+            Some(node.style)
+        } else {
+            state.style
+        },
+        // `class_hint` follows `style`: the innermost inline's class.
+        class_hint: if node.role == Role::Inline || node.role == Role::Link {
+            chapter.semantics.class(node_id).map(|s| s.to_string())
+        } else {
+            state.class_hint.clone()
+        },
+        // epub:type: propagate for noteref detection
+        epub_type: chapter
+            .semantics
+            .epub_type(node_id)
+            .map(|s| s.to_string())
+            .or(state.epub_type),
+        // Element ID: for anchor creation (string ID)
+        element_id: chapter
+            .semantics
+            .id(node_id)
+            .map(|s| s.to_string())
+            .or(state.element_id),
+        // Node ID: track which node has the ID (for GlobalNodeId lookup)
+        node_id: if has_id { Some(node_id) } else { state.node_id },
+        // Ruby annotation: set explicitly by the Role::Ruby arm below, and
+        // inherited by a nested Inline inside a Ruby down to its Text leaves.
+        ruby_annotation: state.ruby_annotation.clone(),
+        raised: if node.role == Role::Inline || node.role == Role::Link {
+            chapter
+                .styles
+                .get(node.style)
+                .map(|s| s.vertical_align)
+                .filter(|va| {
+                    matches!(
+                        va,
+                        crate::style::VerticalAlign::Super | crate::style::VerticalAlign::Sub
+                    )
+                })
+                .or(state.raised)
+        } else {
+            state.raised
+        },
+    };
+
+    match node.role {
+        // Text leaves: emit a segment with the accumulated state.
+        Role::Text => {
+            if !node.text.is_empty() {
+                let text = chapter.text(node.text);
+                if !text.is_empty() {
+                    segments.push(FlatSegment::Text {
+                        text: text.to_string(),
+                        state: effective_state,
+                    });
+                }
+            }
+        }
+        // Break: emit a newline as text.
+        Role::Break => {
+            segments.push(FlatSegment::Text {
+                text: "\n".to_string(),
+                state: effective_state,
+            });
+        }
+        // A leaf image, emitted as an `Image` segment.
+        Role::Image => {
+            // An ancestor's `element_id` takes a zero-length `Marker` just
+            // before the image.
+            if effective_state.element_id.is_some() {
+                segments.push(FlatSegment::Marker {
+                    state: effective_state.clone(),
+                });
+            }
+            segments.push(FlatSegment::Image { node_id });
+        }
+        // `Role::RubyText`: read by the `Role::Ruby` arm as the annotation;
+        // outside a `<ruby>`, dropped.
+        Role::RubyText => {}
+        // Ruby: split children into (base_run, rt_run) pairs, each base
+        // segment taking its rt's text as `ruby_annotation`, compound ruby too.
+        Role::Ruby => {
+            let children: Vec<NodeId> = chapter.children(node_id).collect();
+            let mut i = 0;
+            while i < children.len() {
+                // Collect consecutive non-rt children as the base for the next pair.
+                let mut base_children: Vec<NodeId> = Vec::new();
+                while i < children.len() {
+                    let cid = children[i];
+                    let role = chapter.node(cid).map(|n| n.role).unwrap_or(Role::Text);
+                    if role == Role::RubyText {
+                        break;
+                    }
+                    base_children.push(cid);
+                    i += 1;
+                }
+                // Concatenate consecutive rt children into the annotation.
+                let mut annotation = String::new();
+                while i < children.len() {
+                    let cid = children[i];
+                    let role = chapter.node(cid).map(|n| n.role).unwrap_or(Role::Text);
+                    if role != Role::RubyText {
+                        break;
+                    }
+                    collect_text_recursive(chapter, cid, &mut annotation);
+                    i += 1;
+                }
+                // Recurse into base children with annotation set (if any).
+                let mut pair_state = effective_state.clone();
+                if !annotation.is_empty() {
+                    pair_state.ruby_annotation = Some(annotation);
+                }
+                for cid in base_children {
+                    flatten_inline_content(chapter, cid, pair_state.clone(), segments);
+                }
+            }
+        }
+        // Containers (Link, Inline, …): recurse with the accumulated state.
+        _ => {
+            let children: Vec<_> = chapter.children(node_id).collect();
+            if children.is_empty() && effective_state.element_id.is_some() {
+                // An empty element with an id: a `Marker` at its position.
+                segments.push(FlatSegment::Marker {
+                    state: effective_state,
+                });
+            } else {
+                for child_id in children {
+                    flatten_inline_content(chapter, child_id, effective_state.clone(), segments);
+                }
+            }
+        }
+    }
+}
+
+/// A zero-length span registering `state`'s anchor at the current text offset;
+/// its length of 0 adds no style event.
+fn push_anchor_marker(state: &InlineState, stream: &mut TokenStream) {
+    let role = if state.link_to.is_some() {
+        Role::Link
+    } else {
+        Role::Inline
+    };
+    let mut span = SpanStart::new(role, 0, 0);
+    if let Some(ref id) = state.element_id {
+        span.set_semantic(SemanticTarget::Id, id.clone());
+    }
+    span.node_id = state.node_id;
+    stream.push(KfxToken::StartSpan(span));
+    stream.push(KfxToken::EndSpan);
+}
+
+/// Map a two-character exclamation/question tate-chu-yoko run to its native
+/// Unicode upright combined punctuation character (`U` vertical orientation +
+/// `NS` line-break class), so Kindle enforces line-start kinsoku natively
+/// without wrapping it in an atomic `render: inline` box.
+fn combined_punctuation_char(text: &str) -> Option<&'static str> {
+    match text {
+        "!!" | "！！" => Some("\u{203C}"), // ‼
+        "!?" | "！？" => Some("\u{2049}"), // ⁉
+        "?!" | "？！" => Some("\u{2048}"), // ⁈
+        "??" | "？？" => Some("\u{2047}"), // ⁇
+        _ => None,
+    }
+}
+
+/// Convert flattened segments into `KfxToken`s: the text, and a `SpanStart`
+/// per styled run for its style_event.
+fn emit_flattened_segments(
+    segments: Vec<FlatSegment>,
+    block_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
+    chapter: &Chapter,
+    sch: &crate::formats::kfx::schema::KfxSchema,
+    ctx: &mut ExportContext,
+    stream: &mut TokenStream,
+) {
+    for segment in segments {
+        let vertical = match &segment {
+            FlatSegment::Text { state, .. } => {
+                let style = state.style.unwrap_or(block_style);
+                // A tate-chu-yoko run sets its own glyphs horizontally (its
+                // style often says `writing-mode: horizontal-tb`) but combines
+                // into the paragraph's line, so a vertical paragraph counts.
+                sets_vertically(chapter, style, ctx)
+                    || (chapter.styles.get(style).is_some_and(|s| {
+                        s.text_combine_upright == crate::style::TextCombineUpright::All
+                    }) && sets_vertically(chapter, block_style, ctx))
+            }
+            _ => false,
+        };
+        match segment {
+            FlatSegment::Image { node_id } => {
+                // Inline image leaf (e.g. gaiji inside `<ruby>`):
+                // `walk_node_for_export` registers its src, alt, style and
+                // resource as for a block image.
+                walk_node_for_export(chapter, node_id, block_style, adjust, sch, ctx, stream);
+            }
+            FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
+            FlatSegment::Text { text, state } => {
+                // A vertical run whose style is `TextCombineUpright::All`
+                // (tate-chu-yoko): an element in the parent's flow.
+                if state.link_to.is_none()
+                    && state.ruby_annotation.is_none()
+                    && vertical
+                    && let Some(style_id) = state.style
+                    && chapter.styles.get(style_id).is_some_and(|s| {
+                        s.text_combine_upright == crate::style::TextCombineUpright::All
+                    })
+                {
+                    if state.element_id.is_some() {
+                        push_anchor_marker(&state, stream);
+                    }
+                    if ctx.content_language == "zh-tw"
+                        && let Some(combined) = combined_punctuation_char(&text)
+                    {
+                        stream.push(KfxToken::Text(combined.to_string()));
+                        continue;
+                    }
+                    let style_symbol = ctx.register_style_id_with_parent(
+                        style_id,
+                        block_style,
+                        &chapter.styles,
+                        state.class_hint.as_deref(),
+                    );
+                    stream.push(KfxToken::InlineElement(InlineElement {
+                        text,
+                        style_symbol,
+                    }));
+                    continue;
+                }
+
+                // A tate-chu-yoko run inside a link: Kindle's own conversions
+                // keep it a `render: inline` element and lay the link's
+                // style_event over it, styled as the link itself.
+                let tcy_in_link = state
+                    .style
+                    .filter(|_| {
+                        state.link_to.is_some() && state.ruby_annotation.is_none() && vertical
+                    })
+                    .filter(|&id| {
+                        chapter.styles.get(id).is_some_and(|s| {
+                            s.text_combine_upright == crate::style::TextCombineUpright::All
+                        })
+                    });
+
+                let needs_style_event = state.link_to.is_some()
+                    || state.style.is_some()
+                    || state.ruby_annotation.is_some();
+
+                if needs_style_event {
+                    // Build span with accumulated state
+                    let mut span = SpanStart::new(
+                        if state.link_to.is_some() {
+                            Role::Link
+                        } else {
+                            Role::Inline
+                        },
+                        0,
+                        0,
+                    );
+
+                    // Register the innermost style under `state.class_hint`,
+                    // through `register_link_style_id_with_parent` inside a link.
+                    // A tate-chu-yoko run's span takes its link's own style.
+                    if tcy_in_link.is_some() {
+                        let link_style = state
+                            .link_node
+                            .and_then(|id| chapter.node(id))
+                            .map_or(block_style, |n| n.style);
+                        span.style_symbol = Some(ctx.register_link_style_id_with_parent(
+                            link_style,
+                            block_style,
+                            &chapter.styles,
+                            None,
+                        ));
+                    } else if let Some(style_id) = state.style
+                        && let Some(raised) = state.raised.filter(|_| {
+                            chapter.styles.get(style_id).is_none_or(|s| {
+                                s.vertical_align == crate::style::VerticalAlign::Baseline
+                            })
+                        })
+                    {
+                        // An outer `<sup>`/`<sub>` raises this run; its own
+                        // style, innermost, does not say so.
+                        let raise = crate::style::ComputedStyle {
+                            vertical_align: raised,
+                            ..Default::default()
+                        };
+                        let extras: Vec<_> = ctx
+                            .kfx_properties(&raise)
+                            .into_iter()
+                            .filter(|(sym, _)| *sym == KfxSymbol::BaselineStyle)
+                            .collect();
+                        span.style_symbol = Some(ctx.register_inline_style_with_extras(
+                            style_id,
+                            block_style,
+                            &chapter.styles,
+                            state.class_hint.as_deref(),
+                            state.link_to.is_some(),
+                            &extras,
+                        ));
+                    } else if let Some(style_id) = state.style {
+                        let style_symbol = if state.link_to.is_some() {
+                            ctx.register_link_style_id_with_parent(
+                                style_id,
+                                block_style,
+                                &chapter.styles,
+                                state.class_hint.as_deref(),
+                            )
+                        } else {
+                            ctx.register_style_id_with_parent(
+                                style_id,
+                                block_style,
+                                &chapter.styles,
+                                state.class_hint.as_deref(),
+                            )
+                        };
+                        span.style_symbol = Some(style_symbol);
+                    }
+
+                    // Build KFX attributes
+                    let mut kfx_attrs = Vec::new();
+
+                    // Add link_to when the href reaches an anchor this book holds
+                    if let Some(ref href) = state.link_to
+                        && let Some(anchor_symbol) = ctx.anchor_registry.link_symbol(href)
+                    {
+                        kfx_attrs.push((sym!(LinkTo), anchor_symbol));
+                    }
+
+                    // `yj.display: yj.note` marks a note reference.
+                    if is_note_reference(&state, ctx) {
+                        kfx_attrs.push((sym!(YjDisplay), (KfxSymbol::YjNote as u64).to_string()));
+                    }
+
+                    // Add ruby_name + ruby_id if this segment is base text under a <ruby>.
+                    // ruby_name resolves to the kfx_id of the ruby_content fragment that
+                    // holds the annotation; ruby_id is the 1-indexed entry within it.
+                    if let Some(ref annotation) = state.ruby_annotation {
+                        let (frag_idx, ruby_id) = ctx.ruby_registry.register(annotation);
+                        let ruby_name = format!("b_ruby_{}", frag_idx);
+                        kfx_attrs.push((sym!(RubyName), ruby_name));
+                        kfx_attrs.push((sym!(RubyId), ruby_id.to_string()));
+                    }
+
+                    span.kfx_attrs = kfx_attrs;
+
+                    // Store element ID and node_id for anchor creation
+                    if let Some(ref id) = state.element_id {
+                        span.set_semantic(SemanticTarget::Id, id.clone());
+                    }
+                    span.node_id = state.node_id;
+
+                    stream.push(KfxToken::StartSpan(span));
+                    if let Some(tcy_style) = tcy_in_link {
+                        if ctx.content_language == "zh-tw"
+                            && let Some(combined) = combined_punctuation_char(&text)
+                        {
+                            stream.push(KfxToken::Text(combined.to_string()));
+                        } else {
+                            let style_symbol = ctx.register_style_id_with_parent(
+                                tcy_style,
+                                block_style,
+                                &chapter.styles,
+                                state.class_hint.as_deref(),
+                            );
+                            stream.push(KfxToken::InlineElement(InlineElement {
+                                text,
+                                style_symbol,
+                            }));
+                        }
+                    } else if vertical {
+                        emit_text_with_tatechuyoko(&text, ctx, stream);
+                    } else {
+                        stream.push(KfxToken::Text(text));
+                    }
+                    stream.push(KfxToken::EndSpan);
+                } else if vertical {
+                    emit_text_with_tatechuyoko(&text, ctx, stream);
+                } else {
+                    // Plain text.
+                    stream.push(KfxToken::Text(text));
+                }
+            }
+        }
+    }
+}
+
+/// Emit `Link`, `Inline` and `Text` content through the flattening walk, each
+/// style on its innermost run and no two style_events overlapping.
+fn emit_inline_content_flat(
+    chapter: &Chapter,
+    node_id: NodeId,
+    parent_style: crate::style::StyleId,
+    adjust: &crate::formats::kfx::collapse::MarginAdjustMap,
+    sch: &crate::formats::kfx::schema::KfxSchema,
+    ctx: &mut ExportContext,
+    stream: &mut TokenStream,
+) {
+    // Flatten the inline subtree into segments with computed state
+    let mut segments = Vec::new();
+    flatten_inline_content(chapter, node_id, InlineState::default(), &mut segments);
+
+    emit_flattened_segments(segments, parent_style, adjust, chapter, sch, ctx, stream);
+}
