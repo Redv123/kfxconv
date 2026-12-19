@@ -152,6 +152,8 @@ impl<'a> Collapser<'a> {
             Length::Em(x) => Some(x * abs),
             Length::Rem(x) => Some(x),
             Length::Px(x) => Some(x / 16.0),
+            // KFX writes points as authored and 1px as 0.45pt.
+            Length::Pt(x) => Some(x / crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX as f32 / 16.0),
             Length::Percent(p) => Some(p / 100.0 * 32.0),
         }
     }

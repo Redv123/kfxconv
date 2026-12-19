@@ -561,6 +561,19 @@ mod tests {
         Declaration::parse(name, &mut parser)
     }
 
+    /// Absolute units read in points; a zero reads as `0px`.
+    #[test]
+    fn absolute_lengths_read_in_points() {
+        let margin = |v: &str| match parse_decl("margin-left", v).as_slice() {
+            [Declaration::MarginLeft(l)] => *l,
+            other => panic!("{v}: {other:?}"),
+        };
+        assert_eq!(margin("12pt"), Length::Pt(12.0));
+        assert_eq!(margin("0.5in"), Length::Pt(36.0));
+        assert_eq!(margin("2.54cm"), Length::Pt(72.0));
+        assert_eq!(margin("0pt"), Length::Px(0.0));
+    }
+
     #[test]
     fn parse_inline_decl_round_trip() {
         let decl = parse_inline_decl(" width: 100% ; ; text-align: center ");

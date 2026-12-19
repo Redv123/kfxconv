@@ -606,6 +606,10 @@ pub enum Length {
     #[default]
     Auto,
     Px(f32),
+    /// An absolute length authored in `pt`, `in`, `cm` or `mm`, held in
+    /// points: 1pt is 4/3 CSS px, but KFX keeps points as authored while it
+    /// writes 1px as 0.45pt, so the two must not fold together.
+    Pt(f32),
     Em(f32),
     Rem(f32),
     Percent(f32),
@@ -633,6 +637,10 @@ impl Hash for Length {
                 4u8.hash(state);
                 v.to_bits().hash(state);
             }
+            Length::Pt(v) => {
+                5u8.hash(state);
+                v.to_bits().hash(state);
+            }
         }
     }
 }
@@ -651,6 +659,7 @@ impl ToCss for Length {
             Length::Em(v) => write!(buf, "{}em", v).unwrap(),
             Length::Rem(v) => write!(buf, "{}rem", v).unwrap(),
             Length::Percent(v) => write!(buf, "{}%", v).unwrap(),
+            Length::Pt(v) => write!(buf, "{}pt", v).unwrap(),
         }
     }
 }

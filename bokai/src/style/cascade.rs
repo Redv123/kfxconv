@@ -402,6 +402,7 @@ pub fn compute_styles_indexed(
 fn computed_font_px(style: &ComputedStyle) -> f32 {
     match style.font_size {
         Length::Px(v) => v,
+        Length::Pt(v) => v * 96.0 / 72.0,
         Length::Auto => ROOT_FONT_SIZE_PX,
         Length::Em(v) | Length::Rem(v) => v * ROOT_FONT_SIZE_PX,
         Length::Percent(v) => v / 100.0 * ROOT_FONT_SIZE_PX,
@@ -414,6 +415,7 @@ fn resolve_font_size(declared: Length, parent_px: f32) -> Length {
     match declared {
         Length::Auto => Length::Auto,
         Length::Px(v) => Length::Px(v),
+        Length::Pt(v) => Length::Px(v * 96.0 / 72.0),
         Length::Em(v) => Length::Px(v * parent_px),
         Length::Rem(v) => Length::Px(v * ROOT_FONT_SIZE_PX),
         Length::Percent(v) => Length::Px(v / 100.0 * parent_px),

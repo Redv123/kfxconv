@@ -1493,7 +1493,9 @@ impl ValueTransform {
                     "rem" => (num, KfxSymbol::Rem),
                     "%" => (num, KfxSymbol::Percent),
                     "lh" => (num, KfxSymbol::Lh),
-                    // px, pt, in, cm and mm convert through KFX_PT_PER_CSS_PX.
+                    // Points stay as authored, as Kindle Previewer keeps them.
+                    "pt" => (num, KfxSymbol::Pt),
+                    // px, in, cm and mm convert through KFX_PT_PER_CSS_PX.
                     _ => {
                         let pixels = convert_to_pixels(num, &css_unit, DEFAULT_BASE_FONT_SIZE);
                         let pt = pixels * KFX_PT_PER_CSS_PX;
@@ -4763,14 +4765,15 @@ mod tests {
         let rules = schema.get("border-spacing").unwrap();
         let rule = &rules[0];
 
-        // em, % and lh pass through; px and pt convert to Pt.
+        // em, %, lh and pt pass through; px converts to pt at 0.45pt each,
+        // as Kindle Previewer writes them.
         assert!(matches!(
             rule.transform.apply("10px"),
             Some(KfxValue::Dimensioned { value, unit }) if value == 4.5 && unit == KfxSymbol::Pt
         ));
         assert!(matches!(
             rule.transform.apply("12pt"),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 7.2 && unit == KfxSymbol::Pt
+            Some(KfxValue::Dimensioned { value, unit }) if value == 12.0 && unit == KfxSymbol::Pt
         ));
         assert!(matches!(
             rule.transform.apply("1.5em"),

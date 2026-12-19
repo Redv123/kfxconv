@@ -344,7 +344,7 @@ fn zero_debug(v: &str) -> bool {
 }
 
 fn zero(l: &Length) -> bool {
-    matches!(l, Length::Px(v) | Length::Em(v) | Length::Rem(v) | Length::Percent(v) if *v == 0.0)
+    matches!(l, Length::Px(v) | Length::Pt(v) | Length::Em(v) | Length::Rem(v) | Length::Percent(v) if *v == 0.0)
 }
 
 fn drawn(style: &BorderStyle) -> bool {

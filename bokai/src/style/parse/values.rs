@@ -426,8 +426,14 @@ pub(crate) fn parse_length(input: &mut Parser<'_, '_>) -> Option<Length> {
                 // lh = current line-height. CSS L4 unit. Default
                 // line-height is ~1.2× font-size, so approximate as 1.2em.
                 "lh" => Length::Em(*value * 1.2),
-                // pt = points, 1pt = 96/72 px
-                "pt" => Length::Px(*value * 96.0 / 72.0),
+                // Absolute units stay in points (see `Length::Pt`); a zero
+                // reads as `0px`, the zero every other check knows.
+                "pt" | "in" | "cm" | "mm" | "pc" if *value == 0.0 => Length::Px(0.0),
+                "pt" => Length::Pt(*value),
+                "pc" => Length::Pt(*value * 12.0),
+                "in" => Length::Pt(*value * 72.0),
+                "cm" => Length::Pt(*value * 72.0 / 2.54),
+                "mm" => Length::Pt(*value * 72.0 / 25.4),
                 _ => return None,
             };
             Some(length)
