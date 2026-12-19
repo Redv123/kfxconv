@@ -1119,6 +1119,7 @@ impl ExportContext {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
         merge_uniform_borders(&mut kfx_style);
+        line_height_to_lh(&mut kfx_style, &ir_style);
         if ir_style.display != crate::style::Display::Inline {
             block_axis_box_to_lh(
                 &mut kfx_style,
@@ -1670,6 +1671,27 @@ fn own_line_height_em(style: &crate::style::ComputedStyle) -> f32 {
         Length::Auto => 1.2,
     };
     if lh.is_finite() && lh > 0.0 { lh } else { 1.2 }
+}
+
+/// Write a stated `line_height` as Kindle Previewer does: in `lh`, where 1lh
+/// is CSS `normal` (1.2em), so `line-height: 1.5` is 1.25lh and the reader's
+/// line-spacing setting scales it.
+fn line_height_to_lh(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    ir_style: &crate::style::ComputedStyle,
+) {
+    use crate::formats::kfx::style_schema::KfxValue;
+    if kfx_style.get(KfxSymbol::LineHeight).is_none() {
+        return;
+    }
+    let lh = own_line_height_em(ir_style) as f64 / 1.2;
+    kfx_style.set(
+        KfxSymbol::LineHeight,
+        KfxValue::Dimensioned {
+            value: (lh * 1e5).round() / 1e5,
+            unit: KfxSymbol::Lh,
+        },
+    );
 }
 
 /// Write the margins and padding on a style's block axis in `lh`, as Kindle
