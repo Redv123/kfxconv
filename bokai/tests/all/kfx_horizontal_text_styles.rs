@@ -575,3 +575,28 @@ fn an_indent_under_an_indented_ancestor_is_a_percentage_of_its_container() {
         Some((2.0, "em".to_string()))
     );
 }
+
+/// A run that spans its whole paragraph styles the paragraph itself, as Send
+/// to Kindle writes it: no style_event, its properties on the paragraph's
+/// style. A run over part of the text, or one a link can reach by its `id`,
+/// keeps its style_event.
+#[test]
+fn a_run_spanning_its_whole_block_styles_the_block() {
+    let css = ".it { font-style: italic; }\n";
+    let body = r#"<p><span class="it">Whole line.</span></p><p>Plain <span class="it">part</span>.</p><p><span class="it" id="t">Target line.</span></p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    let texts = ex.texts();
+    let find = |s: &str| texts.iter().find(|t| t.text == s).expect(s);
+
+    let whole = find("Whole line.");
+    assert!(whole.events.is_empty(), "{:?}", whole.events);
+    let style = &ex.styles[&whole.fields["style"]];
+    assert_eq!(style.get("font_style").map(String::as_str), Some("italic"), "{style:?}");
+
+    let part = find("Plain part.");
+    let covered: Vec<_> = part.events.iter().map(|(c, _, _)| c.as_str()).collect();
+    assert_eq!(covered, ["part"]);
+
+    let target = find("Target line.");
+    assert_eq!(target.events.len(), 1, "{:?}", target.events);
+}

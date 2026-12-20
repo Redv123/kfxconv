@@ -307,6 +307,18 @@ fn walk_node_for_export(
         Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
         _ => crate::formats::kfx::context::RoleStrip::None,
     };
+    // A run spanning the whole block styles the block, as Send to Kindle
+    // writes it: its properties join the block's style and it takes no
+    // style_event, walked below with its own style as its parent's.
+    let folded_run = (node.role != Role::TableCell)
+        .then(|| whole_block_run(chapter, node_id))
+        .flatten()
+        .and_then(|run| {
+            let run_style = chapter.node(run)?.style;
+            let delta = ctx.inline_style_delta(run_style, node.style, &chapter.styles)?;
+            spans.extend(delta);
+            Some((run, run_style))
+        });
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
     let style_symbol = ctx.register_style_id_with_options(
         node.style,
@@ -507,11 +519,51 @@ fn walk_node_for_export(
             {
                 continue;
             }
-            walk_node_for_export(chapter, child, node.style, adjust, sch, ctx, stream);
+            let parent = match folded_run {
+                Some((run, run_style)) if run == child => run_style,
+                _ => node.style,
+            };
+            walk_node_for_export(chapter, child, parent, adjust, sch, ctx, stream);
         }
     }
 
     stream.push(KfxToken::EndElement);
+}
+
+/// The block's one child, when it is a plain styled run over all the block's
+/// text: an `Inline` holding only text, with no `id`, `href` or `epub:type` a
+/// link or note could reach it by, and no tate-chu-yoko, which combines
+/// glyphs inside a line and cannot style a block.
+fn whole_block_run(chapter: &Chapter, block: NodeId) -> Option<NodeId> {
+    let node = chapter.node(block)?;
+    if !node.text.is_empty() && !chapter.text(node.text).is_empty() {
+        return None;
+    }
+    let mut children = chapter.children(block);
+    let run = children.next()?;
+    if children.next().is_some() {
+        return None;
+    }
+    let run_node = chapter.node(run)?;
+    let reachable = chapter.semantics.id(run).is_some()
+        || chapter.semantics.href(run).is_some()
+        || chapter.semantics.epub_type(run).is_some();
+    let combines = chapter
+        .styles
+        .get(run_node.style)
+        .is_some_and(|s| s.text_combine_upright == crate::style::TextCombineUpright::All);
+    let text_only = chapter.children(run).all(|c| {
+        chapter
+            .node(c)
+            .is_some_and(|n| n.role == Role::Text && chapter.children(c).next().is_none())
+    });
+    (run_node.role == Role::Inline
+        && run_node.style != node.style
+        && !reachable
+        && !combines
+        && text_only
+        && chapter.children(run).next().is_some())
+    .then_some(run)
 }
 
 /// Per-column widths (percent) for a table's `column_format` when no `<colgroup>`

@@ -1370,6 +1370,24 @@ impl ExportContext {
                 .is_none_or(|s| s.is_empty())
     }
 
+    /// The properties a run styled `style_id` states over its block styled
+    /// `parent_id`, to be set on the block itself, as Send to Kindle folds a
+    /// run spanning a whole paragraph. `None` where a length is among them:
+    /// a run's `em` is its block's, and would change meaning on the block.
+    pub fn inline_style_delta(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) -> Option<Vec<(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)>> {
+        use crate::formats::kfx::style_schema::KfxValue;
+        let delta = self.build_memoized_ir_style(style_id, parent_id, style_pool, None, false)?;
+        if delta.is_empty() || delta.iter().any(|(_, v)| matches!(v, KfxValue::Dimensioned { .. })) {
+            return None;
+        }
+        Some(delta.iter().cloned().collect())
+    }
+
     /// Register an IR style with extra KFX properties, a cell's `table_column_span` /
     /// `table_row_span`, as part of its identity.
     pub fn register_style_id_with_extras(
