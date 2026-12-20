@@ -245,6 +245,62 @@ enum Kind {
 struct Piece<'a> {
     text: &'a str,
     kind: Kind,
+    pos: Pos,
+}
+
+/// The IPADIC part of speech a [`FIXED_UNITS`] pattern asks of a morpheme.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pos {
+    /// `助詞`
+    Particle,
+    /// `助動詞`
+    Auxiliary,
+    /// `名詞,非自立`: the nominalizing `の` of `買うのは`
+    DependentNoun,
+    Other,
+}
+
+/// Morpheme sequences Amazon's `$696` keeps as one unit wherever IPADIC
+/// segments them so (measured on a Send to Kindle conversion: every
+/// occurrence at a word edge whole). Each crosses parts of speech, or is no
+/// headword, so the dictionary-guided merge of [`flush_run`] never joins it:
+/// `の` here is a noun, and `で` in `現実的で|は` an auxiliary.
+const FIXED_UNITS: &[&[(&str, &[Pos])]] = &[
+    &[("の", &[Pos::DependentNoun, Pos::Particle]), ("は", &[Pos::Particle])],
+    &[("で", &[Pos::Auxiliary, Pos::Particle]), ("は", &[Pos::Particle])],
+    &[
+        ("な", &[Pos::Auxiliary]),
+        ("の", &[Pos::DependentNoun]),
+        ("が", &[Pos::Particle]),
+    ],
+    &[("くらい", &[Pos::Particle]), ("の", &[Pos::Particle])],
+];
+
+/// Fold the tail of `run`, which spells a stretch of `slice` ending at byte
+/// `end`, into one [`Kind::Fixed`] piece where it matches a [`FIXED_UNITS`]
+/// pattern. A run's pieces are contiguous: a gap flushes it.
+fn fold_fixed_unit<'a>(run: &mut Vec<Piece<'a>>, slice: &'a str, end: usize) {
+    for unit in FIXED_UNITS {
+        let Some(start) = run.len().checked_sub(unit.len()) else {
+            continue;
+        };
+        let tail = &run[start..];
+        let matches = tail
+            .iter()
+            .zip(unit.iter())
+            .all(|(piece, (text, pos))| piece.text == *text && pos.contains(&piece.pos));
+        if !matches {
+            continue;
+        }
+        let bytes: usize = tail.iter().map(|p| p.text.len()).sum();
+        run.truncate(start);
+        run.push(Piece {
+            text: &slice[end - bytes..end],
+            kind: Kind::Fixed,
+            pos: Pos::Other,
+        });
+        return;
+    }
 }
 
 /// Whether merging content morphemes into `joined` is safe. A dictionary's
@@ -352,6 +408,13 @@ fn emit_segment(
                 emit_unknown_hiragana(seg, s, out, pending_gap);
             }
         } else if clen > 0 {
+            let dependent_noun = tok.get_detail(1) == Some("非自立");
+            let pos = match tok.get_detail(0).unwrap_or("") {
+                "助詞" => Pos::Particle,
+                "助動詞" => Pos::Auxiliary,
+                "名詞" if dependent_noun => Pos::DependentNoun,
+                _ => Pos::Other,
+            };
             let kind = match tok.get_detail(0).unwrap_or("") {
                 // A particle written in katakana is no modern particle: it is
                 // IPADIC reading a name's tail as kanbun `ノ` (`ベン|ノ|の` for
@@ -361,7 +424,8 @@ fn emit_segment(
                 "助動詞" | "記号" => Kind::Fixed,
                 _ => Kind::Content,
             };
-            run.push(Piece { text: s, kind });
+            run.push(Piece { text: s, kind, pos });
+            fold_fixed_unit(&mut run, slice, end);
         }
         prev_byte = end;
     }
@@ -555,6 +619,25 @@ mod tests {
         let dict = LookupDict::from_words(["に‐は"]);
         let words = words_with("町には", &dict);
         assert_eq!(words.last().map(String::as_str), Some("には"));
+    }
+
+    #[test]
+    fn keeps_amazons_fixed_units_whole_without_a_dictionary() {
+        let words = |text: &str| {
+            let b = word_boundaries_for_runs_with(std::iter::once(Some(text)), None);
+            slice_words(text, &b)
+        };
+        // `の` a noun, `で` an auxiliary, `くらいの` no headword: Amazon keeps each whole.
+        assert_eq!(
+            words("買うのは現実的ではない"),
+            ["買う", "のは", "現実", "的", "では", "ない"]
+        );
+        assert_eq!(words("空腹なのが辛い")[..2], ["空腹", "なのが"]);
+        assert_eq!(words("しょうがないくらいの音")[2], "くらいの");
+        assert_eq!(words("ここでは")[1], "では");
+        // Only where IPADIC cuts so: `もの|は` and `でも` stay as they were.
+        assert_eq!(words("ものは"), ["もの", "は"]);
+        assert_eq!(words("それでも"), ["それでも"]);
     }
 
     #[test]
