@@ -427,7 +427,8 @@ pub(super) fn image_fxl_to_kfx(
         ContentFacts::default(),
     ));
     // 2. book_metadata ($490) — reuse the reflowable builder (reads Book metadata)
-    ctx.has_publisher_fonts = has_publisher_fonts(book);
+    let silent_fonts = fonts_drawing_nothing(book);
+    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
     ctx.fixed_layout_book = true;
     ctx.double_page_spread = any_spread;
     ctx.publisher_panels = units

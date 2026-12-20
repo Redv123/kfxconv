@@ -66,14 +66,37 @@ pub(super) fn build_metadata_fragment(meta: &crate::model::Metadata, ctx: &Expor
     KfxFragment::nameless(KfxSymbol::Metadata, metadata)
 }
 
-/// Build the book metadata fragment ($490) — categorised_metadata, mapped from
-/// IR metadata by the schema in `kfx/metadata.rs`. Also answers whether the book
-/// ships a typeface of its own AND references it.
-pub(super) fn has_publisher_fonts(book: &mut Book) -> bool {
+/// Whether the book ships a typeface of its own, outside `silent`, AND
+/// references it.
+pub(super) fn has_publisher_fonts(book: &mut Book, silent: &HashSet<std::path::PathBuf>) -> bool {
     if book.font_faces().is_empty() {
         return false;
     }
-    book.list_assets().iter().any(|p| is_font_asset(p))
+    book.list_assets()
+        .iter()
+        .any(|p| is_font_asset(p) && !silent.contains(p))
+}
+
+/// The book's font assets a Kindle draws nothing from
+/// ([`device_glyphs::draws_from`](crate::formats::kfx::device_glyphs::draws_from)),
+/// which the export leaves out with the `font` entities naming them.
+pub(super) fn fonts_drawing_nothing(book: &mut Book) -> HashSet<std::path::PathBuf> {
+    let fonts: Vec<std::path::PathBuf> = book
+        .list_assets()
+        .iter()
+        .filter(|p| is_font_asset(p))
+        .cloned()
+        .collect();
+    let loaded = book.load_assets(&fonts);
+    fonts
+        .into_iter()
+        .zip(loaded)
+        .filter(|(_, data)| {
+            data.as_ref()
+                .is_ok_and(|d| !crate::formats::kfx::device_glyphs::draws_from(d))
+        })
+        .map(|(path, _)| path)
+        .collect()
 }
 
 pub(super) fn build_book_metadata_fragment(

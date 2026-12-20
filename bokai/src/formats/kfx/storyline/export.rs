@@ -330,6 +330,12 @@ fn walk_node_for_export(
         node_adjust,
     );
     elem.style_symbol = Some(style_symbol);
+    // `render_inline` sets an image sized in `em` or `rem` in a line, like a glyph.
+    elem.render_inline = node.role == Role::Image
+        && chapter
+            .styles
+            .get(node.style)
+            .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
 
     // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
     // `Role::Image`, or `Role::TableCell` (which is already `type: container`).
@@ -1276,6 +1282,14 @@ fn emit_flattened_segments(
             }
         }
     }
+}
+
+/// True when `length` is relative to a font size (`em`, `rem`).
+fn sized_by_font(length: crate::style::Length) -> bool {
+    matches!(
+        length,
+        crate::style::Length::Em(_) | crate::style::Length::Rem(_)
+    )
 }
 
 /// Emit `Link`, `Inline` and `Text` content through the flattening walk, each

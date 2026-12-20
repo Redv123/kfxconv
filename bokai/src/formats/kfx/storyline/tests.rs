@@ -1198,6 +1198,62 @@ fn test_image_only_paragraph_keeps_block_shape() {
 }
 
 #[test]
+fn pictures_sized_in_ems_share_a_line_with_no_text() {
+    // `<p><img/><img/></p>` at 1em: two `render: inline` pictures in order; an
+    // unsized image alone in a paragraph stays a block.
+    let mut chapter = Chapter::new();
+    let glyph = chapter.styles.intern(ComputedStyle {
+        height: Length::Em(1.0),
+        ..ComputedStyle::default()
+    });
+
+    let line = chapter.alloc_node(Node::new(Role::Paragraph));
+    chapter.append_child(chapter.root(), line);
+    for src in ["images/a.png", "images/b.png"] {
+        let mut img = Node::new(Role::Image);
+        img.style = glyph;
+        let img = chapter.alloc_node(img);
+        chapter.semantics.set_src(img, src);
+        chapter.append_child(line, img);
+    }
+    let plate = chapter.alloc_node(Node::new(Role::Paragraph));
+    chapter.append_child(chapter.root(), plate);
+    let img = chapter.alloc_node(Node::new(Role::Image));
+    chapter.semantics.set_src(img, "images/plate.jpg");
+    chapter.append_child(plate, img);
+
+    let mut ctx = ExportContext::new();
+    let ion = build_storyline_ion(&chapter, &mut ctx);
+
+    let IonValue::List(elements) = ion else {
+        panic!("storyline root must be a list");
+    };
+    let Some(IonValue::List(pictures)) = struct_field(&elements[0], KfxSymbol::ContentList) else {
+        panic!("the line must carry its pictures");
+    };
+    assert_eq!(pictures.len(), 2);
+    assert!(struct_field(&elements[0], KfxSymbol::Content).is_none());
+    for picture in pictures {
+        assert!(has_symbol_field(picture, KfxSymbol::Type, KfxSymbol::Image));
+        assert!(has_symbol_field(
+            picture,
+            KfxSymbol::Render,
+            KfxSymbol::Inline
+        ));
+    }
+    let id = |picture: &IonValue| match struct_field(picture, KfxSymbol::Id) {
+        Some(IonValue::Int(id)) => *id,
+        other => panic!("a picture must carry its id, got {other:?}"),
+    };
+    assert!(id(&pictures[0]) < id(&pictures[1]), "in document order");
+
+    let Some(IonValue::List(block)) = struct_field(&elements[1], KfxSymbol::ContentList) else {
+        panic!("the plate's paragraph must carry the image");
+    };
+    assert!(struct_field(&block[0], KfxSymbol::Render).is_none());
+}
+
+#[test]
 fn test_captioned_figure_migrates_image_into_content_list() {
     // `<div class="pic"><img/>caption</div>`: image first, caption after.
     // The image migrates into the interleave, giving `content_list =

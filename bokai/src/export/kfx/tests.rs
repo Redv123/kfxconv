@@ -143,6 +143,60 @@ fn a_body_set_in_a_face_the_book_lacks_names_no_publisher_default() {
 }
 
 #[test]
+fn a_font_a_kindle_draws_nothing_from_stays_out_of_the_book() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut put = |name: &str, data: &[u8]| {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    };
+    put("mimetype", b"application/epub+zip");
+    put(
+        "META-INF/container.xml",
+        br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+    );
+    put(
+        "content.opf",
+        br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:0c9e8b7a-6d5c-4b3a-9f8e-7d6c5b4a3f2e</dc:identifier><dc:title>Fonts</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="s" href="s.css" media-type="text/css"/><item id="f1" href="colour.ttf" media-type="font/ttf"/><item id="f2" href="outline.ttf" media-type="font/ttf"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+    );
+    put(
+        "s.css",
+        b"@font-face { font-family: Colour; src: url(colour.ttf); }\n@font-face { font-family: Outline; src: url(outline.ttf); }\np { font-family: Colour, Outline; }\n",
+    );
+    put(
+        "c.xhtml",
+        br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" type="text/css" href="s.css"/></head><body><p>Text.</p></body></html>"#,
+    );
+    put("colour.ttf", &crate::font::tests::color_face(16));
+    put("outline.ttf", &crate::font::tests::face_covering(&['T']));
+    let epub = zip.finish().unwrap().into_inner();
+
+    let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
+    let mut kfx = std::io::Cursor::new(Vec::new());
+    book.export(crate::Format::Kfx, &mut kfx).unwrap();
+    let data = crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap();
+
+    assert_eq!(data.font_locations.len(), 1, "one bcRawFont");
+    let families: Vec<&str> = data
+        .by_type
+        .get(&(KfxSymbol::Font as u64))
+        .into_iter()
+        .flat_map(|fonts| fonts.values())
+        .filter_map(|font| match font {
+            IonValue::Struct(fields) => fields.iter().find_map(|(id, v)| match v {
+                IonValue::String(family) if *id == KfxSymbol::FontFamily as u64 => {
+                    Some(family.as_str())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(families, ["Outline"]);
+}
+
+#[test]
 fn every_export_carries_the_key_a_kindle_reads_the_book_by() {
     let by_asin =
         kfx_from_epub_with(r#"<dc:identifier id="ASIN">B00EXAMPL3</dc:identifier>"#).metadata;

@@ -426,6 +426,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
 
                     let mut builder = IonBuilder::with_fields(fields, container_id);
                     builder.is_image = elem.role == Role::Image;
+                    builder.render_inline = elem.render_inline;
                     builder.word_boundaries = elem.word_boundaries.clone();
                     stack.push(builder);
                 }
@@ -434,12 +435,17 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                 if let Some(completed) = stack.pop() {
                     let is_inner = completed.is_inner_wrapper_text;
                     let inline_image = completed.is_image;
+                    let in_line = completed.render_inline;
                     if let Some(parent) = stack.last_mut() {
                         let built = completed.build(ctx);
                         if inline_image && parent.has_real_text_so_far() {
                             // `absorb_inline_image` for an image closing inside a
                             // text-bearing element (`（河出<img/>文庫）`), at its
                             // own position in the parent's `content_list`.
+                            parent.absorb_inline_image(built);
+                        } else if inline_image && in_line && parent.holds_only_images() {
+                            // `inline_leading_images`: earlier images share this one's line.
+                            parent.inline_leading_images();
                             parent.absorb_inline_image(built);
                         } else {
                             parent.add_child(built);
@@ -594,6 +600,8 @@ pub(super) struct IonBuilder {
     /// True when this element is a plain (non-wrapped) image — lets
     /// EndElement route it into a text-bearing parent's inline runs.
     is_image: bool,
+    /// True for an image set in a line, text or none: EndElement routes it into the parent's runs.
+    render_inline: bool,
     /// The source's `$696 word_boundary_list`, carried through from the IR; `build`
     /// re-emits it where it sums to the element's span.
     word_boundaries: Vec<i64>,
@@ -614,6 +622,7 @@ impl IonBuilder {
             inline_runs: Vec::new(),
             inline_foreign_chars: 0,
             is_image: false,
+            render_inline: false,
             word_boundaries: Vec::new(),
         }
     }
@@ -632,6 +641,7 @@ impl IonBuilder {
             inline_runs: Vec::new(),
             inline_foreign_chars: 0,
             is_image: false,
+            render_inline: false,
             word_boundaries: Vec::new(),
         }
     }
@@ -643,14 +653,8 @@ impl IonBuilder {
     /// Append text to this element's accumulated content, returning the
     /// character offset (not byte) where it starts.
     pub(super) fn append_text(&mut self, text: &str) -> usize {
-        // Text after image-only children (`<p><img/>text…`): move those images
-        // into the inline interleave, in place.
-        if !self.children.is_empty() && self.children.iter().all(is_image_struct) {
-            let migrated: Vec<IonValue> = self.children.drain(..).collect();
-            for img in migrated {
-                self.absorb_inline_image(img);
-            }
-        }
+        // `inline_leading_images`: image-only children before this text join its line.
+        self.inline_leading_images();
         let offset = self.accumulated_char_count;
         self.accumulated_text.push_str(text);
         self.accumulated_char_count += text.chars().count();
@@ -662,6 +666,21 @@ impl IonBuilder {
     /// in-run image in place of appending it as a block child.
     fn has_real_text_so_far(&self) -> bool {
         !self.inline_runs.is_empty() || !self.accumulated_text.is_empty()
+    }
+
+    /// True when every one of `children` is an image, or `children` is empty.
+    fn holds_only_images(&self) -> bool {
+        self.children.iter().all(is_image_struct)
+    }
+
+    /// Move image-only children into the inline interleave, in place.
+    fn inline_leading_images(&mut self) {
+        if !self.children.is_empty() && self.holds_only_images() {
+            let migrated: Vec<IonValue> = self.children.drain(..).collect();
+            for img in migrated {
+                self.absorb_inline_image(img);
+            }
+        }
     }
 
     /// Absorb a nested element into the inline interleave: flush the pending text

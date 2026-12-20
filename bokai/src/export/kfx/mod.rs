@@ -331,8 +331,9 @@ fn build_kfx_container(
 
     // 1e. Register resource paths and create short names
     let asset_paths: Vec<_> = book.list_assets().to_vec();
+    let silent_fonts = fonts_drawing_nothing(book);
     for asset_path in &asset_paths {
-        if is_media_asset(asset_path) {
+        if is_media_asset(asset_path) && !silent_fonts.contains(asset_path) {
             let href = asset_path.to_string_lossy().to_string();
             ctx.resource_registry.register(&href, &mut ctx.symbols);
             // Create and intern the short name (e.g., "e0")
@@ -389,7 +390,7 @@ fn build_kfx_container(
     ));
 
     // Offering the publisher's typefaces is a metadata claim, settled first
-    ctx.has_publisher_fonts = has_publisher_fonts(book);
+    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
 
     // 2b. Book metadata fragment ($490) - contains categorised_metadata
     fragments.push(build_book_metadata_fragment(book, &container_id, &ctx));
@@ -539,7 +540,7 @@ fn build_kfx_container(
     let bundle_paths: Vec<std::path::PathBuf> = asset_paths
         .iter()
         .filter(|p| {
-            if !is_media_asset(p) {
+            if !is_media_asset(p) || silent_fonts.contains(*p) {
                 return false;
             }
             if is_font_asset(p)

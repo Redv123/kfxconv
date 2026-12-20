@@ -337,6 +337,12 @@ fn convert_epub_to_kfx(
     handle.set_metadata_override(book_metadata_override(handle.metadata(), book));
     // `ColorMode::Color` encodes a grayscale page as `8bppGray`.
     handle.set_image_color_mode(bokai::jxr::ColorMode::Color);
+    // `kindle_pictures`: the characters no Kindle font draws, as pictures from
+    // this computer's colour faces, set in the KFX's text; the EPUB keeps its own.
+    match crate::library::editor::kindle_pictures(source_path) {
+        Ok(pictures) => handle.set_glyph_pictures(pictures),
+        Err(e) => eprintln!("[sidle/convert] book {} glyph pictures: {e:#}", book.id),
+    }
     let mut writer = File::create(&tmp_path)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", tmp_path.display()))?;
     let exported = handle.export_with_progress(bokai::Format::Kfx, &mut writer, on_progress);
