@@ -43,6 +43,12 @@ fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookDat
 /// `body_stack`, with `face_css` (an `@font-face` rule or nothing) and a
 /// font file at `fonts/f.otf`.
 fn kfx_with_body_font(face_css: &str, body_stack: &str) -> Vec<u8> {
+    kfx_with_fonts(face_css, body_stack, "")
+}
+
+/// [`kfx_with_body_font`] with `extra_css` appended, for a chapter that opens
+/// on a short `<h2>` before its body paragraph.
+fn kfx_with_fonts(face_css: &str, body_stack: &str, extra_css: &str) -> Vec<u8> {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -72,12 +78,12 @@ fn kfx_with_body_font(face_css: &str, body_stack: &str) -> Vec<u8> {
     );
     put(
         "s.css",
-        format!("{face_css}\nbody {{ font-family: {body_stack}; }}").as_bytes(),
+        format!("{face_css}\nbody {{ font-family: {body_stack}; }}\n{extra_css}").as_bytes(),
     );
     put("fonts/f.otf", b"OTTO\0\0\0\0");
     put(
         "c.xhtml",
-        r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" href="s.css"/></head><body><p>吾輩は猫である。名前はまだ無い。</p></body></html>"#.as_bytes(),
+        r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" href="s.css"/></head><body><h2>猫</h2><p>吾輩は猫である。名前はまだ無い。</p></body></html>"#.as_bytes(),
     );
     let epub = zip.finish().unwrap().into_inner();
     let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
@@ -113,6 +119,20 @@ fn a_body_set_in_an_embedded_face_names_it_as_the_publisher_default() {
     );
     assert_eq!(document_font_family(&kfx).as_deref(), Some("embedded"));
     assert!(contains(&kfx, "default,Embedded,serif"));
+}
+
+#[test]
+fn a_stack_headed_by_the_body_face_defers_to_the_reader_font() {
+    // Send to Kindle's shape: a heading that names the body's typeface first,
+    // here with it repeated, defers to `default` like the body, so the
+    // reader's font choice reaches headings too.
+    let kfx = kfx_with_fonts(
+        r#"@font-face { font-family: "Embedded"; src: url("fonts/f.otf"); }"#,
+        r#""Embedded", serif"#,
+        r#"h2 { font-family: "Embedded", "Embedded", sans-serif; }"#,
+    );
+    assert!(contains(&kfx, "default,Embedded,sans-serif"));
+    assert!(!contains(&kfx, "Embedded,Embedded"));
 }
 
 #[test]

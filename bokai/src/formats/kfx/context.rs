@@ -13,14 +13,23 @@ use super::transforms::encode_base32;
 /// The `font_family` value naming no typeface of its own; any other value pins one.
 const READER_DEFAULT_FONT: &str = "default";
 
-/// `READER_DEFAULT_FONT` at the head of `stack`: `booksming, serif` becomes
-/// `default,booksming,serif`. A stack headed by `default` returns unchanged.
+/// `READER_DEFAULT_FONT` at the head of `stack`, each family once:
+/// `booksming, booksming, serif` becomes `default,booksming,serif`. A stack
+/// headed by `default` keeps its head.
 fn with_reader_font_first(stack: &str) -> String {
     let compact = crate::style::compact_font_stack(stack);
-    if crate::style::preferred_font_face(&compact).eq_ignore_ascii_case(READER_DEFAULT_FONT) {
-        return compact;
+    let mut families: Vec<&str> = Vec::new();
+    for family in compact.split(',') {
+        let name = family.trim_matches('"');
+        if !families.iter().any(|f| f.trim_matches('"').eq_ignore_ascii_case(name)) {
+            families.push(family);
+        }
     }
-    format!("{READER_DEFAULT_FONT},{compact}")
+    let deduped = families.join(",");
+    if crate::style::preferred_font_face(&deduped).eq_ignore_ascii_case(READER_DEFAULT_FONT) {
+        return deduped;
+    }
+    format!("{READER_DEFAULT_FONT},{deduped}")
 }
 
 /// Symbol table for KFX export: string ↔ symbol ID for the exported file.
@@ -1038,14 +1047,18 @@ impl ExportContext {
     }
 
     /// `ir_style` with the box model transposed for the document axis and the
-    /// body font from [`Self::reader_font_family`].
+    /// body font from [`Self::reader_font_family`] deferred to the reader's: any
+    /// stack headed by the body's face, as Send to Kindle does, not only the
+    /// body's own stack (`"F", "F", serif` on a heading over a `"F", serif` body).
     fn prepared_ir_style<'a>(
         &self,
         ir_style: &'a crate::style::ComputedStyle,
     ) -> std::borrow::Cow<'a, crate::style::ComputedStyle> {
+        use crate::style::preferred_font_face;
         let mut out = self.box_transposed_ir_style(ir_style);
         if let Some(stack) = out.font_family.as_deref()
-            && self.reader_font_family.as_deref() == Some(stack)
+            && let Some(body) = self.reader_font_family.as_deref()
+            && preferred_font_face(stack).eq_ignore_ascii_case(preferred_font_face(body))
         {
             let deferred = with_reader_font_first(stack);
             out.to_mut().font_family = Some(deferred);
