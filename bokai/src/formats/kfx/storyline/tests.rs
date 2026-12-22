@@ -2158,6 +2158,29 @@ fn a_first_letter_of_generated_text_has_no_zero_width_space_beside_it() {
     }
 }
 
+/// A drop cap counts the punctuation beside its letter, however much; a
+/// floated sentence is none.
+#[test]
+fn a_drop_cap_may_hold_more_than_three_characters() {
+    use crate::formats::kfx::style_schema::KfxValue;
+    let look = "{ float: left; font-size: 3em }";
+    for (body, selector, chars) in [
+        ("<p>……「漢字</p>", "p::first-letter", Some(4)),
+        ("<p>A... word</p>", "p::first-letter", Some(4)),
+        ("<p>A...... word</p>", "p::first-letter", Some(7)),
+        ("<p><span>ABCDEFGH</span> word</p>", "span", Some(8)),
+        ("<p><span>A whole sentence</span> word</p>", "span", None),
+    ] {
+        let out = export_html(body, &format!("{selector} {look}"));
+        let block = of_kind(&out, KfxSymbol::Text)[0];
+        assert_eq!(
+            block.style.get(KfxSymbol::DropcapChars),
+            chars.map(KfxValue::Integer).as_ref(),
+            "{body}"
+        );
+    }
+}
+
 /// An opaque background takes the wrapper Kindle Previewer paints a
 /// block's `fill_color` on; a transparent one does not.
 #[test]

@@ -859,8 +859,12 @@ pub(super) enum FlatSegment {
     },
 }
 
+/// The most characters taken for a drop cap: as many as Kindle Previewer was
+/// seen to take. A longer float is read as a passage of its own.
+const DROP_CAP_CHARS: usize = 8;
+
 /// True for a floated (`float: left`) inline that opens its block with one to
-/// three characters set larger than the block's text: the CSS drop cap,
+/// [`DROP_CAP_CHARS`] characters set larger than the block's text: the CSS drop cap,
 /// which Kindle Previewer turns into the block's native `dropcap_*`.
 pub(super) fn is_drop_cap_span(chapter: &Chapter, node_id: NodeId) -> bool {
     drop_cap_span_metrics(chapter, node_id).is_some()
@@ -895,7 +899,7 @@ fn drop_cap_span_metrics(chapter: &Chapter, node_id: NodeId) -> Option<(i64, f32
     let mut text = String::new();
     collect_text_recursive(chapter, node_id, &mut text);
     let chars = text.trim().chars().count();
-    if !(1..=3).contains(&chars) {
+    if !(1..=DROP_CAP_CHARS).contains(&chars) {
         return None;
     }
     let parent_abs = chapter.styles.get(parent.style).map_or(1.0, font_size_abs_em);
