@@ -32,6 +32,26 @@ fn element_note_classification(elem: &ElementStart, ctx: &ExportContext) -> Opti
     })
 }
 
+/// Write the marker, its position and the indent of a list or an item.
+fn push_list_format(elem: &ElementStart, fields: &mut Vec<(u64, IonValue)>) {
+    let format = &elem.list_format;
+    if let Some(marker) = format.marker {
+        fields.push((sym!(ListStyle), IonValue::Symbol(marker as u64)));
+    }
+    if let Some(position) = format.position {
+        fields.push((sym!(ListStylePosition), IonValue::Symbol(position as u64)));
+    }
+    if let Some(em) = format.indent_em {
+        fields.push((
+            sym!(ListIndent),
+            IonValue::Struct(vec![
+                (sym!(Value), IonValue::Decimal(format!("{em}"))),
+                (sym!(Unit), IonValue::Symbol(sym!(Em))),
+            ]),
+        ));
+    }
+}
+
 /// Push `$615 yj.classification` for a note body, and `$183 position` =
 /// `footer` when that classification is `footnote`.
 fn push_note_classification(
@@ -140,14 +160,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ctx.record_heading_with_id(level, outer_id);
                     }
 
-                    // Add list_style for ordered lists and list_style_position: outside for all lists
-                    if elem.role == Role::OrderedList {
-                        outer_fields.push((sym!(ListStyle), IonValue::Symbol(sym!(Numeric))));
-                    }
-                    if matches!(elem.role, Role::UnorderedList | Role::OrderedList) {
-                        outer_fields
-                            .push((sym!(ListStylePosition), IonValue::Symbol(sym!(Outside))));
-                    }
+                    push_list_format(elem, &mut outer_fields);
 
                     // Add layout_hints
                     let layout_hint = match elem.role {
@@ -347,13 +360,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ctx.record_heading_with_id(level, container_id);
                     }
 
-                    // Add list_style for ordered lists and list_style_position: outside for all lists
-                    if elem.role == Role::OrderedList {
-                        fields.push((sym!(ListStyle), IonValue::Symbol(sym!(Numeric))));
-                    }
-                    if matches!(elem.role, Role::UnorderedList | Role::OrderedList) {
-                        fields.push((sym!(ListStylePosition), IonValue::Symbol(sym!(Outside))));
-                    }
+                    push_list_format(elem, &mut fields);
 
                     // Add layout_hints based on element role and semantics
                     let layout_hint = match elem.role {

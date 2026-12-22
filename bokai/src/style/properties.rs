@@ -524,6 +524,18 @@ enum_property! {
         LowerRoman => "lower-roman",
         /// Uppercase roman numerals
         UpperRoman => "upper-roman",
+        /// Decimal numbers padded to two digits
+        DecimalLeadingZero => "decimal-leading-zero",
+        /// Han numerals (一, 二, 三)
+        CjkIdeographic => "cjk-ideographic",
+        /// Lowercase Greek letters
+        LowerGreek => "lower-greek",
+        /// Katakana in dictionary order
+        Katakana => "katakana",
+        /// Armenian numerals
+        Armenian => "armenian",
+        /// Georgian numerals
+        Georgian => "georgian",
     }
 }
 
@@ -537,6 +549,12 @@ impl ListStyleType {
                 | Self::UpperAlpha
                 | Self::LowerRoman
                 | Self::UpperRoman
+                | Self::DecimalLeadingZero
+                | Self::CjkIdeographic
+                | Self::LowerGreek
+                | Self::Katakana
+                | Self::Armenian
+                | Self::Georgian
         )
     }
 }

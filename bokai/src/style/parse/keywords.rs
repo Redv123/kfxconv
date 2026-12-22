@@ -38,7 +38,22 @@ keyword_parser!(parse_visibility, Visibility);
 keyword_parser!(parse_box_sizing, BoxSizing);
 keyword_parser!(parse_word_break, WordBreak);
 keyword_parser!(parse_overflow_wrap, OverflowWrap);
-keyword_parser!(parse_list_style_type, ListStyleType);
+
+/// Parse a `list-style-type` keyword, with the names CSS gives as synonyms.
+pub(crate) fn parse_list_style_type(input: &mut Parser<'_, '_>) -> Option<ListStyleType> {
+    list_style_type_keyword(input.expect_ident_cloned().ok()?.as_ref())
+}
+
+fn list_style_type_keyword(name: &str) -> Option<ListStyleType> {
+    let name = name.to_ascii_lowercase();
+    match name.as_str() {
+        "lower-latin" => Some(ListStyleType::LowerAlpha),
+        "upper-latin" => Some(ListStyleType::UpperAlpha),
+        "upper-armenian" => Some(ListStyleType::Armenian),
+        other => ListStyleType::from_css(other),
+    }
+}
+
 keyword_parser!(parse_list_style_position, ListStylePosition);
 keyword_parser!(parse_border_collapse, BorderCollapse);
 /// Parse `vertical-align`. Per spec the keyword is `middle`, but real EPUBs
@@ -202,18 +217,7 @@ pub(crate) fn parse_list_style_shorthand(input: &mut Parser<'_, '_>) -> Vec<Decl
         if let Ok(ident) = input.expect_ident_cloned() {
             let ident_lower = ident.to_ascii_lowercase();
             // Check for list-style-type values
-            let maybe_type = match ident_lower.as_ref() {
-                "none" => Some(ListStyleType::None),
-                "disc" => Some(ListStyleType::Disc),
-                "circle" => Some(ListStyleType::Circle),
-                "square" => Some(ListStyleType::Square),
-                "decimal" => Some(ListStyleType::Decimal),
-                "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
-                "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
-                "lower-roman" => Some(ListStyleType::LowerRoman),
-                "upper-roman" => Some(ListStyleType::UpperRoman),
-                _ => None,
-            };
+            let maybe_type = list_style_type_keyword(&ident_lower);
             if maybe_type.is_some() && list_style_type.is_none() {
                 list_style_type = maybe_type;
                 continue;

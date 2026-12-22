@@ -279,7 +279,10 @@ fn walk_node_for_export(
     }
 
     // Build element start with semantics
-    let mut elem = ElementStart::new(node.role);
+    // A list with no markers is so many plain blocks.
+    let markerless = list_format::is_markerless(chapter, node_id);
+    let role = if markerless { Role::Container } else { node.role };
+    let mut elem = ElementStart::new(role);
     elem.node_id = Some(node_id);
     // The id the source gave this element, handed back out by `claim_id`.
     elem.source_element = chapter.semantics.source_element(node_id);
@@ -300,10 +303,12 @@ fn walk_node_for_export(
         spans.push((KfxSymbol::DropcapChars, KfxValue::Integer(chars)));
         spans.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
     }
-    // Lists shed their authored start-edge indent, and table cells shed
-    // authored widths (column_format carries them).
-    let strip = match node.role {
+    // Lists shed the padding their items take as an indent, and table cells
+    // shed authored widths (column_format carries them).
+    let strip = match role {
         Role::UnorderedList | Role::OrderedList => crate::formats::kfx::context::RoleStrip::ListIndent,
+        Role::ListItem => crate::formats::kfx::context::RoleStrip::ListMarker,
+        _ if markerless => crate::formats::kfx::context::RoleStrip::ListMarker,
         Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
         Role::TableRow | Role::TableHead | Role::TableBody | Role::TableFoot => {
             crate::formats::kfx::context::RoleStrip::RowAlign
@@ -323,6 +328,18 @@ fn walk_node_for_export(
             Some((run, run_style))
         });
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
+    if markerless
+        && ctx.html_source
+        && let Some(inset) = list_format::markerless_inset(chapter, node_id) {
+        let percent = inset as f64 * 100.0 / (1.0 - node_adjust.inline.inset as f64);
+        spans.push((
+            KfxSymbol::PaddingLeft,
+            crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                value: (percent * 1e3 + 0.5).floor() / 1e3,
+                unit: KfxSymbol::Percent,
+            },
+        ));
+    }
     let sized = chapter
         .semantics
         .src(node_id)
@@ -409,7 +426,7 @@ fn walk_node_for_export(
         resource_registry: Some(&ctx.resource_registry),
     };
     let mut kfx_attrs = sch.export_attributes(
-        node.role,
+        role,
         |target| match target {
             SemanticTarget::Href => chapter.semantics.href(node_id).map(|s| s.to_string()),
             SemanticTarget::Src => chapter.semantics.src(node_id).map(|s| s.to_string()),
@@ -507,7 +524,15 @@ fn walk_node_for_export(
         }
     }
 
-    elem.list_start = chapter.semantics.list_start(node_id);
+    if !markerless {
+        let wm = chapter
+            .styles
+            .get(node.style)
+            .map(|s| ctx.rendered_writing_mode(s.writing_mode))
+            .unwrap_or_default();
+        elem.list_format = list_format::list_format(chapter, node_id, wm).unwrap_or_default();
+        elem.list_start = chapter.semantics.list_start(node_id);
+    }
 
     stream.push(KfxToken::start_element(elem));
 

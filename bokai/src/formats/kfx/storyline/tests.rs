@@ -491,6 +491,7 @@ fn test_build_ir_with_image() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
 
@@ -536,6 +537,7 @@ fn test_build_ir_with_text_content() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
 
@@ -589,6 +591,7 @@ fn test_build_ir_with_heading() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
 
@@ -646,6 +649,7 @@ fn test_build_ir_with_link_span() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
 
@@ -717,6 +721,7 @@ fn test_interleave_style_events_apply_to_runs() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.push(KfxToken::Text("「いや".to_string()));
     // Nested tate-chu-yoko run: 2 characters of its own, one position
@@ -750,6 +755,7 @@ fn test_interleave_style_events_apply_to_runs() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
     stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -877,6 +883,7 @@ fn test_interleave_offset_anchor_stamps_in_event_space() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.push(KfxToken::Text("「いや".to_string()));
     stream.push(KfxToken::start_element(ElementStart {
@@ -908,6 +915,7 @@ fn test_interleave_offset_anchor_stamps_in_event_space() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
     stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -2348,6 +2356,7 @@ fn test_nested_spans_link_containing_inline() {
         list_start: None,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
     stream.end_element();
 
@@ -3122,6 +3131,7 @@ fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
         crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = wm;
+    ctx.html_source = true;
     for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
         ctx.image_dimensions.insert(href.to_string(), size);
     }
@@ -3397,4 +3407,99 @@ fn an_image_in_a_cell_or_an_svg_fits_its_box() {
         image_box(&svg("width='200' height='150'"), S::HorizontalTb).1,
         Some((39.063, S::Percent))
     );
+}
+
+/// `list_style` of every list and item `body` exports, in order.
+fn list_markers(body: &str) -> Vec<(u64, Option<u64>)> {
+    export_html(body, "")
+        .iter()
+        .filter(|e| [KfxSymbol::List as u64, KfxSymbol::Listitem as u64].contains(&e.kind))
+        .map(|e| {
+            assert_eq!(e.sym(KfxSymbol::ListStyle), None, "the element states it");
+            (
+                e.kind,
+                e.field(KfxSymbol::ListStyle).and_then(|v| v.as_symbol()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_list_states_its_marker_and_an_item_only_its_own() {
+    use KfxSymbol as S;
+    let list = |marker: S| (S::List as u64, Some(marker as u64));
+    let item = (S::Listitem as u64, None);
+    for (open, close, marker) in [
+        ("<ul>", "</ul>", S::Disc),
+        ("<ol>", "</ol>", S::Numeric),
+        ("<ol type='A'>", "</ol>", S::AlphaUpper),
+        ("<ol type='a'>", "</ol>", S::AlphaLower),
+        ("<ol style='list-style-type:cjk-ideographic'>", "</ol>", S::CjkIdeographic),
+        ("<ol style='list-style-type:decimal-leading-zero'>", "</ol>", S::DecimalLeadingZero),
+        ("<ol style='list-style:upper-roman'>", "</ol>", S::RomanUpper),
+        ("<ul style='list-style-type:square'>", "</ul>", S::Square),
+        ("<ol style='list-style-type:hiragana'>", "</ol>", S::Numeric),
+    ] {
+        assert_eq!(
+            list_markers(&format!("{open}<li>a</li><li>b</li>{close}")),
+            [list(marker), item, item],
+            "{open}"
+        );
+    }
+    assert_eq!(
+        list_markers("<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>"),
+        [list(S::Disc), item, list(S::Circle), item, list(S::Square), item]
+    );
+    assert_eq!(
+        list_markers("<ul><li>a</li><li style='list-style-type:none'>b</li></ul>"),
+        [
+            list(S::Disc),
+            item,
+            (S::Listitem as u64, Some(S::None as u64))
+        ]
+    );
+}
+
+#[test]
+fn a_list_position_and_indent_follow_its_style() {
+    use KfxSymbol as S;
+    let out = export_html(
+        "<ul style='list-style-position:inside;padding-left:3em'><li>a</li></ul>",
+        "",
+    );
+    let list = of_kind(&out, S::List)[0];
+    assert_eq!(
+        list.field(S::ListStylePosition).and_then(|v| v.as_symbol()),
+        Some(S::Inside as u64)
+    );
+    assert_eq!(list.dim(S::PaddingLeft), None, "the items carry it");
+    let indent = |style: &str| {
+        let out = export_html(&format!("<ul style='{style}'><li>a</li></ul>"), "");
+        let item = of_kind(&out, S::Listitem)[0];
+        let fields = item.field(S::ListIndent)?.as_struct()?;
+        match get_field(fields, S::Value as u64)? {
+            IonValue::Decimal(d) => d.parse::<f64>().ok(),
+            _ => None,
+        }
+    };
+    assert_eq!(indent("padding-left:3em"), Some(2.4));
+    assert_eq!(indent("padding-left:40px"), Some(1.2));
+    assert_eq!(indent("padding-left:10%"), Some(2.56));
+    assert_eq!(indent("padding-left:3em;font-size:2em"), Some(4.8));
+    assert_eq!(indent("padding-left:0"), None);
+}
+
+#[test]
+fn a_list_without_markers_is_plain_blocks() {
+    use KfxSymbol as S;
+    let bare = |style: &str| {
+        export_html(
+            &format!("<ul style='list-style:none;{style}'><li>a</li><li>b</li></ul>"),
+            "",
+        )
+    };
+    let out = bare("padding:0");
+    assert!(out.iter().all(|e| e.kind == S::Text as u64));
+    assert_eq!(out[0].dim(S::PaddingLeft), None);
+    assert_eq!(bare("")[0].dim(S::PaddingLeft), Some((4.688, S::Percent)));
 }

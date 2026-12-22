@@ -249,6 +249,7 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         list_start,
         table_features: false,
         table_border_collapse: false,
+        list_format: Default::default(),
     }));
 
     // `tokenize_column_format` emits a table's `<colgroup>` ahead of its rows.

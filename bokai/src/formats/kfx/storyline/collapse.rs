@@ -142,7 +142,7 @@ pub fn compute_margin_collapse(
 /// A side margin or padding in root-em, as Kindle Previewer counts it toward
 /// a percentage of the page: px as 0.45pt, 12pt to the em; `None` for a
 /// percentage or `auto`.
-fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
+pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
     match len {
         Length::Em(x) => Some(x * abs_font),
         Length::Rem(x) => Some(x),
@@ -635,21 +635,19 @@ impl<'a> Collapser<'a> {
             if matches!(node.role, Role::Image | Role::Rule) {
                 continue;
             }
-            // A list's start-edge indent is not exported.
+            // A list's start margin is not exported.
             let is_list = matches!(node.role, Role::UnorderedList | Role::OrderedList);
             let abs = font_size_abs_em(style);
             let width = 1.0 - inner.inset;
             let mut inset = inner.inset;
             let mut left = inner.left_inset;
+            let margin_left = if is_list { Length::Auto } else { style.margin_left };
             for (len, start) in [
-                (style.margin_left, true),
+                (margin_left, true),
                 (style.padding_left, true),
                 (style.margin_right, false),
                 (style.padding_right, false),
             ] {
-                if start && is_list {
-                    continue;
-                }
                 let share = match len {
                     Length::Percent(p) => width * p / 100.0,
                     other => inline_length_root_em(other, abs).map_or(0.0, |em| em / 32.0),

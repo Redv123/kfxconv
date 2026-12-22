@@ -8,6 +8,8 @@
 //!   table spans, drop caps and inline flattening.
 //! - Export, `ion_synth`: `TokenStream` → storyline Ion (`tokens_to_ion`),
 //!   carrying or deriving each text block's word boundaries.
+//! - `image_size`, `list_format`: what export writes for an image's size and a
+//!   list's markers.
 //! - `collapse`: the margin-collapsing pre-pass export runs before emitting.
 //! - `tests`: both directions' tests.
 //!
@@ -43,6 +45,7 @@ mod export;
 mod image_size;
 mod import;
 mod ion_synth;
+mod list_format;
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests;

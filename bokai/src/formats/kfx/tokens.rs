@@ -1,5 +1,6 @@
 //! KFX token stream for bidirectional conversion.
 
+use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::schema::SemanticTarget;
 use crate::model::{NodeId, Role};
 use std::collections::HashMap;
@@ -104,6 +105,19 @@ pub struct ElementStart {
     pub table_features: bool,
     /// Emit `table_border_collapse: true` and zero border spacing on the table.
     pub table_border_collapse: bool,
+    /// A list's marker, or an item's where it departs from its list's.
+    pub list_format: ListFormat,
+}
+
+/// How a list, or one item of it, marks and indents its items.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ListFormat {
+    /// `$100 list_style`: the marker.
+    pub marker: Option<KfxSymbol>,
+    /// `$551 list_style_position`: `inside` or `outside`.
+    pub position: Option<KfxSymbol>,
+    /// `$102 list_indent`, in `em`.
+    pub indent_em: Option<f64>,
 }
 
 /// One column-geometry entry of a table's `column_format`.
@@ -152,6 +166,7 @@ impl ElementStart {
             list_start: None,
             table_features: false,
             table_border_collapse: false,
+            list_format: ListFormat::default(),
         }
     }
 
@@ -289,6 +304,7 @@ impl TokenStream {
             list_start: None,
             table_features: false,
             table_border_collapse: false,
+            list_format: ListFormat::default(),
         }));
     }
 

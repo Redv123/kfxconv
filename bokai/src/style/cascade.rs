@@ -82,7 +82,8 @@ fn table_border_px(value: &str) -> u32 {
 /// CSS synthesized from `elem`'s legacy presentational attributes: `align=`
 /// on blocks and table parts, `valign=` on table cells and rows, `width=` on
 /// images, tables, columns and cells, `height=` on an image without one, and a table's `border=`, `cellspacing=` and
-/// `cellpadding=`, the first and last of which also style its cells. Older
+/// `cellpadding=`, the first and last of which also style its cells, and a
+/// list's `type=`. Older
 /// EPUB/MOBI-derived books lay out with these, and Kindle Previewer honours
 /// them as CSS presentational hints.
 fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
@@ -110,7 +111,8 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     let cell = matches!(name, "td" | "th");
     let cellish = cell || matches!(name, "tr" | "tbody" | "thead" | "tfoot");
     let sized = cell || matches!(name, "table" | "col" | "img");
-    if !aligned && !cellish && !sized {
+    let listed = matches!(name, "ol" | "ul" | "li");
+    if !aligned && !cellish && !sized && !listed {
         return None;
     }
     let mut css = String::new();
@@ -140,6 +142,14 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
         && let Some(length) = elem.dom.get_attr(elem.id, "height").and_then(dimension_attr)
     {
         let _ = write!(css, "height: {};", length.to_css_string());
+    }
+    if listed
+        && let Some(marker) = elem
+            .dom
+            .get_attr(elem.id, "type")
+            .and_then(list_type_attr)
+    {
+        let _ = write!(css, "list-style-type: {marker};");
     }
     if name == "table" {
         let border = elem.dom.get_attr(elem.id, "border").map(table_border_px);
@@ -178,6 +188,21 @@ pub fn dimension_attr(value: &str) -> Option<Length> {
     } else {
         Length::Px(number)
     })
+}
+
+/// The `list-style-type` of a list's or an item's `type=`, whose letters
+/// tell capitals from small ones.
+fn list_type_attr(value: &str) -> Option<&'static str> {
+    match value.trim() {
+        "1" => Some("decimal"),
+        "a" => Some("lower-alpha"),
+        "A" => Some("upper-alpha"),
+        "i" => Some("lower-roman"),
+        "I" => Some("upper-roman"),
+        other => ["disc", "circle", "square", "none"]
+            .into_iter()
+            .find(|name| other.eq_ignore_ascii_case(name)),
+    }
 }
 
 /// The `vertical-align` a table part starts from. A cell takes its row's and

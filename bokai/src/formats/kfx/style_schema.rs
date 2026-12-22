@@ -1186,6 +1186,24 @@ impl StyleSchema {
                     "upper-alpha".into(),
                     KfxValue::Symbol(KfxSymbol::AlphaUpper),
                 ),
+                (
+                    "decimal-leading-zero".into(),
+                    KfxValue::Symbol(KfxSymbol::DecimalLeadingZero),
+                ),
+                (
+                    "cjk-ideographic".into(),
+                    KfxValue::Symbol(KfxSymbol::CjkIdeographic),
+                ),
+                (
+                    "lower-greek".into(),
+                    KfxValue::Symbol(KfxSymbol::LowerGreek),
+                ),
+                ("katakana".into(), KfxValue::Symbol(KfxSymbol::Katakana)),
+                (
+                    "armenian".into(),
+                    KfxValue::Symbol(KfxSymbol::UpperArmenian),
+                ),
+                ("georgian".into(), KfxValue::Symbol(KfxSymbol::Georgian)),
                 // CSS aliases
                 (
                     "lower-latin".into(),

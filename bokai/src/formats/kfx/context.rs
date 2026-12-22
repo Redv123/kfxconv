@@ -729,6 +729,10 @@ pub struct ExportContext {
     /// Set when any exported storyline contains a `Role::Table`.
     pub has_tables: bool,
 
+    /// The book's chapters are HTML, laid out by what a browser defaults to
+    /// where they state nothing; a KFX source states what it means.
+    pub html_source: bool,
+
     /// Pixel size per image href, for a book whose source is HTML: what an
     /// image with no authored size is sized from. Empty for a KFX source,
     /// whose styles already state the sizes it means.
@@ -742,9 +746,12 @@ pub enum RoleStrip {
     /// No role-specific stripping.
     #[default]
     None,
-    /// Lists shed authored start-edge margin/padding (the renderer's native
-    /// gutter replaces them).
+    /// Lists shed their start-edge margin, which the renderer's native gutter
+    /// replaces, and their start-edge padding, which their items take as
+    /// `list_indent`.
     ListIndent,
+    /// Items shed the marker their list states for them.
+    ListMarker,
     /// Table cells shed authored widths (column_format carries them).
     CellWidth,
     /// Table rows and sections shed `vertical-align`, which their cells carry.
@@ -888,6 +895,7 @@ impl ExportContext {
             note_roles: HashMap::new(),
             note_citations: Default::default(),
             has_tables: false,
+            html_source: false,
             image_dimensions: HashMap::new(),
         }
     }
@@ -1507,6 +1515,10 @@ impl ExportContext {
                     kfx_style.unset(KfxSymbol::PaddingLeft);
                 }
             },
+            RoleStrip::ListMarker => {
+                kfx_style.unset(KfxSymbol::ListStyle);
+                kfx_style.unset(KfxSymbol::ListStylePosition);
+            }
             RoleStrip::RowAlign => {
                 kfx_style.unset(KfxSymbol::BaselineStyle);
             }

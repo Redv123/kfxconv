@@ -343,7 +343,8 @@ fn build_kfx_container(
     }
 
     // 1f. Pixel sizes, which an HTML source's images take their own from.
-    if !book.requires_normalized_export() {
+    ctx.html_source = !book.requires_normalized_export();
+    if ctx.html_source {
         for asset_path in asset_paths.iter().filter(|p| !is_font_asset(p)) {
             if is_media_asset(asset_path)
                 && let Ok(bytes) = book.load_asset(asset_path)
