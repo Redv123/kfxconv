@@ -31,13 +31,22 @@ keyword_parser!(parse_text_transform, TextTransform);
 keyword_parser!(parse_hyphens, Hyphens);
 keyword_parser!(parse_white_space, WhiteSpace);
 keyword_parser!(parse_decoration_style, DecorationStyle);
-keyword_parser!(parse_display, Display);
 keyword_parser!(parse_float, Float);
 keyword_parser!(parse_clear, Clear);
 keyword_parser!(parse_visibility, Visibility);
 keyword_parser!(parse_box_sizing, BoxSizing);
 keyword_parser!(parse_word_break, WordBreak);
 keyword_parser!(parse_overflow_wrap, OverflowWrap);
+
+/// Parse a `display` keyword. A `table` box is a block among its siblings; what
+/// makes an element a table is its role.
+pub(crate) fn parse_display(input: &mut Parser<'_, '_>) -> Option<Display> {
+    let token = input.expect_ident_cloned().ok()?;
+    match token.as_ref() {
+        name if name.eq_ignore_ascii_case("table") => Some(Display::Block),
+        name => Display::from_css(name),
+    }
+}
 
 /// Parse a `list-style-type` keyword, with the names CSS gives as synonyms.
 pub(crate) fn parse_list_style_type(input: &mut Parser<'_, '_>) -> Option<ListStyleType> {

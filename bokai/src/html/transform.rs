@@ -189,8 +189,9 @@ impl<'a> TransformContext<'a> {
         node.style = self.chapter.styles.intern(style.clone());
         let id = self.chapter.alloc_node(node);
         self.chapter.append_child(ir_parent, id);
-        if let Some(text) = self.lay_text(id, &text, &style) {
-            self.chapter.semantics.set_generated(text);
+        match self.lay_text(id, &text, &style) {
+            Some(text) => self.chapter.semantics.set_generated(text),
+            None => self.chapter.detach(id),
         }
         if block {
             self.break_line();
@@ -630,9 +631,13 @@ impl<'a> TransformContext<'a> {
             return;
         };
         n.text.len -= 1;
-        if n.text.is_empty() {
-            self.chapter.detach(node);
+        if !n.text.is_empty() {
+            return;
         }
+        // Generated text goes with the box that holds it alone.
+        let parent = n.parent;
+        let holder = parent.filter(|_| self.chapter.semantics.is_generated(node));
+        self.chapter.detach(holder.unwrap_or(node));
     }
 }
 
@@ -1089,6 +1094,35 @@ mod tests {
             ),
             "a\nb|c|d"
         );
+    }
+
+    /// The micro clearfix draws nothing: it leaves no box behind, which would
+    /// part the margins around it or hold a drop cap off its block's start.
+    #[test]
+    fn blank_generated_text_leaves_no_box() {
+        let body = r#"<div class="c"><p>a</p></div><p class="c"><span>b</span>c</p>"#;
+        let roles = |css: &str| -> Vec<Role> {
+            let chapter = compile_styled(css, body);
+            chapter.iter_dfs().map(|id| chapter.node(id).unwrap().role).collect()
+        };
+        for css in [
+            r#".c::before, .c::after { content: " "; display: table; clear: both }"#,
+            r#".c::before, .c::after { content: " " }"#,
+            r#".c::before, .c::after { content: " "; display: inline-block }"#,
+        ] {
+            assert_eq!(roles(css), roles(""), "{css}");
+        }
+    }
+
+    #[test]
+    fn a_generated_table_is_a_block_of_its_own() {
+        let chapter = compile_styled(
+            r#"p::before { content: "B"; display: table }"#,
+            "<p>body</p>",
+        );
+        let p = chapter.children(NodeId::ROOT).next().unwrap();
+        let before = chapter.children(p).next().unwrap();
+        assert_eq!(chapter.node(before).unwrap().role, Role::Container);
     }
 
     #[test]
