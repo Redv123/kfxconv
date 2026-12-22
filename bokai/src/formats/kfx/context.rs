@@ -551,6 +551,10 @@ impl AnchorRegistry {
     }
 }
 
+/// `(StyleId, parent StyleId, class hint, is_link, inline box)`, the box as its
+/// inset's bits and left flag.
+type IrStyleKey = (StyleId, StyleId, Option<String>, bool, (u32, bool));
+
 /// Central context for KFX export: symbols, fragment ids, resources, section
 /// ids, position map. `tokens_to_ion` captures text into `text_accumulator`,
 /// which the assembler packages into Content entities.
@@ -600,14 +604,10 @@ pub struct ExportContext {
     /// Style registry for deduplicating and tracking KFX styles.
     pub style_registry: StyleRegistry,
 
-    /// Memo for the `register_style_id` family, keyed by `(StyleId, parent
-    /// StyleId, class hint, is_link, inline box)`, the box as its inset's bits
-    /// and left flag. Cleared per chapter: a StyleId names one chapter's
-    /// `StylePool`.
-    pub(super) ir_style_memo: HashMap<
-        (StyleId, StyleId, Option<String>, bool, (u32, bool)),
-        crate::formats::kfx::style_registry::ComputedStyle,
-    >,
+    /// Memo for the `register_style_id` family. Cleared per chapter: a StyleId
+    /// names one chapter's `StylePool`.
+    pub(super) ir_style_memo:
+        HashMap<IrStyleKey, crate::formats::kfx::style_registry::ComputedStyle>,
 
     /// Anchor registry for link target resolution.
     pub anchor_registry: AnchorRegistry,

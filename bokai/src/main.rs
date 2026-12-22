@@ -799,7 +799,7 @@ fn main() -> ExitCode {
                         bokai::text::ja_segment::set_lookup_dictionary(Some(d));
                     }
                     #[cfg(not(feature = "ja-segment"))]
-                    let _ = d;
+                    let () = d;
                     #[cfg(feature = "pdf")]
                     let ppd = ppd.as_deref();
                     #[cfg(not(feature = "pdf"))]

@@ -126,7 +126,7 @@ pub fn compute_margin_collapse(
         let left = chapter
             .node(root)
             .and_then(|n| chapter.styles.get(n.style))
-            .is_some_and(|s| has_left_inset(s));
+            .is_some_and(has_left_inset);
         c.place_inline(
             root,
             InlineBox {
@@ -792,6 +792,7 @@ impl<'a> Collapser<'a> {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
     use crate::formats::kfx::context::ExportContext;
@@ -1074,7 +1075,7 @@ mod tests {
         let p_id = add_para(&mut chapter, div_id, child_style, "inner");
 
         let map = compute_margin_collapse(&chapter, WritingMode::HorizontalTb, WritingMode::HorizontalTb);
-        assert!(map.get(&div_id).is_none());
-        assert!(map.get(&p_id).is_none());
+        assert!(!map.contains_key(&div_id));
+        assert!(!map.contains_key(&p_id));
     }
 }
