@@ -508,7 +508,9 @@ impl<'a> TransformContext<'a> {
                 }
                 if line_edge {
                     self.break_line();
-                    self.style_first_letter(dom_id, ir_id);
+                    if takes_first_letter(role) {
+                        self.style_first_letter(dom_id, ir_id);
+                    }
                 } else if atomic {
                     self.run.last = Some(OBJECT);
                 }
@@ -682,6 +684,15 @@ fn first_letter_len(text: &str) -> (u32, u32) {
     };
     let lead = text.len() - trimmed.len();
     (lead as u32, (trimmed.len() - after_letter.len()) as u32)
+}
+
+/// Whether a block of this role takes a `::first-letter`: not a table or a
+/// part of one, but for its cells.
+fn takes_first_letter(role: Role) -> bool {
+    !matches!(
+        role,
+        Role::Table | Role::TableHead | Role::TableBody | Role::TableFoot | Role::TableRow
+    )
 }
 
 /// Whether an element of this role takes `::before` and `::after` text: not
@@ -1206,6 +1217,8 @@ mod tests {
             (r#"<p class="n"><img src="a.png"/>One</p>"#, vec![]),
             (r#"<p><span class="n">One</span></p>"#, vec![]),
             (r#"<p class="n"></p>"#, vec![]),
+            (r#"<table class="n"><tr class="n"><td>One</td></tr></table>"#, vec![]),
+            (r#"<table><tr><td class="n">One</td></tr></table>"#, one("O", Role::TableCell)),
         ] {
             assert_eq!(first_letters("", body), expected, "{body}");
         }
