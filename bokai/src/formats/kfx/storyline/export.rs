@@ -150,7 +150,7 @@ pub(super) fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, st
 /// True for a role that flattens into its parent's inline text run with no
 /// KFX structure of its own: `Text` and `Break` become characters, `Link`,
 /// `Inline` and `Ruby` become style_events.
-fn is_inline_like_role(role: Role) -> bool {
+pub(super) fn is_inline_like_role(role: Role) -> bool {
     matches!(
         role,
         Role::Text | Role::Inline | Role::Link | Role::Ruby | Role::RubyText | Role::Break
@@ -323,6 +323,19 @@ fn walk_node_for_export(
             Some((run, run_style))
         });
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
+    let sized = chapter
+        .semantics
+        .src(node_id)
+        .filter(|_| node.role == Role::Image)
+        .and_then(|src| ctx.image_dimensions.get(src))
+        .and_then(|natural| {
+            let wm = chapter.styles.get(node.style)?.writing_mode;
+            let wm = ctx.rendered_writing_mode(wm);
+            image_size::image_size(chapter, node_id, *natural, wm, node_adjust.inline)
+        });
+    let measured = sized.is_some();
+    let mut image = sized.unwrap_or_default();
+    spans.append(&mut image.set);
     let style_symbol = ctx.register_style_id_with_options(
         node.style,
         parent_style,
@@ -330,15 +343,19 @@ fn walk_node_for_export(
         class_hint,
         &spans,
         strip,
+        &image.drop,
         node_adjust,
     );
     elem.style_symbol = Some(style_symbol);
-    // `render_inline` sets an image sized in `em` or `rem` in a line, like a glyph.
-    elem.render_inline = node.role == Role::Image
-        && chapter
-            .styles
-            .get(node.style)
-            .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
+    // `render_inline` sets an image in a line, like a glyph: one that shares
+    // its line, or, where its pixels are unknown, one sized in `em` or `rem`.
+    elem.render_inline = image.in_line
+        || !measured
+            && node.role == Role::Image
+            && chapter
+                .styles
+                .get(node.style)
+                .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
 
     // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
     // `Role::Image`, or a table or part of one, which keeps its own type and

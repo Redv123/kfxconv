@@ -8,8 +8,8 @@ use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
 use crate::model::{Chapter, Node, NodeId, Role};
 use crate::style::{
-    CascadeIndex, CascadeScratch, ComputedStyle, Display, Origin, Stylesheet, WhiteSpace,
-    compute_styles_indexed,
+    CascadeIndex, CascadeScratch, ComputedStyle, Display, Length, Origin, Stylesheet, WhiteSpace,
+    compute_styles_indexed, dimension_attr,
 };
 
 /// User agent stylesheet.
@@ -270,6 +270,11 @@ impl<'a> TransformContext<'a> {
                     ir_id
                 };
 
+                if name.ns == ns!(svg) && role == Role::Image {
+                    let (width, height) = svg_box(self.dom, dom_id);
+                    self.chapter.semantics.set_svg_box(ir_id, width, height);
+                }
+
                 // Store semantic attributes
                 for attr in attrs {
                     let attr_name = attr.name.local.as_ref();
@@ -463,6 +468,24 @@ impl<'a> TransformContext<'a> {
 }
 
 /// Transform an ArenaDom to Chapter.
+/// The size of the `<svg>` that `image` is drawn in: 100% on a side it leaves
+/// out, as SVG has it.
+fn svg_box(dom: &ArenaDom, image: ArenaNodeId) -> (Length, Length) {
+    let mut svg = image;
+    while let Some(parent) = dom.get(svg).map(|n| n.parent) {
+        svg = parent;
+        if dom.element_name(svg).is_some_and(|n| n.as_ref() == "svg") {
+            break;
+        }
+    }
+    let side = |name| {
+        dom.get_attr(svg, name)
+            .and_then(dimension_attr)
+            .unwrap_or(Length::Percent(100.0))
+    };
+    (side("width"), side("height"))
+}
+
 pub fn transform(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Chapter {
     let ctx = TransformContext::new(dom, stylesheets);
     ctx.transform()

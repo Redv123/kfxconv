@@ -342,6 +342,19 @@ fn build_kfx_container(
         }
     }
 
+    // 1f. Pixel sizes, which an HTML source's images take their own from.
+    if !book.requires_normalized_export() {
+        for asset_path in asset_paths.iter().filter(|p| !is_font_asset(p)) {
+            if is_media_asset(asset_path)
+                && let Ok(bytes) = book.load_asset(asset_path)
+                && let Some(dims) = crate::util::extract_image_dimensions(&bytes)
+            {
+                let href = asset_path.to_string_lossy().to_string();
+                ctx.image_dimensions.insert(href, dims);
+            }
+        }
+    }
+
     // After Pass 1 ctx.symbols is complete and ctx.position_map holds every EID.
     // Pass 2 content generation creates the anchors, and TOC anchor entity IDs
     // follow it.

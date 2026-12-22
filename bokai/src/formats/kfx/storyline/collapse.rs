@@ -602,6 +602,9 @@ impl<'a> Collapser<'a> {
     /// content box; their widths come from its columns, so nothing passes
     /// into one.
     fn place_inline(&mut self, id: NodeId, inner: InlineBox) {
+        if inner != InlineBox::default() {
+            self.place_images(id, inner);
+        }
         let kids: Vec<NodeId> = self.chapter.children(id).collect();
         for child in kids {
             let Some(node) = self.chapter.node(child) else {
@@ -662,6 +665,17 @@ impl<'a> Collapser<'a> {
                     left_inset: left,
                 },
             );
+        }
+    }
+
+    /// Record `inner` on the images among `id`'s inline content.
+    fn place_images(&mut self, id: NodeId, inner: InlineBox) {
+        for child in self.chapter.children(id).collect::<Vec<_>>() {
+            match self.chapter.node(child).map(|n| n.role) {
+                Some(Role::Image) => self.map.entry(child).or_default().inline = inner,
+                Some(Role::Inline | Role::Link) => self.place_images(child, inner),
+                _ => {}
+            }
         }
     }
 

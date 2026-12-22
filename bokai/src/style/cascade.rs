@@ -10,6 +10,7 @@ use super::declaration::Declaration;
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
 use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign};
 use super::style_pool::StylePool;
+use super::ToCss;
 use super::types::ComputedStyle;
 use crate::html::element_ref::{BokoSelectors, ElementRef};
 
@@ -80,7 +81,7 @@ fn table_border_px(value: &str) -> u32 {
 
 /// CSS synthesized from `elem`'s legacy presentational attributes: `align=`
 /// on blocks and table parts, `valign=` on table cells and rows, `width=` on
-/// tables, columns and cells, and a table's `border=`, `cellspacing=` and
+/// images, tables, columns and cells, `height=` on an image without one, and a table's `border=`, `cellspacing=` and
 /// `cellpadding=`, the first and last of which also style its cells. Older
 /// EPUB/MOBI-derived books lay out with these, and Kindle Previewer honours
 /// them as CSS presentational hints.
@@ -108,7 +109,7 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     );
     let cell = matches!(name, "td" | "th");
     let cellish = cell || matches!(name, "tr" | "tbody" | "thead" | "tfoot");
-    let sized = cell || matches!(name, "table" | "col");
+    let sized = cell || matches!(name, "table" | "col" | "img");
     if !aligned && !cellish && !sized {
         return None;
     }
@@ -131,9 +132,14 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     }
     if sized
         && let Some(v) = elem.dom.get_attr(elem.id, "width")
-        && let Some(length) = dimension_attr_css(v)
+        && let Some(length) = dimension_attr(v)
     {
-        let _ = write!(css, "width: {length};");
+        let _ = write!(css, "width: {};", length.to_css_string());
+    } else if name == "img"
+        // A height beside a width would only restate the picture's aspect.
+        && let Some(length) = elem.dom.get_attr(elem.id, "height").and_then(dimension_attr)
+    {
+        let _ = write!(css, "height: {};", length.to_css_string());
     }
     if name == "table" {
         let border = elem.dom.get_attr(elem.id, "border").map(table_border_px);
@@ -156,20 +162,22 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     (!css.is_empty()).then_some(css)
 }
 
-/// An HTML dimension attribute (`200`, `200px`, `40%`) as a CSS length;
+/// An HTML dimension attribute (`200`, `200px`, `40%`, a MOBI's `1em`);
 /// `None` for a zero or a value that opens with no number.
-fn dimension_attr_css(value: &str) -> Option<String> {
+pub fn dimension_attr(value: &str) -> Option<Length> {
     let value = value.trim();
     let end = value
         .find(|c: char| !c.is_ascii_digit() && c != '.')
         .unwrap_or(value.len());
     let number: f32 = value[..end].parse().ok().filter(|n| *n > 0.0)?;
-    let unit = if value[end..].trim_start().starts_with('%') {
-        "%"
+    let unit = value[end..].trim_start();
+    Some(if unit.starts_with('%') {
+        Length::Percent(number)
+    } else if unit.starts_with("em") {
+        Length::Em(number)
     } else {
-        "px"
-    };
-    Some(format!("{number}{unit}"))
+        Length::Px(number)
+    })
 }
 
 /// The `vertical-align` a table part starts from. A cell takes its row's and

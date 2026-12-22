@@ -3082,7 +3082,13 @@ impl Exported {
 }
 
 /// Every element `body` exports to, in document order, under author `css`.
+/// Its images `l.png` and `h.png` measure 400x300 and 1600x1200.
 fn export_html(body: &str, css: &str) -> Vec<Exported> {
+    export_html_in(body, css, KfxSymbol::HorizontalTb)
+}
+
+/// [`export_html`] in a document of writing mode `wm`.
+fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
     fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
         if let Some(items) = value.as_list() {
             for item in items {
@@ -3115,6 +3121,10 @@ fn export_html(body: &str, css: &str) -> Vec<Exported> {
     let chapter =
         crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
     let mut ctx = ExportContext::new();
+    ctx.document_writing_mode = wm;
+    for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
+        ctx.image_dimensions.insert(href.to_string(), size);
+    }
     let ion = build_storyline_ion(&chapter, &mut ctx);
     let mut out = Vec::new();
     walk(&ion, &ctx, &mut out);
@@ -3254,5 +3264,137 @@ fn a_table_foot_is_a_footer_behind_the_body() {
     assert_eq!(
         sections,
         [S::Header as u64, S::Body as u64, S::Footer as u64]
+    );
+}
+
+/// `(in line, width, height)` of the first image `body` exports.
+type ImageBox = (bool, Option<(f64, KfxSymbol)>, Option<(f64, KfxSymbol)>);
+
+fn image_box(body: &str, wm: KfxSymbol) -> ImageBox {
+    let out = export_html_in(body, "", wm);
+    let image = of_kind(&out, KfxSymbol::Image)[0];
+    (
+        image.field(KfxSymbol::Render).is_some(),
+        image.dim(KfxSymbol::Width),
+        image.dim(KfxSymbol::Height),
+    )
+}
+
+/// A block image takes a width in percent of a 512px page.
+#[test]
+fn a_block_image_is_as_wide_as_its_share_of_the_page() {
+    use KfxSymbol as S;
+    let sized = |attrs: &str| {
+        image_box(
+            &format!("<p><img src='l.png' {attrs}/></p>"),
+            S::HorizontalTb,
+        )
+    };
+    let block = |width: f64| (false, Some((width, S::Percent)), None);
+    for (attrs, width) in [
+        ("", 78.125),
+        ("width='200' height='150'", 39.063),
+        ("style='width:200px'", 39.063),
+        ("style='width:5em'", 15.625),
+        ("style='width:5em;height:5em'", 15.625),
+        ("style='height:3em'", 12.5),
+        ("style='width:auto;height:1em'", 4.167),
+        ("style='width:50%'", 50.0),
+        ("style='width:40em'", 100.0),
+        ("style='max-width:100%;max-height:100%'", 78.125),
+    ] {
+        assert_eq!(sized(attrs), block(width), "{attrs}");
+    }
+    assert_eq!(
+        sized("style='height:50%'"),
+        (false, None, Some((50.0, S::Percent)))
+    );
+    assert_eq!(
+        image_box("<p><img src='h.png'/></p>", S::HorizontalTb),
+        block(100.0)
+    );
+    // Of what the container leaves of the page.
+    assert_eq!(
+        image_box(
+            "<div style='padding:0 2em'><img src='l.png'/></div>",
+            S::HorizontalTb
+        ),
+        block(89.286)
+    );
+}
+
+/// Vertical text sizes a block image down the page.
+#[test]
+fn a_block_image_in_vertical_text_takes_a_height() {
+    use KfxSymbol as S;
+    let sized =
+        |attrs: &str| image_box(&format!("<p><img src='l.png' {attrs}/></p>"), S::VerticalRl);
+    let block = |height: f64| (false, None, Some((height, S::Percent)));
+    assert_eq!(sized(""), block(46.875));
+    assert_eq!(sized("style='width:5em'"), block(9.375));
+    assert_eq!(sized("style='height:3em'"), block(7.5));
+    assert_eq!(sized("width='200' height='150'"), block(23.438));
+    assert_eq!(
+        sized("style='width:50%'"),
+        (false, Some((50.0, S::Percent)), None)
+    );
+}
+
+#[test]
+fn an_image_on_a_line_of_text_is_sized_in_em() {
+    use KfxSymbol as S;
+    let em = |w: f64, h: f64| (true, Some((w, S::Em)), Some((h, S::Em)));
+    let sized = |attrs: &str| {
+        image_box(
+            &format!("<p>text <img src='l.png' {attrs}/> tail</p>"),
+            S::HorizontalTb,
+        )
+    };
+    assert_eq!(sized(""), em(25.0, 18.75));
+    assert_eq!(sized("style='width:1em;height:1em'"), em(1.0, 1.0));
+    assert_eq!(sized("style='width:2em'"), em(2.0, 1.5));
+    assert_eq!(sized("width='32' height='24'"), em(1.2, 0.9));
+    // A clamp keeps the picture's shape, the page's own included.
+    assert_eq!(sized("style='max-width:1em'"), em(1.0, 0.75));
+    assert_eq!(
+        image_box("<p>text<img src='h.png'/></p>", S::HorizontalTb),
+        em(32.0, 24.0)
+    );
+    // Two images share a line; a break gives each its own.
+    assert!(image_box("<p><img src='l.png'/><img src='l.png'/></p>", S::HorizontalTb).0);
+    assert_eq!(
+        image_box("<p><img src='l.png'/><br/><img src='l.png'/></p>", S::HorizontalTb).1,
+        Some((78.125, S::Percent))
+    );
+}
+
+#[test]
+fn an_image_in_a_cell_or_an_svg_fits_its_box() {
+    use KfxSymbol as S;
+    assert_eq!(
+        image_box(
+            "<table><tr><td><img src='l.png'/></td></tr></table>",
+            S::HorizontalTb
+        ),
+        (false, None, None)
+    );
+    let svg = |size: &str| {
+        format!(
+            "<div><svg xmlns='http://www.w3.org/2000/svg' {size} viewBox='0 0 400 300'>\
+             <image width='400' height='300' href='l.png'/></svg></div>"
+        )
+    };
+    let full = svg("width='100%' height='100%'");
+    assert_eq!(
+        image_box(&full, S::HorizontalTb),
+        (false, Some((100.0, S::Percent)), None)
+    );
+    assert_eq!(
+        image_box(&full, S::VerticalRl),
+        (false, None, Some((100.0, S::Percent)))
+    );
+    assert_eq!(
+        image_box(&svg("width='200' height='150'"), S::HorizontalTb).1,
+        Some((39.063, S::Percent))
     );
 }

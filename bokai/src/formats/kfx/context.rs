@@ -728,6 +728,11 @@ pub struct ExportContext {
 
     /// Set when any exported storyline contains a `Role::Table`.
     pub has_tables: bool,
+
+    /// Pixel size per image href, for a book whose source is HTML: what an
+    /// image with no authored size is sized from. Empty for a KFX source,
+    /// whose styles already state the sizes it means.
+    pub image_dimensions: HashMap<String, (u32, u32)>,
 }
 
 /// Role-driven property strip applied when converting an IR style for a
@@ -883,6 +888,7 @@ impl ExportContext {
             note_roles: HashMap::new(),
             note_citations: Default::default(),
             has_tables: false,
+            image_dimensions: HashMap::new(),
         }
     }
 
@@ -1406,12 +1412,14 @@ impl ExportContext {
             class_hint,
             extras,
             RoleStrip::None,
+            &[],
             crate::formats::kfx::collapse::MarginAdjust::default(),
         )
     }
 
     /// Register an IR style with parent diffing, optional extra KFX properties,
-    /// optional role-driven property stripping, and static block-margin overrides.
+    /// optional role-driven property stripping, properties to `drop` before the
+    /// extras are set, and static block-margin overrides.
     #[allow(clippy::too_many_arguments)]
     pub fn register_style_id_with_options(
         &mut self,
@@ -1421,9 +1429,14 @@ impl ExportContext {
         class_hint: Option<&str>,
         extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
         strip: RoleStrip,
+        drop: &[KfxSymbol],
         adjust: crate::formats::kfx::collapse::MarginAdjust,
     ) -> u64 {
-        if extras.is_empty() && strip == RoleStrip::None && adjust.is_identity() {
+        if extras.is_empty()
+            && strip == RoleStrip::None
+            && drop.is_empty()
+            && adjust.is_identity()
+        {
             return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
         }
         let mut kfx_style = self
@@ -1506,6 +1519,9 @@ impl ExportContext {
         // The margin adjust above writes em; restate the block axis in lh.
         if let Some(ir_style) = style_pool.get(style_id) {
             block_axis_box_to_lh(&mut kfx_style, ir_style, wm);
+        }
+        for symbol in drop {
+            kfx_style.unset(*symbol);
         }
         for (symbol, value) in extras {
             kfx_style.set(*symbol, value.clone());

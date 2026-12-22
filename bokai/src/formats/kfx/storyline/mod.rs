@@ -40,6 +40,7 @@ macro_rules! sym {
 
 pub(crate) mod collapse;
 mod export;
+mod image_size;
 mod import;
 mod ion_synth;
 #[cfg(test)]

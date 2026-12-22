@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::node::{NodeId, TextRange};
+use crate::style::Length;
 
 /// Sparse map for semantic attributes.
 #[derive(Debug, Default, Clone)]
@@ -41,6 +42,9 @@ pub struct SemanticMap {
     /// KFX `render: inline` — an element demoted to inline flow at import because
     /// every descendant is inline-only. The epub→kfx direction re-emits it.
     render_inline: HashMap<NodeId, bool>,
+    /// The `width` and `height` of the `<svg>` an SVG `<image>` fills, the box
+    /// it is scaled to fit.
+    svg_box: HashMap<NodeId, (Length, Length)>,
     /// Programming language for code blocks.
     language: HashMap<NodeId, TextRange>,
     /// Original `class` attribute string (verbatim, space-separated).
@@ -314,6 +318,18 @@ impl SemanticMap {
         self.render_inline.get(&node).copied().unwrap_or(false)
     }
 
+    // --- svg_box ---
+
+    /// Record the size of the `<svg>` an SVG `<image>` is drawn in.
+    pub fn set_svg_box(&mut self, node: NodeId, width: Length, height: Length) {
+        self.svg_box.insert(node, (width, height));
+    }
+
+    /// The size of the `<svg>` an SVG `<image>` is drawn in.
+    pub fn svg_box(&self, node: NodeId) -> Option<(Length, Length)> {
+        self.svg_box.get(&node).copied()
+    }
+
     // --- language ---
 
     /// Set the programming language for a code block.
@@ -438,6 +454,7 @@ impl SemanticMap {
             + self.col_span.len()
             + self.is_header_cell.len()
             + self.render_inline.len()
+            + self.svg_box.len()
             + self.language.len()
             + self.class.len()
             + self.style.len()
