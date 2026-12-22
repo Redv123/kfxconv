@@ -7,6 +7,7 @@ mod misordered_epub;
 mod azw3_epub_export;
 mod azw3_huffcdic;
 mod epub_flat_toc_repair;
+mod epub_generated_content;
 mod epub_nav_toc;
 mod epub_package_assets;
 mod epub_package_cover;

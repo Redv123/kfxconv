@@ -67,7 +67,9 @@ fn fills_block(chapter: &Chapter, block: NodeId, node: NodeId) -> bool {
             return true;
         };
         match n.role {
-            Role::Text => chapter.text(n.text).trim().is_empty(),
+            Role::Text => {
+                chapter.semantics.is_generated(child) || chapter.text(n.text).trim().is_empty()
+            }
             Role::Image => false,
             role if is_inline(role) => fills_block(chapter, child, node),
             _ => true,
@@ -122,7 +124,7 @@ fn leading_text(chapter: &Chapter, node: NodeId, limit: usize) -> String {
         let Some(n) = chapter.node(node) else {
             return;
         };
-        if n.role == Role::Text {
+        if n.role == Role::Text && !chapter.semantics.is_generated(node) {
             for c in chapter.text(n.text).chars() {
                 if *count == limit {
                     return;

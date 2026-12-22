@@ -842,7 +842,8 @@ fn collect_subtree_text(chapter: &Chapter, node: NodeId, cap: usize, out: &mut S
     let Some(n) = chapter.node(node) else {
         return;
     };
-    if n.role == Role::Text {
+    // A TOC label repeats the document's text, not its stylesheet's.
+    if n.role == Role::Text && !chapter.semantics.is_generated(node) {
         out.push_str(chapter.text(n.text));
     }
     let mut child = n.first_child;

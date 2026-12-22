@@ -7,6 +7,7 @@ use super::parse::border::{
     parse_border_style_shorthand_values, parse_border_width_value, parse_color_shorthand_values,
 };
 use super::parse::box_model::{parse_box_shorthand_values, parse_box_shorthand_with};
+use super::parse::content::{Content, parse_content};
 use super::parse::font::{
     parse_font_family, parse_font_shorthand, parse_font_size, parse_font_weight, parse_line_height,
 };
@@ -148,6 +149,9 @@ pub enum Declaration {
     // List properties
     ListStyleType(ListStyleType),
     ListStylePosition(ListStylePosition),
+
+    /// The text of a `::before` or `::after`, no part of a computed style.
+    Content(Content),
 
     // Table properties
     BorderCollapse(BorderCollapse),
@@ -409,6 +413,7 @@ impl Declaration {
 
             // Display & positioning
             "display" => parse_display(input).map(Self::Display),
+            "content" => parse_content(input).map(Self::Content),
             "float" => parse_float(input).map(Self::Float),
             "clear" => parse_clear(input).map(Self::Clear),
             "visibility" => parse_visibility(input).map(Self::Visibility),

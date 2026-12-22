@@ -116,13 +116,20 @@ impl<'a> From<&'a str> for CssNamespace {
     }
 }
 
-/// Pseudo-element type; `ElementRef` matches none.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum PseudoElement {}
+/// The pseudo-elements a rule can style. `ElementRef` is none of them, so
+/// such a rule never matches the element itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PseudoElement {
+    Before,
+    After,
+}
 
 impl cssparser::ToCss for PseudoElement {
-    fn to_css<W: fmt::Write>(&self, _dest: &mut W) -> fmt::Result {
-        match *self {}
+    fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        dest.write_str(match self {
+            Self::Before => "::before",
+            Self::After => "::after",
+        })
     }
 }
 
@@ -187,6 +194,20 @@ impl<'i> selectors::parser::Parser<'i> for BokoSelectors {
             "hover" => Ok(NonTSPseudoClass::Hover),
             "active" => Ok(NonTSPseudoClass::Active),
             "focus" => Ok(NonTSPseudoClass::Focus),
+            _ => Err(location.new_custom_error(
+                SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
+            )),
+        }
+    }
+
+    fn parse_pseudo_element(
+        &self,
+        location: cssparser::SourceLocation,
+        name: cssparser::CowRcStr<'i>,
+    ) -> Result<PseudoElement, cssparser::ParseError<'i, Self::Error>> {
+        cssparser::match_ignore_ascii_case! { &name,
+            "before" => Ok(PseudoElement::Before),
+            "after" => Ok(PseudoElement::After),
             _ => Err(location.new_custom_error(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
             )),

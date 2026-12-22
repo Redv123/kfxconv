@@ -3,13 +3,13 @@
 use html5ever::ns;
 
 use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
-use super::element_ref::ElementRef;
+use super::element_ref::{ElementRef, PseudoElement};
 use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
 use crate::model::{Chapter, Node, NodeId, Role};
 use crate::style::{
     CascadeIndex, CascadeScratch, ComputedStyle, Display, Length, Origin, Stylesheet, WhiteSpace,
-    compute_styles_indexed, dimension_attr,
+    compute_generated_text, compute_styles_indexed, dimension_attr,
 };
 
 /// User agent stylesheet.
@@ -139,10 +139,56 @@ impl<'a> TransformContext<'a> {
         }
 
         // Process body's children as children of IR root, inheriting body's style
-        self.process_children(body, NodeId::ROOT, Some(&body_style));
+        self.process_contents(body, NodeId::ROOT, &body_style);
         self.break_line();
 
         self.chapter
+    }
+
+    /// Process children of a DOM element, between the text its `::before` and
+    /// `::after` generate.
+    fn process_contents(&mut self, dom_id: ArenaNodeId, ir_id: NodeId, style: &ComputedStyle) {
+        self.generate_text(dom_id, PseudoElement::Before, ir_id, style);
+        self.process_children(dom_id, ir_id, Some(style));
+        self.generate_text(dom_id, PseudoElement::After, ir_id, style);
+    }
+
+    /// Append the text of `dom_id`'s `pseudo`, if it has any, to `ir_parent`:
+    /// an inline, or a block of its own, holding one node marked as generated.
+    fn generate_text(
+        &mut self,
+        dom_id: ArenaNodeId,
+        pseudo: PseudoElement,
+        ir_parent: NodeId,
+        elem_style: &ComputedStyle,
+    ) {
+        let Some((style, text)) = compute_generated_text(
+            ElementRef::new(self.dom, dom_id),
+            pseudo,
+            &self.cascade_index,
+            elem_style,
+            &mut self.cascade_scratch,
+        ) else {
+            return;
+        };
+        let block = !matches!(style.display, Display::Inline | Display::InlineBlock);
+        // A clearfix draws its box with a blank.
+        if block && text.chars().all(is_html_whitespace) {
+            return;
+        }
+        if block {
+            self.break_line();
+        }
+        let mut node = Node::new(if block { Role::Container } else { Role::Inline });
+        node.style = self.chapter.styles.intern(style.clone());
+        let id = self.chapter.alloc_node(node);
+        self.chapter.append_child(ir_parent, id);
+        if let Some(text) = self.lay_text(id, &text, &style) {
+            self.chapter.semantics.set_generated(text);
+        }
+        if block {
+            self.break_line();
+        }
     }
 
     /// Process children of a DOM node.
@@ -171,31 +217,12 @@ impl<'a> TransformContext<'a> {
 
         match &node.data {
             ArenaNodeData::Text(text) => {
-                let Some(first) = text.chars().next() else {
-                    return;
+                let laid = match parent_style {
+                    Some(style) => self.lay_text(ir_parent, text, style),
+                    None => self.lay_text(ir_parent, text, &ComputedStyle::default()),
                 };
-                let preserve_whitespace = parent_style.is_some_and(|s| {
-                    matches!(
-                        s.white_space,
-                        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
-                    )
-                });
-                if preserve_whitespace {
-                    self.settle(first);
-                    self.run.last = text.chars().last().filter(|&c| c != '\n');
-                    self.append_text_node(dom_id, ir_parent, text);
-                    return;
-                }
-                let (content, trailing) = self.collapse(text);
-                if content.is_empty() {
-                    return;
-                }
-                let node = self.append_text_node(dom_id, ir_parent, &content);
-                if let Some(segment_break) = trailing {
-                    self.run.pending = Some(PendingSpace {
-                        node,
-                        segment_break,
-                    });
+                if let Some(ir_id) = laid {
+                    self.node_map.insert(dom_id, ir_id);
                 }
             }
 
@@ -362,7 +389,11 @@ impl<'a> TransformContext<'a> {
 
                 let own_run =
                     (atomic || role == Role::RubyText).then(|| std::mem::take(&mut self.run));
-                self.process_children(dom_id, content_id, Some(&computed));
+                if generates_text(role) && name.ns == ns!(html) {
+                    self.process_contents(dom_id, content_id, &computed);
+                } else {
+                    self.process_children(dom_id, content_id, Some(&computed));
+                }
                 if let Some(outer) = own_run {
                     self.break_line();
                     self.run = outer;
@@ -380,11 +411,41 @@ impl<'a> TransformContext<'a> {
         }
     }
 
-    fn append_text_node(&mut self, dom_id: ArenaNodeId, ir_parent: NodeId, text: &str) -> NodeId {
+    /// Append `text` to `ir_parent`, its white space treated as `style` says;
+    /// `None` where none of it is left.
+    fn lay_text(
+        &mut self,
+        ir_parent: NodeId,
+        text: &str,
+        style: &ComputedStyle,
+    ) -> Option<NodeId> {
+        let first = text.chars().next()?;
+        if matches!(
+            style.white_space,
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+        ) {
+            self.settle(first);
+            self.run.last = text.chars().last().filter(|&c| c != '\n');
+            return Some(self.append_text_node(ir_parent, text));
+        }
+        let (content, trailing) = self.collapse(text);
+        if content.is_empty() {
+            return None;
+        }
+        let node = self.append_text_node(ir_parent, &content);
+        if let Some(segment_break) = trailing {
+            self.run.pending = Some(PendingSpace {
+                node,
+                segment_break,
+            });
+        }
+        Some(node)
+    }
+
+    fn append_text_node(&mut self, ir_parent: NodeId, text: &str) -> NodeId {
         let range = self.chapter.append_text(text);
         let ir_id = self.chapter.alloc_node(Node::text(range));
         self.chapter.append_child(ir_parent, ir_id);
-        self.node_map.insert(dom_id, ir_id);
         ir_id
     }
 
@@ -465,6 +526,29 @@ impl<'a> TransformContext<'a> {
             self.chapter.detach(node);
         }
     }
+}
+
+/// Whether an element of this role takes `::before` and `::after` text: not
+/// one that is replaced, nor one that holds only rows, items or ruby parts.
+fn generates_text(role: Role) -> bool {
+    !matches!(
+        role,
+        Role::Image
+            | Role::Break
+            | Role::Rule
+            | Role::OrderedList
+            | Role::UnorderedList
+            | Role::DefinitionList
+            | Role::Table
+            | Role::ColumnGroup
+            | Role::Column
+            | Role::TableHead
+            | Role::TableBody
+            | Role::TableFoot
+            | Role::TableRow
+            | Role::Ruby
+            | Role::RubyText
+    )
 }
 
 /// Transform an ArenaDom to Chapter.
@@ -800,8 +884,87 @@ mod tests {
     }
 
     fn compile(body: &str) -> Chapter {
+        compile_styled("", body)
+    }
+
+    fn compile_styled(css: &str, body: &str) -> Chapter {
         let dom = parse_html(&format!("<html><body>{body}</body></html>"));
-        transform(&dom, &[(user_agent_stylesheet(), Origin::UserAgent)])
+        let sheets = [
+            (user_agent_stylesheet(), Origin::UserAgent),
+            (Stylesheet::parse(css), Origin::Author),
+        ];
+        transform(&dom, &sheets)
+    }
+
+    #[test]
+    fn before_and_after_generate_the_text_of_their_content() {
+        let text = |css: &str, body: &str| block_texts(&compile_styled(css, body)).join("|");
+        for (css, expected) in [
+            (r#"p::before { content: "ONE " }"#, "ONE body"),
+            (r#"p:before { content: "\201C" } p:after { content: "\201D" }"#, "\u{201C}body\u{201D}"),
+            ("p::before { content: attr(title) }", "TTbody"),
+            (r#"p::before { content: "a\A b" }"#, "a bbody"),
+            (r#"p::before { content: "x" } p.c::before { content: none }"#, "body"),
+            (r#"p::before { content: "x"; display: none }"#, "body"),
+            (r#"p::after { content: "."; display: block; height: 0; visibility: hidden }"#, "body"),
+            (r#"p::after { content: ""; display: table; clear: both }"#, "body"),
+            (r#"p::before { content: counter(c) ". " }"#, "body"),
+            (r#"p::before { color: red }"#, "body"),
+            (r#"q::before { content: "x" }"#, "body"),
+        ] {
+            assert_eq!(text(css, r#"<p class="c" title="TT">body</p>"#), expected, "{css}");
+        }
+        assert_eq!(text("", "<p>a <q>b</q></p>"), "a \"b\"");
+        assert_eq!(
+            text(
+                r#".w::before { content: "W" }"#,
+                r#"<p>a<br class="w"/>b<img class="w"/></p><ul class="w"><li>c</li></ul>
+                <table class="w"><tr class="w"><td>d</td></tr></table>"#
+            ),
+            "a\nb|c|d"
+        );
+    }
+
+    #[test]
+    fn block_content_is_a_block_of_its_own() {
+        let chapter = compile_styled(
+            r#"p::before { content: "B"; display: block; text-align: right }"#,
+            "<p>body</p>",
+        );
+        let p = chapter.children(NodeId::ROOT).next().unwrap();
+        let before = chapter.children(p).next().unwrap();
+        let node = chapter.node(before).unwrap();
+        assert_eq!(node.role, Role::Container);
+        let align = |style| chapter.styles.get(style).unwrap().text_align;
+        assert_eq!(align(node.style), crate::style::TextAlign::Right);
+        assert_ne!(
+            align(chapter.node(p).unwrap().style),
+            crate::style::TextAlign::Right
+        );
+    }
+
+    /// The rule of a pseudo-element never styles the element, and leaves the
+    /// element's own rule in the same selector list alone.
+    #[test]
+    fn a_pseudo_element_rule_does_not_style_its_element() {
+        use crate::style::FontWeight;
+        let chapter = compile_styled(
+            r#"p::before { content: "x"; font-weight: bold }
+               div, div::after { font-style: italic }
+               ::before { text-decoration: underline }"#,
+            "<p>body</p><div>body</div>",
+        );
+        let blocks: Vec<_> = chapter
+            .children(NodeId::ROOT)
+            .map(|id| (id, chapter.styles.get(chapter.node(id).unwrap().style).unwrap()))
+            .collect();
+        assert_ne!(blocks[0].1.font_weight, FontWeight::BOLD);
+        assert!(!blocks[0].1.text_decoration_underline);
+        assert_eq!(blocks[1].1.font_style, crate::style::FontStyle::Italic);
+        let before = chapter.children(blocks[0].0).next().unwrap();
+        let before = chapter.styles.get(chapter.node(before).unwrap().style).unwrap();
+        assert_eq!(before.font_weight, FontWeight::BOLD);
+        assert!(before.text_decoration_underline);
     }
 
     /// Text of each top-level block, ruby annotations left out and breaks as `\n`.

@@ -2,6 +2,7 @@
 
 pub(crate) mod border;
 pub(crate) mod box_model;
+pub(crate) mod content;
 pub(crate) mod font;
 pub(crate) mod keywords;
 pub(crate) mod media;

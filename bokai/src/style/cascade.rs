@@ -1,18 +1,18 @@
 //! CSS cascade implementation.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use selectors::context::{MatchingContext, SelectorCaches};
 use selectors::parser::{Component, Selector};
 
 use super::declaration::Declaration;
+use super::parse::content::{Content, ContentItem};
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
-use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign};
+use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility};
 use super::style_pool::StylePool;
 use super::ToCss;
 use super::types::ComputedStyle;
-use crate::html::element_ref::{BokoSelectors, ElementRef};
+use crate::html::element_ref::{BokoSelectors, ElementRef, PseudoElement};
 
 /// A `Declaration` with its cascade ordering.
 #[derive(Debug)]
@@ -282,12 +282,18 @@ enum BucketKey {
     Universal,
 }
 
-/// Determine the bucket key for one selector from its rightmost compound.
+/// Determine the bucket key for one selector from its rightmost compound,
+/// for a pseudo-element the compound of the element it belongs to.
 fn selector_bucket_key(selector: &Selector<BokoSelectors>) -> BucketKey {
+    let mut compound = selector.iter();
+    if selector.pseudo_element().is_some() {
+        compound.by_ref().for_each(drop);
+        compound.next_sequence();
+    }
     let mut id: Option<String> = None;
     let mut class: Option<String> = None;
     let mut local: Option<String> = None;
-    for component in selector.iter() {
+    for component in compound {
         match component {
             Component::ID(v) if id.is_none() => id = Some(v.0.clone()),
             Component::Class(v) if class.is_none() => class = Some(v.0.clone()),
@@ -319,6 +325,13 @@ pub struct CascadeScratch {
 /// rules whose rightmost compound can match an element.
 pub struct CascadeIndex<'a> {
     stylesheets: &'a [(Stylesheet, Origin)],
+    elements: RuleBuckets,
+    /// The rules of the elements' pseudo-elements.
+    pseudo_elements: RuleBuckets,
+}
+
+#[derive(Default)]
+struct RuleBuckets {
     by_id: HashMap<String, Vec<RuleRef>>,
     by_class: HashMap<String, Vec<RuleRef>>,
     by_local: HashMap<String, Vec<RuleRef>>,
@@ -330,26 +343,34 @@ impl<'a> CascadeIndex<'a> {
     pub fn build(stylesheets: &'a [(Stylesheet, Origin)]) -> Self {
         let mut index = CascadeIndex {
             stylesheets,
-            by_id: HashMap::new(),
-            by_class: HashMap::new(),
-            by_local: HashMap::new(),
-            universal: Vec::new(),
+            elements: RuleBuckets::default(),
+            pseudo_elements: RuleBuckets::default(),
         };
         for (sheet_idx, (sheet, _origin)) in stylesheets.iter().enumerate() {
             for (rule_idx, rule) in sheet.rules.iter().enumerate() {
                 let rref = (sheet_idx as u32, rule_idx as u32);
                 // `rref` is filed under the bucket of each of `rule`'s selectors.
                 for selector in &rule.selectors {
-                    match selector_bucket_key(selector) {
-                        BucketKey::Id(k) => index.by_id.entry(k).or_default().push(rref),
-                        BucketKey::Class(k) => index.by_class.entry(k).or_default().push(rref),
-                        BucketKey::Local(k) => index.by_local.entry(k).or_default().push(rref),
-                        BucketKey::Universal => index.universal.push(rref),
-                    }
+                    let buckets = match selector.pseudo_element() {
+                        Some(_) => &mut index.pseudo_elements,
+                        None => &mut index.elements,
+                    };
+                    buckets.insert(selector, rref);
                 }
             }
         }
         index
+    }
+}
+
+impl RuleBuckets {
+    fn insert(&mut self, selector: &Selector<BokoSelectors>, rref: RuleRef) {
+        match selector_bucket_key(selector) {
+            BucketKey::Id(k) => self.by_id.entry(k).or_default().push(rref),
+            BucketKey::Class(k) => self.by_class.entry(k).or_default().push(rref),
+            BucketKey::Local(k) => self.by_local.entry(k).or_default().push(rref),
+            BucketKey::Universal => self.universal.push(rref),
+        }
     }
 
     /// Fill `out` with the rules that can match `elem`, in source order and
@@ -414,46 +435,8 @@ pub fn compute_styles_indexed(
     _style_pool: &mut StylePool,
     scratch: &mut CascadeScratch,
 ) -> ComputedStyle {
-    // `16` covers a typical element's 5–20 matched declarations.
-    let mut matched: Vec<MatchedRule> = Vec::with_capacity(16);
-    let mut order = 0;
-
-    let CascadeScratch { caches, candidates } = scratch;
-    index.candidate_rules(elem, candidates);
-
-    // `candidates` is in source order, the order `order` records.
-    for &(sheet_idx, rule_idx) in candidates.iter() {
-        let (stylesheet, origin) = &index.stylesheets[sheet_idx as usize];
-        let rule = &stylesheet.rules[rule_idx as usize];
-        if rule_matches_with_caches(elem, rule, caches) {
-            // Collect normal declarations
-            for decl in &rule.declarations {
-                matched.push(MatchedRule {
-                    declaration: decl,
-                    origin: *origin,
-                    from_style_attr: false,
-                    presentational: false,
-                    specificity: rule.specificity,
-                    order,
-                    important: false,
-                });
-                order += 1;
-            }
-            // Collect important declarations
-            for decl in &rule.important_declarations {
-                matched.push(MatchedRule {
-                    declaration: decl,
-                    origin: *origin,
-                    from_style_attr: false,
-                    presentational: false,
-                    specificity: rule.specificity,
-                    order,
-                    important: true,
-                });
-                order += 1;
-            }
-        }
-    }
+    let mut matched = matched_rules(elem, None, index, scratch);
+    let mut order = matched.len();
 
     // Presentational hints, bucketed between the UA sheet and author rules.
     let hint_decls = presentational_hint_css(elem)
@@ -493,22 +476,7 @@ pub fn compute_styles_indexed(
         }
     }
 
-    // Sort by cascade order (skip if 0-1 matches)
-    if matched.len() > 1 {
-        matched.sort_unstable_by(|a, b| {
-            let bucket_cmp = cascade_bucket(a).cmp(&cascade_bucket(b));
-            if bucket_cmp != Ordering::Equal {
-                return bucket_cmp;
-            }
-
-            let spec_cmp = a.specificity.cmp(&b.specificity);
-            if spec_cmp != Ordering::Equal {
-                return spec_cmp;
-            }
-
-            a.order.cmp(&b.order)
-        });
-    }
+    sort_by_cascade(&mut matched);
 
     // Start with inherited values from parent (only CSS-inherited properties)
     let mut style = if let Some(parent) = parent_style {
@@ -530,6 +498,114 @@ pub fn compute_styles_indexed(
     }
 
     style
+}
+
+/// The style of `elem`'s `pseudo` over `elem_style`, its element's, and the
+/// text its `content` generates. `None` where it draws no text: no rule states
+/// any, or it is not displayed or hidden.
+pub fn compute_generated_text(
+    elem: ElementRef<'_>,
+    pseudo: PseudoElement,
+    index: &CascadeIndex<'_>,
+    elem_style: &ComputedStyle,
+    scratch: &mut CascadeScratch,
+) -> Option<(ComputedStyle, String)> {
+    let (style, content) = compute_pseudo_style(elem, pseudo, index, elem_style, scratch)?;
+    if style.display == Display::None || style.visibility == Visibility::Hidden {
+        return None;
+    }
+    let mut text = String::new();
+    for item in &content?.items {
+        match item {
+            ContentItem::Text(t) => text.push_str(t),
+            ContentItem::Attr(name) => {
+                text.push_str(elem.dom.get_attr(elem.id, name).unwrap_or_default());
+            }
+        }
+    }
+    (!text.is_empty()).then_some((style, text))
+}
+
+/// The style and `content` the rules for `elem`'s `pseudo` compute to; `None`
+/// where there are none.
+fn compute_pseudo_style<'a>(
+    elem: ElementRef<'_>,
+    pseudo: PseudoElement,
+    index: &CascadeIndex<'a>,
+    elem_style: &ComputedStyle,
+    scratch: &mut CascadeScratch,
+) -> Option<(ComputedStyle, Option<&'a Content>)> {
+    let mut matched = matched_rules(elem, Some(pseudo), index, scratch);
+    if matched.is_empty() {
+        return None;
+    }
+    sort_by_cascade(&mut matched);
+    let mut style = inherit_from_parent(elem_style);
+    style.display = Display::Inline;
+    let elem_font_px = computed_font_px(elem_style);
+    let mut content = None;
+    for rule in &matched {
+        match rule.declaration {
+            Declaration::Content(c) => content = Some(c),
+            other => apply_declaration(&mut style, other, elem_font_px),
+        }
+    }
+    Some((style, content))
+}
+
+/// The declarations of every stylesheet rule for `elem`, or for its `pseudo`.
+fn matched_rules<'a>(
+    elem: ElementRef<'_>,
+    pseudo: Option<PseudoElement>,
+    index: &CascadeIndex<'a>,
+    scratch: &mut CascadeScratch,
+) -> Vec<MatchedRule<'a>> {
+    let CascadeScratch { caches, candidates } = scratch;
+    let buckets = match pseudo {
+        Some(_) => &index.pseudo_elements,
+        None => &index.elements,
+    };
+    buckets.candidate_rules(elem, candidates);
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    // `16` covers a typical element's 5–20 matched declarations.
+    let mut matched = Vec::with_capacity(16);
+    // `candidates` is in source order, the order `order` records.
+    for &(sheet_idx, rule_idx) in candidates.iter() {
+        let (stylesheet, origin) = &index.stylesheets[sheet_idx as usize];
+        let rule = &stylesheet.rules[rule_idx as usize];
+        if !rule_matches_with_caches(elem, pseudo, rule, caches) {
+            continue;
+        }
+        for (declarations, important) in [
+            (&rule.declarations, false),
+            (&rule.important_declarations, true),
+        ] {
+            for declaration in declarations {
+                matched.push(MatchedRule {
+                    declaration,
+                    origin: *origin,
+                    from_style_attr: false,
+                    presentational: false,
+                    specificity: rule.specificity,
+                    order: matched.len(),
+                    important,
+                });
+            }
+        }
+    }
+    matched
+}
+
+fn sort_by_cascade(matched: &mut [MatchedRule<'_>]) {
+    matched.sort_unstable_by(|a, b| {
+        cascade_bucket(a)
+            .cmp(&cascade_bucket(b))
+            .then_with(|| a.specificity.cmp(&b.specificity))
+            .then_with(|| a.order.cmp(&b.order))
+    });
 }
 
 /// `style`'s computed font size, in CSS pixels.
@@ -556,14 +632,21 @@ fn resolve_font_size(declared: Length, parent_px: f32) -> Length {
     }
 }
 
-/// Check if a rule matches an element, through shared caches.
+/// Check if a rule matches an element, or its `pseudo`, through shared caches.
 fn rule_matches_with_caches(
     elem: ElementRef<'_>,
+    pseudo: Option<PseudoElement>,
     rule: &CssRule,
     caches: &mut SelectorCaches,
 ) -> bool {
+    // `ForStatelessPseudoElement` matches a pseudo-element's selector against
+    // its element, and takes no other selector.
+    let mode = match pseudo {
+        Some(_) => selectors::matching::MatchingMode::ForStatelessPseudoElement,
+        None => selectors::matching::MatchingMode::Normal,
+    };
     let mut context = MatchingContext::new(
-        selectors::matching::MatchingMode::Normal,
+        mode,
         None,
         caches,
         selectors::context::QuirksMode::NoQuirks,
@@ -572,7 +655,8 @@ fn rule_matches_with_caches(
     );
 
     rule.selectors.iter().any(|selector| {
-        selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+        selector.pseudo_element() == pseudo.as_ref()
+            && selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
     })
 }
 
@@ -603,6 +687,8 @@ fn apply_declaration(style: &mut ComputedStyle, decl: &Declaration, parent_font_
         Declaration::Hyphens(h) => style.hyphens = *h,
         Declaration::WhiteSpace(ws) => style.white_space = *ws,
         Declaration::VerticalAlign(v) => style.vertical_align = *v,
+        // Read by `compute_pseudo_style`; an element has no generated text.
+        Declaration::Content(_) => {}
         // `UniversalKeyword` leaves `style` as inheritance set it.
         Declaration::UniversalKeyword { .. } => {}
         Declaration::WritingMode(w) => style.writing_mode = *w,

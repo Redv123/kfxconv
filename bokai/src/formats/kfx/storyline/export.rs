@@ -243,7 +243,7 @@ fn walk_node_for_export(
     // Text nodes: emit just the text, not a container
     if node.role == Role::Text {
         if !node.text.is_empty() {
-            let text = chapter.text(node.text);
+            let text = &*exported_text(chapter, node_id);
             if !text.is_empty() {
                 let style = node
                     .parent
@@ -915,6 +915,21 @@ pub(super) fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i
     Some((chars, lines.max(2)))
 }
 
+/// The text a `Text` node exports: a stylesheet's own stands between two
+/// U+200B, as Kindle Previewer writes it, but for a drop cap, whose
+/// `dropcap_chars` counts from the block's first character.
+fn exported_text(chapter: &Chapter, node_id: NodeId) -> std::borrow::Cow<'_, str> {
+    let Some(node) = chapter.node(node_id) else {
+        return "".into();
+    };
+    let text = chapter.text(node.text);
+    let drop_cap = || node.parent.is_some_and(|p| is_drop_cap_span(chapter, p));
+    if text.is_empty() || !chapter.semantics.is_generated(node_id) || drop_cap() {
+        return text.into();
+    }
+    format!("\u{200B}{text}\u{200B}").into()
+}
+
 /// Concatenate every `Text` descendant of a node into `out`, which the
 /// `Role::Ruby` flatten arm reads the annotation content through.
 fn collect_text_recursive(chapter: &Chapter, node_id: NodeId, out: &mut String) {
@@ -1011,10 +1026,10 @@ pub(super) fn flatten_inline_content(
         // Text leaves: emit a segment with the accumulated state.
         Role::Text => {
             if !node.text.is_empty() {
-                let text = chapter.text(node.text);
+                let text = exported_text(chapter, node_id);
                 if !text.is_empty() {
                     segments.push(FlatSegment::Text {
-                        text: text.to_string(),
+                        text: text.into_owned(),
                         state: effective_state,
                     });
                 }
