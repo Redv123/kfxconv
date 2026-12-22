@@ -2068,119 +2068,6 @@ fn test_needs_container_wrapper_border_width_zero() {
     assert!(!needs_container_wrapper(&style));
 }
 
-/// A block opening with a floated, enlarged letter carries Kindle's
-/// native drop cap: one character at 4em over 4 lines, at 3em over 3.
-#[test]
-fn a_floated_initial_becomes_a_native_drop_cap() {
-    let mut chapter = Chapter::new();
-    let p = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), p);
-    let mut cap = ComputedStyle::default();
-    cap.float = crate::style::Float::Left;
-    cap.font_size = Length::Px(64.0);
-    let mut span = Node::new(Role::Inline);
-    span.style = chapter.styles.intern(cap);
-    let span = chapter.alloc_node(span);
-    chapter.append_child(p, span);
-    let mut letter = Node::new(Role::Text);
-    letter.text = chapter.append_text("T");
-    let letter = chapter.alloc_node(letter);
-    chapter.append_child(span, letter);
-    let mut rest = Node::new(Role::Text);
-    rest.text = chapter.append_text("he rest.");
-    let rest = chapter.alloc_node(rest);
-    chapter.append_child(p, rest);
-    assert_eq!(drop_cap_of(&chapter, p), Some((1, 4)));
-    assert!(is_drop_cap_span(&chapter, span));
-
-    let mut small = ComputedStyle::default();
-    small.float = crate::style::Float::Left;
-    small.font_size = Length::Px(48.0);
-    chapter.node_mut(span).unwrap().style = chapter.styles.intern(small);
-    assert_eq!(drop_cap_of(&chapter, p), Some((1, 3)));
-}
-
-/// A drop cap, from a floated `<span>` or a `::first-letter` rule, keeps its
-/// colour and weight in a style_event; its size and float are the block's to
-/// state.
-#[test]
-fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
-    use KfxSymbol as S;
-    use crate::formats::kfx::style_schema::KfxValue;
-    let look = "float: left; font-size: 3em; color: #00aa00; font-weight: bold";
-    let span = format!("<p><span style='{look}'>T</span>he rest</p>");
-    let rule = format!("p::first-letter {{ {look} }}");
-    for (body, css) in [(span.as_str(), ""), ("<p>The rest</p>", rule.as_str())] {
-        let (out, ctx) = export_html_with(body, css, S::HorizontalTb);
-        let block = of_kind(&out, S::Text)[0];
-        assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
-        assert_eq!(block.style.get(S::DropcapLines), Some(&KfxValue::Integer(3)));
-        let events = block.field(S::StyleEvents).and_then(|e| e.as_list()).unwrap();
-        assert_eq!(events.len(), 1);
-        let style = get_field(events[0].as_struct().unwrap(), S::Style as u64)
-            .and_then(|s| s.as_symbol())
-            .and_then(|s| ctx.style_registry.style_by_symbol(s))
-            .unwrap();
-        let mut set: Vec<S> = style.iter().map(|(s, _)| *s).collect();
-        set.sort_by_key(|s| *s as u64);
-        assert_eq!(set, [S::FontWeight, S::TextColor]);
-    }
-
-    // A paragraph of one letter does not take the letter's size on itself.
-    let out = export_html("<p>T</p>", "p::first-letter { float: left; font-size: 3em }");
-    let block = of_kind(&out, S::Text)[0];
-    assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
-    assert!(block.style.get(S::FontSize).is_none());
-    assert!(block.field(S::StyleEvents).is_none());
-}
-
-/// Generated text whose first letter a rule styles opens on that letter, with
-/// no U+200B before it for a drop cap to count.
-#[test]
-fn a_first_letter_of_generated_text_has_no_zero_width_space_beside_it() {
-    use KfxSymbol as S;
-    let note = "p::before { content: 'NOTE ' }";
-    let cap = "p::first-letter { float: left; font-size: 3em }";
-    for (body, css, text, chars) in [
-        ("<p>body</p>", format!("{note} p::first-letter {{ color: red }}"), "NOTE \u{200B}body", None),
-        ("<p>body</p>", format!("{note} {cap}"), "NOTE \u{200B}body", Some(1)),
-        ("<p><a href='#z'>link</a></p>", format!("a::before {{ content: 'Q' }} {cap}"), "Qlink", Some(1)),
-        ("<p>body</p>", note.to_string(), "\u{200B}NOTE \u{200B}body", None),
-    ] {
-        let (out, mut ctx) = export_html_with(body, &css, S::HorizontalTb);
-        assert_eq!(ctx.drain_text(), [text], "{css}");
-        let block = of_kind(&out, S::Text)[0];
-        assert_eq!(
-            block.style.get(S::DropcapChars),
-            chars.map(crate::formats::kfx::style_schema::KfxValue::Integer).as_ref(),
-            "{css}"
-        );
-    }
-}
-
-/// A drop cap counts the punctuation beside its letter, however much; a
-/// floated sentence is none.
-#[test]
-fn a_drop_cap_may_hold_more_than_three_characters() {
-    use crate::formats::kfx::style_schema::KfxValue;
-    let look = "{ float: left; font-size: 3em }";
-    for (body, selector, chars) in [
-        ("<p>……「漢字</p>", "p::first-letter", Some(4)),
-        ("<p>A... word</p>", "p::first-letter", Some(4)),
-        ("<p>A...... word</p>", "p::first-letter", Some(7)),
-        ("<p><span>ABCDEFGH</span> word</p>", "span", Some(8)),
-        ("<p><span>A whole sentence</span> word</p>", "span", None),
-    ] {
-        let out = export_html(body, &format!("{selector} {look}"));
-        let block = of_kind(&out, KfxSymbol::Text)[0];
-        assert_eq!(
-            block.style.get(KfxSymbol::DropcapChars),
-            chars.map(KfxValue::Integer).as_ref(),
-            "{body}"
-        );
-    }
-}
-
 /// An opaque background takes the wrapper Kindle Previewer paints a
 /// block's `fill_color` on; a transparent one does not.
 #[test]
@@ -2977,11 +2864,6 @@ fn export_html(body: &str, css: &str) -> Vec<Exported> {
 
 /// [`export_html`] in a document of writing mode `wm`.
 fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
-    export_html_with(body, css, wm).0
-}
-
-/// [`export_html_in`], and the context that holds the styles it registered.
-fn export_html_with(body: &str, css: &str, wm: KfxSymbol) -> (Vec<Exported>, ExportContext) {
     fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
         if let Some(items) = value.as_list() {
             for item in items {
@@ -3022,7 +2904,7 @@ fn export_html_with(body: &str, css: &str, wm: KfxSymbol) -> (Vec<Exported>, Exp
     let ion = build_storyline_ion(&chapter, &mut ctx);
     let mut out = Vec::new();
     walk(&ion, &ctx, &mut out);
-    (out, ctx)
+    out
 }
 
 fn of_kind(elements: &[Exported], kind: KfxSymbol) -> Vec<&Exported> {

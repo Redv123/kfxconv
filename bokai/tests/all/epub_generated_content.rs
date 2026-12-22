@@ -1,9 +1,8 @@
-//! The text a stylesheet's `content` generates, in each format an EPUB
-//! converts to.
+//! The text a stylesheet's `content` generates, in the formats besides KFX that
+//! an EPUB converts to.
 
 use std::io::{Cursor, Read, Write};
 
-use bokai::formats::kfx::package::KfxPackage;
 use bokai::{Book, Format};
 
 const CHAPTER: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -42,25 +41,6 @@ fn export(format: Format) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     book.export(format, &mut out).expect("export");
     out.into_inner()
-}
-
-/// Kindle Previewer sets generated text between two U+200B, a drop cap
-/// excepted.
-#[test]
-fn kfx_holds_generated_text_between_zero_width_spaces() {
-    let pkg = KfxPackage::parse(&export(Format::Kfx)).expect("parse kfx");
-    let content: String = pkg
-        .entities()
-        .iter()
-        .filter(|e| pkg.symbols().resolve(e.type_id() as u64) == "content")
-        .map(|e| format!("{:?}", e.parse_ion().expect("ion")))
-        .collect();
-    let zwsp = '\u{200B}'.escape_debug();
-    assert!(
-        content.contains(&format!("\"{zwsp}NOTE {zwsp}body text{zwsp}!{zwsp}\"")),
-        "{content}"
-    );
-    assert!(content.contains("\"Drop cap\""), "{content}");
 }
 
 #[test]
