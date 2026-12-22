@@ -1,7 +1,7 @@
 //! KFX token stream for bidirectional conversion.
 
-use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::schema::SemanticTarget;
+use crate::formats::kfx::symbols::KfxSymbol;
 use crate::model::{NodeId, Role};
 use std::collections::HashMap;
 

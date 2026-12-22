@@ -113,7 +113,11 @@ fn emit_vertical_plain_slice(text: &str, ctx: &mut ExportContext, stream: &mut T
 /// Emit a vertically set text run, each tate-chu-yoko (縦中横) candidate inside it
 /// as its own inline element carrying the combine style
 /// [`ExportContext::register_tatechuyoko_style`] registers.
-pub(super) fn emit_text_with_tatechuyoko(text: &str, ctx: &mut ExportContext, stream: &mut TokenStream) {
+pub(super) fn emit_text_with_tatechuyoko(
+    text: &str,
+    ctx: &mut ExportContext,
+    stream: &mut TokenStream,
+) {
     let bytes = text.as_bytes();
     let mut plain_from = 0;
     let mut at = 0;
@@ -282,7 +286,11 @@ fn walk_node_for_export(
     // Build element start with semantics
     // A list with no markers is so many plain blocks.
     let markerless = list_format::is_markerless(chapter, node_id);
-    let role = if markerless { Role::Container } else { node.role };
+    let role = if markerless {
+        Role::Container
+    } else {
+        node.role
+    };
     let mut elem = ElementStart::new(role);
     elem.node_id = Some(node_id);
     // The id the source gave this element, handed back out by `claim_id`.
@@ -294,7 +302,8 @@ fn walk_node_for_export(
     }
 
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
-    let styled = block_style::style_block(chapter, node_id, markerless, parent_style, node_adjust, ctx);
+    let styled =
+        block_style::style_block(chapter, node_id, markerless, parent_style, node_adjust, ctx);
     elem.style_symbol = styled.symbol;
     elem.render_inline = styled.render_inline;
 
@@ -311,12 +320,11 @@ fn walk_node_for_export(
             | Role::TableFoot
             | Role::TableRow
             | Role::TableCell
-    )
-        && chapter
-            .styles
-            .get(node.style)
-            .map(needs_container_wrapper)
-            .unwrap_or(false);
+    ) && chapter
+        .styles
+        .get(node.style)
+        .map(needs_container_wrapper)
+        .unwrap_or(false);
 
     // Whether this element has block-level children: a bordered `<div>` of `<p>`
     // lines becomes one bordered `type: container`; a bordered leaf `<p>` keeps
@@ -902,7 +910,10 @@ fn drop_cap_span_metrics(chapter: &Chapter, node_id: NodeId) -> Option<(i64, f32
     if !(1..=DROP_CAP_CHARS).contains(&chars) {
         return None;
     }
-    let parent_abs = chapter.styles.get(parent.style).map_or(1.0, font_size_abs_em);
+    let parent_abs = chapter
+        .styles
+        .get(parent.style)
+        .map_or(1.0, font_size_abs_em);
     let ratio = font_size_abs_em(style) / parent_abs;
     (ratio > 1.0).then_some((chars as i64, ratio))
 }

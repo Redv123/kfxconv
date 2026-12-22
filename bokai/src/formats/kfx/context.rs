@@ -1215,7 +1215,11 @@ mod tests {
             let target = GlobalNodeId::new(ChapterId(1 - n / 20), NodeId(n));
             anchors.register_internal_target(target, &format!("c.xhtml#n{n}"));
         }
-        let symbols: Vec<String> = anchors.stranded_targets().into_iter().map(|t| t.1).collect();
+        let symbols: Vec<String> = anchors
+            .stranded_targets()
+            .into_iter()
+            .map(|t| t.1)
+            .collect();
         let expected: Vec<String> = (20..40).chain(0..20).map(|n| format!("a{n:X}")).collect();
         assert_eq!(symbols, expected);
     }

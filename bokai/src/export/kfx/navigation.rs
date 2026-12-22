@@ -550,7 +550,10 @@ pub(super) fn positions_per_page(language: &str) -> i64 {
 /// Virtual page numbers for a book with no source page-list: labels "1".."N",
 /// one every `per_page` positions along the same pid axis `location_boundaries`
 /// walks, each targeting the `{id, offset}` its page begins at.
-pub(super) fn build_approximate_page_list_entries(secs: &[SectionPos], per_page: i64) -> Vec<IonValue> {
+pub(super) fn build_approximate_page_list_entries(
+    secs: &[SectionPos],
+    per_page: i64,
+) -> Vec<IonValue> {
     // Pure-image / zero-text reflowable books have only placeholder `span = 1`
     // entries; synthesizing a 1–2 page `page_list` from them is misleading.
     if !secs

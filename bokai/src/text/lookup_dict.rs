@@ -141,14 +141,12 @@ impl LookupDict {
 
     /// Whether `path` has a dictionary or headword-list extension supported by [`Self::open`].
     pub fn is_supported_path(path: &Path) -> bool {
-        path.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| {
-                matches!(
-                    e.to_ascii_lowercase().as_str(),
-                    "azw" | "azw3" | "mobi" | "prc" | "gz" | "txt" | "headwords"
-                )
-            })
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "azw" | "azw3" | "mobi" | "prc" | "gz" | "txt" | "headwords"
+            )
+        })
     }
 
     /// Load and merge every Japanese dictionary or headword list directly inside `dir`.
@@ -386,7 +384,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!("bokai_lookup_dir_test_{}_{stamp}", std::process::id()));
+        let base = std::env::temp_dir().join(format!(
+            "bokai_lookup_dir_test_{}_{stamp}",
+            std::process::id()
+        ));
         let dir_a = base.join("a");
         let dir_b = base.join("b");
         std::fs::create_dir_all(&dir_a).unwrap();

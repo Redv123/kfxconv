@@ -281,7 +281,9 @@ fn zh_tw_punctuation_tcy_emits_native_combined_unicode_char() {
     let tokens = ir_to_tokens(&chapter, &mut ctx);
 
     assert!(
-        !tokens.iter().any(|t| matches!(t, KfxToken::InlineElement(_))),
+        !tokens
+            .iter()
+            .any(|t| matches!(t, KfxToken::InlineElement(_))),
         "punctuation tcy should emit inline text rather than atomic box"
     );
     let texts: Vec<&str> = tokens
@@ -411,8 +413,8 @@ fn stale_japanese_word_boundaries_fall_back_to_ipadic() {
     let mut ctx = ExportContext::new();
     ctx.content_language = "ja".to_string();
     let ion = tokens_to_ion(&stream, &mut ctx);
-    let list = first_word_boundaries(&ion)
-        .expect("stale Japanese boundaries should fall back to IPADIC");
+    let list =
+        first_word_boundaries(&ion).expect("stale Japanese boundaries should fall back to IPADIC");
     assert_eq!(list.iter().sum::<i64>(), 5);
     assert_ne!(list, vec![0, 99]);
 }
@@ -477,7 +479,10 @@ fn overlapping_spans_nest_and_split_the_text() {
     link.set_semantic(SemanticTarget::Href, "#c1".to_string());
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
-        content_ref: Some(ContentRef { name: "content_1".to_string(), index: 0 }),
+        content_ref: Some(ContentRef {
+            name: "content_1".to_string(),
+            index: 0,
+        }),
         style_events: vec![link, SpanStart::new(Role::Inline, 7, 2)],
         ..ElementStart::new(Role::Paragraph)
     }));
@@ -729,14 +734,20 @@ fn a_picture_on_a_line_interleaves_with_its_text() {
     let img = "<img src='l.png'>";
     let em = "<img src='l.png' style='height:1em'>";
     for (body, shape) in [
-        (format!("<p>（河出{img}文庫）</p>"), vec!["（河出", "inline", "文庫）"]),
+        (
+            format!("<p>（河出{img}文庫）</p>"),
+            vec!["（河出", "inline", "文庫）"],
+        ),
         (format!("<p>{img}図の説明</p>"), vec!["inline", "図の説明"]),
         (format!("<p>{em}{em}</p>"), vec!["inline", "inline"]),
         (format!("<p>{img}</p>"), vec!["block"]),
     ] {
         let out = export_html(&body, "");
         assert!(out[0].field(KfxSymbol::Content).is_none(), "{body}");
-        let entries = out[0].field(KfxSymbol::ContentList).and_then(|l| l.as_list()).unwrap();
+        let entries = out[0]
+            .field(KfxSymbol::ContentList)
+            .and_then(|l| l.as_list())
+            .unwrap();
         let got: Vec<&str> = entries
             .iter()
             .map(|entry| match entry {
@@ -759,11 +770,20 @@ fn a_picture_on_a_line_interleaves_with_its_text() {
 #[test]
 fn style_events_split_nested_spans_and_count_a_picture_once() {
     for (body, spans) in [
-        ("<p>pre<a href='http://e.com'>link<img src='l.png'>tail</a>post</p>", [(3, 4), (8, 4)]),
-        ("<p><a href='http://e.com'><b>1.</b> Easy</a></p>", [(0, 2), (2, 5)]),
+        (
+            "<p>pre<a href='http://e.com'>link<img src='l.png'>tail</a>post</p>",
+            [(3, 4), (8, 4)],
+        ),
+        (
+            "<p><a href='http://e.com'><b>1.</b> Easy</a></p>",
+            [(0, 2), (2, 5)],
+        ),
     ] {
         let out = export_html(body, "");
-        let events = out[0].field(KfxSymbol::StyleEvents).and_then(|e| e.as_list()).unwrap();
+        let events = out[0]
+            .field(KfxSymbol::StyleEvents)
+            .and_then(|e| e.as_list())
+            .unwrap();
         let int = |event, field| struct_field(event, field).and_then(|v| v.as_int()).unwrap();
         let got: Vec<(i64, i64)> = events
             .iter()
@@ -1138,17 +1158,26 @@ fn a_border_wraps_text_but_not_a_picture_or_a_rule() {
 /// state.
 #[test]
 fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
-    use KfxSymbol as S;
     use crate::formats::kfx::style_schema::KfxValue;
+    use KfxSymbol as S;
     let look = "float: left; font-size: 3em; color: #00aa00; font-weight: bold";
     let span = format!("<p><span style='{look}'>T</span>he rest</p>");
     let rule = format!("p::first-letter {{ {look} }}");
     for (body, css) in [(span.as_str(), ""), ("<p>The rest</p>", rule.as_str())] {
         let (out, ctx) = export_html_with(body, css, S::HorizontalTb);
         let block = of_kind(&out, S::Text)[0];
-        assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
-        assert_eq!(block.style.get(S::DropcapLines), Some(&KfxValue::Integer(3)));
-        let events = block.field(S::StyleEvents).and_then(|e| e.as_list()).unwrap();
+        assert_eq!(
+            block.style.get(S::DropcapChars),
+            Some(&KfxValue::Integer(1))
+        );
+        assert_eq!(
+            block.style.get(S::DropcapLines),
+            Some(&KfxValue::Integer(3))
+        );
+        let events = block
+            .field(S::StyleEvents)
+            .and_then(|e| e.as_list())
+            .unwrap();
         assert_eq!(events.len(), 1);
         let style = get_field(events[0].as_struct().unwrap(), S::Style as u64)
             .and_then(|s| s.as_symbol())
@@ -1160,10 +1189,19 @@ fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
     }
 
     // A paragraph of one letter does not take the letter's size on itself.
-    let out = export_html("<p>T</p>", "p::first-letter { float: left; font-size: 4em }");
+    let out = export_html(
+        "<p>T</p>",
+        "p::first-letter { float: left; font-size: 4em }",
+    );
     let block = of_kind(&out, S::Text)[0];
-    assert_eq!(block.style.get(S::DropcapLines), Some(&KfxValue::Integer(4)));
-    assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
+    assert_eq!(
+        block.style.get(S::DropcapLines),
+        Some(&KfxValue::Integer(4))
+    );
+    assert_eq!(
+        block.style.get(S::DropcapChars),
+        Some(&KfxValue::Integer(1))
+    );
     assert!(block.style.get(S::FontSize).is_none());
     assert!(block.field(S::StyleEvents).is_none());
 }
@@ -1176,17 +1214,39 @@ fn a_first_letter_of_generated_text_has_no_zero_width_space_beside_it() {
     let note = "p::before { content: 'NOTE ' }";
     let cap = "p::first-letter { float: left; font-size: 3em }";
     for (body, css, text, chars) in [
-        ("<p>body</p>", format!("{note} p::first-letter {{ color: red }}"), "NOTE \u{200B}body", None),
-        ("<p>body</p>", format!("{note} {cap}"), "NOTE \u{200B}body", Some(1)),
-        ("<p><a href='#z'>link</a></p>", format!("a::before {{ content: 'Q' }} {cap}"), "Qlink", Some(1)),
-        ("<p>body</p>", note.to_string(), "\u{200B}NOTE \u{200B}body", None),
+        (
+            "<p>body</p>",
+            format!("{note} p::first-letter {{ color: red }}"),
+            "NOTE \u{200B}body",
+            None,
+        ),
+        (
+            "<p>body</p>",
+            format!("{note} {cap}"),
+            "NOTE \u{200B}body",
+            Some(1),
+        ),
+        (
+            "<p><a href='#z'>link</a></p>",
+            format!("a::before {{ content: 'Q' }} {cap}"),
+            "Qlink",
+            Some(1),
+        ),
+        (
+            "<p>body</p>",
+            note.to_string(),
+            "\u{200B}NOTE \u{200B}body",
+            None,
+        ),
     ] {
         let (out, mut ctx) = export_html_with(body, &css, S::HorizontalTb);
         assert_eq!(ctx.drain_text(), [text], "{css}");
         let block = of_kind(&out, S::Text)[0];
         assert_eq!(
             block.style.get(S::DropcapChars),
-            chars.map(crate::formats::kfx::style_schema::KfxValue::Integer).as_ref(),
+            chars
+                .map(crate::formats::kfx::style_schema::KfxValue::Integer)
+                .as_ref(),
             "{css}"
         );
     }
@@ -1473,7 +1533,10 @@ fn a_list_leaves_its_start_indent_to_its_items() {
         let list = of_kind(&out, S::List)[0];
         let position = list.field(S::ListStylePosition).and_then(|v| v.as_symbol());
         assert_eq!(position, Some(S::Outside as u64));
-        assert!(stripped.iter().all(|s| list.style.get(*s).is_none()), "{css}");
+        assert!(
+            stripped.iter().all(|s| list.style.get(*s).is_none()),
+            "{css}"
+        );
         assert!(list.style.get(kept).is_some(), "{css}");
     }
 }
@@ -1493,7 +1556,11 @@ fn an_element_states_only_what_its_parent_does_not() {
     };
     assert_eq!(reset.sym(S::FontStyle), Some(S::Normal));
     assert_eq!(reset.sym(S::TextTransform), Some(S::None));
-    assert_eq!(reset.dim(S::FontSize), Some((1.44, S::Rem)), "nested sizes do not compound");
+    assert_eq!(
+        reset.dim(S::FontSize),
+        Some((1.44, S::Rem)),
+        "nested sizes do not compound"
+    );
     for inherited in [S::FontStyle, S::TextTransform, S::FontSize] {
         assert!(inherits.style.get(inherited).is_none(), "{inherited:?}");
     }
@@ -1524,16 +1591,24 @@ fn a_table_states_its_viewer_features_columns_and_container_cells() {
     assert!(ctx.has_tables);
     let table = of_kind(&out, S::Table)[0];
     assert!(table.field(S::YjTableFeatures).is_some());
-    let mode = table.field(S::YjTableSelectionMode).and_then(|v| v.as_symbol());
+    let mode = table
+        .field(S::YjTableSelectionMode)
+        .and_then(|v| v.as_symbol());
     assert_eq!(mode, Some(S::YjRegional as u64));
-    assert_eq!(table.field(S::TableBorderCollapse), Some(&IonValue::Bool(true)));
+    assert_eq!(
+        table.field(S::TableBorderCollapse),
+        Some(&IonValue::Bool(true))
+    );
     assert_eq!(table.column_widths().len(), 2);
 
     let cells = of_kind(&out, S::Container);
     assert_eq!(cells.len(), 2);
     let layout = cells[0].field(S::Layout).and_then(|v| v.as_symbol());
     assert_eq!(layout, Some(S::Vertical as u64));
-    let inner = cells[0].field(S::ContentList).and_then(|v| v.as_list()).unwrap();
+    let inner = cells[0]
+        .field(S::ContentList)
+        .and_then(|v| v.as_list())
+        .unwrap();
     assert!(has_symbol_field(&inner[0], S::Type, S::Text));
 }
 
@@ -1639,8 +1714,7 @@ fn export_html_over(
         crate::style::Stylesheet::parse(css),
         crate::style::Origin::Author,
     )];
-    let chapter =
-        crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
+    let chapter = crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = wm;
     ctx.style_writing_mode_baseline = baseline;
@@ -1691,7 +1765,11 @@ fn a_table_border_attribute_draws_the_table_and_its_cells() {
 #[test]
 fn cells_pad_and_centre_by_default_and_take_cellpadding_and_valign() {
     use KfxSymbol as S;
-    let first_cell = |table: &str| of_kind(&export_html(table, ""), S::Container)[0].style.clone();
+    let first_cell = |table: &str| {
+        of_kind(&export_html(table, ""), S::Container)[0]
+            .style
+            .clone()
+    };
     let probe = |table: &str| {
         let cell = Exported {
             kind: 0,
@@ -1739,8 +1817,14 @@ fn cells_pad_and_centre_by_default_and_take_cellpadding_and_valign() {
     );
     let vertical = of_kind(&spaced, S::Table)[0].dim(S::BorderSpacingVertical);
     assert_eq!(vertical, Some((1.8, S::Pt)));
-    let stated = spaced.iter().filter(|e| e.dim(S::BorderSpacingHorizontal).is_some());
-    assert_eq!(stated.count(), 1, "no row or cell repeats the table's spacing");
+    let stated = spaced
+        .iter()
+        .filter(|e| e.dim(S::BorderSpacingHorizontal).is_some());
+    assert_eq!(
+        stated.count(),
+        1,
+        "no row or cell repeats the table's spacing"
+    );
 }
 
 #[test]
@@ -1758,7 +1842,9 @@ fn column_widths_come_from_the_cells_that_state_them() {
         [Some(30.0)]
     );
     assert_eq!(
-        widths("<tr><td colspan='2'>wide</td></tr><tr><td width='40%'>a</td><td width='60%'>b</td></tr>"),
+        widths(
+            "<tr><td colspan='2'>wide</td></tr><tr><td width='40%'>a</td><td width='60%'>b</td></tr>"
+        ),
         [Some(40.0), Some(60.0)]
     );
     // A cell from the row above fills the first column.
@@ -1771,7 +1857,9 @@ fn column_widths_come_from_the_cells_that_state_them() {
         [Some(52.632), Some(42.105)]
     );
     assert_eq!(
-        widths("<colgroup><col style='width:20%'/><col style='width:80%'/></colgroup><tr><td style='width:50%'>a</td><td>b</td></tr>"),
+        widths(
+            "<colgroup><col style='width:20%'/><col style='width:80%'/></colgroup><tr><td style='width:50%'>a</td><td>b</td></tr>"
+        ),
         [Some(20.0), Some(80.0)]
     );
 }
@@ -1888,9 +1976,19 @@ fn an_image_on_a_line_of_text_is_sized_in_em() {
         em(32.0, 24.0)
     );
     // Two images share a line; a break gives each its own.
-    assert!(image_box("<p><img src='l.png'/><img src='l.png'/></p>", S::HorizontalTb).0);
+    assert!(
+        image_box(
+            "<p><img src='l.png'/><img src='l.png'/></p>",
+            S::HorizontalTb
+        )
+        .0
+    );
     assert_eq!(
-        image_box("<p><img src='l.png'/><br/><img src='l.png'/></p>", S::HorizontalTb).1,
+        image_box(
+            "<p><img src='l.png'/><br/><img src='l.png'/></p>",
+            S::HorizontalTb
+        )
+        .1,
         Some((78.125, S::Percent))
     );
 }
@@ -1951,9 +2049,21 @@ fn a_list_states_its_marker_and_an_item_only_its_own() {
         ("<ol>", "</ol>", S::Numeric),
         ("<ol type='A'>", "</ol>", S::AlphaUpper),
         ("<ol type='a'>", "</ol>", S::AlphaLower),
-        ("<ol style='list-style-type:cjk-ideographic'>", "</ol>", S::CjkIdeographic),
-        ("<ol style='list-style-type:decimal-leading-zero'>", "</ol>", S::DecimalLeadingZero),
-        ("<ol style='list-style:upper-roman'>", "</ol>", S::RomanUpper),
+        (
+            "<ol style='list-style-type:cjk-ideographic'>",
+            "</ol>",
+            S::CjkIdeographic,
+        ),
+        (
+            "<ol style='list-style-type:decimal-leading-zero'>",
+            "</ol>",
+            S::DecimalLeadingZero,
+        ),
+        (
+            "<ol style='list-style:upper-roman'>",
+            "</ol>",
+            S::RomanUpper,
+        ),
         ("<ul style='list-style-type:square'>", "</ul>", S::Square),
         ("<ol style='list-style-type:hiragana'>", "</ol>", S::Numeric),
     ] {
@@ -1965,7 +2075,14 @@ fn a_list_states_its_marker_and_an_item_only_its_own() {
     }
     assert_eq!(
         list_markers("<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>"),
-        [list(S::Disc), item, list(S::Circle), item, list(S::Square), item]
+        [
+            list(S::Disc),
+            item,
+            list(S::Circle),
+            item,
+            list(S::Square),
+            item
+        ]
     );
     assert_eq!(
         list_markers("<ul><li>a</li><li style='list-style-type:none'>b</li></ul>"),

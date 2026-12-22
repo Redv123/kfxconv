@@ -228,9 +228,7 @@ impl<'a> Collapser<'a> {
     }
 
     fn rendered_wm(&self, id: NodeId) -> WritingMode {
-        let authored = self
-            .style(id)
-            .map_or(self.baseline_wm, |s| s.writing_mode);
+        let authored = self.style(id).map_or(self.baseline_wm, |s| s.writing_mode);
         if authored == self.baseline_wm {
             self.doc_wm
         } else {
@@ -408,8 +406,8 @@ impl<'a> Collapser<'a> {
                 style.padding_right,
             ),
         };
-        let has_border =
-            border_style != BorderStyle::None && !matches!(border_width, Length::Auto | Length::Px(0.0));
+        let has_border = border_style != BorderStyle::None
+            && !matches!(border_width, Length::Auto | Length::Px(0.0));
         let has_padding = !matches!(padding, Length::Auto | Length::Px(0.0));
         !(has_border || has_padding)
     }
@@ -440,7 +438,12 @@ impl<'a> Collapser<'a> {
     /// Walk a spacer's inline content, counting its breaks and whether a line
     /// is left open after the last; `None` when it holds anything but breaks,
     /// whitespace and plain inline wrappers of them.
-    fn spacer_line_breaks(&self, id: NodeId, breaks: &mut usize, open_line: &mut bool) -> Option<()> {
+    fn spacer_line_breaks(
+        &self,
+        id: NodeId,
+        breaks: &mut usize,
+        open_line: &mut bool,
+    ) -> Option<()> {
         for c in self.chapter.children(id) {
             let child = self.chapter.node(c)?;
             if self.chapter.semantics.id(c).is_some() {
@@ -641,7 +644,11 @@ impl<'a> Collapser<'a> {
             let width = 1.0 - inner.inset;
             let mut inset = inner.inset;
             let mut left = inner.left_inset;
-            let margin_left = if is_list { Length::Auto } else { style.margin_left };
+            let margin_left = if is_list {
+                Length::Auto
+            } else {
+                style.margin_left
+            };
             for (len, start) in [
                 (margin_left, true),
                 (style.padding_left, true),
@@ -829,7 +836,11 @@ mod tests {
         let p1 = add_para(&mut chapter, root, s1, "one");
         let p2 = add_para(&mut chapter, root, s2, "two");
 
-        let map = compute_margin_collapse(&chapter, WritingMode::HorizontalTb, WritingMode::HorizontalTb);
+        let map = compute_margin_collapse(
+            &chapter,
+            WritingMode::HorizontalTb,
+            WritingMode::HorizontalTb,
+        );
         assert_eq!(
             map.get(&p1),
             Some(&MarginAdjust {
@@ -952,7 +963,11 @@ mod tests {
         let mut big15 = lh(1.5);
         big15.font_size = Length::Em(1.5);
         let cases = [
-            (ComputedStyle::default(), ComputedStyle::default(), 19.0 / 32.0),
+            (
+                ComputedStyle::default(),
+                ComputedStyle::default(),
+                19.0 / 32.0,
+            ),
             (lh(2.0), ComputedStyle::default(), 1.0),
             (ComputedStyle::default(), lh(2.0), 0.35625),
             (big.clone(), ComputedStyle::default(), 19.0 / 32.0),
@@ -1074,7 +1089,11 @@ mod tests {
         child_style.margin_top = Length::Em(2.0);
         let p_id = add_para(&mut chapter, div_id, child_style, "inner");
 
-        let map = compute_margin_collapse(&chapter, WritingMode::HorizontalTb, WritingMode::HorizontalTb);
+        let map = compute_margin_collapse(
+            &chapter,
+            WritingMode::HorizontalTb,
+            WritingMode::HorizontalTb,
+        );
         assert!(!map.contains_key(&div_id));
         assert!(!map.contains_key(&p_id));
     }

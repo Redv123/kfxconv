@@ -121,10 +121,7 @@ fn role_strip(role: Role, markerless: bool) -> RoleStrip {
 }
 
 /// A cell's span as KFX style properties, empty for a node that spans one.
-fn cell_span_properties(
-    chapter: &Chapter,
-    node_id: NodeId,
-) -> Vec<KfxProperty> {
+fn cell_span_properties(chapter: &Chapter, node_id: NodeId) -> Vec<KfxProperty> {
     let mut out = Vec::new();
     if let Some(n) = chapter.semantics.col_span(node_id).filter(|n| *n > 1) {
         out.push((KfxSymbol::TableColumnSpan, KfxValue::Integer(n as i64)));

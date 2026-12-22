@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use selectors::context::{MatchingContext, SelectorCaches};
 use selectors::parser::{Component, Selector};
 
+use super::ToCss;
 use super::declaration::Declaration;
 use super::parse::content::{Content, ContentItem};
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
 use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility};
 use super::style_pool::StylePool;
-use super::ToCss;
 use super::types::ComputedStyle;
 use crate::html::element_ref::{BokoSelectors, ElementRef, PseudoElement};
 
@@ -143,12 +143,7 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     {
         let _ = write!(css, "height: {};", length.to_css_string());
     }
-    if listed
-        && let Some(marker) = elem
-            .dom
-            .get_attr(elem.id, "type")
-            .and_then(list_type_attr)
-    {
+    if listed && let Some(marker) = elem.dom.get_attr(elem.id, "type").and_then(list_type_attr) {
         let _ = write!(css, "list-style-type: {marker};");
     }
     if name == "table" {
@@ -534,8 +529,14 @@ pub fn compute_first_letter_style(
     parent_style: &ComputedStyle,
     scratch: &mut CascadeScratch,
 ) -> Option<ComputedStyle> {
-    compute_pseudo_style(elem, PseudoElement::FirstLetter, index, parent_style, scratch)
-        .map(|(style, _)| style)
+    compute_pseudo_style(
+        elem,
+        PseudoElement::FirstLetter,
+        index,
+        parent_style,
+        scratch,
+    )
+    .map(|(style, _)| style)
 }
 
 /// The style and `content` the rules for `elem`'s `pseudo` compute to; `None`

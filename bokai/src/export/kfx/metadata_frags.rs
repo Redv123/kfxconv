@@ -24,7 +24,10 @@ pub(super) fn build_style_fragments(ctx: &mut ExportContext) -> Vec<KfxFragment>
 }
 
 /// Build the metadata fragment ($258) - contains reading_orders.
-pub(super) fn build_metadata_fragment(meta: &crate::model::Metadata, ctx: &ExportContext) -> KfxFragment {
+pub(super) fn build_metadata_fragment(
+    meta: &crate::model::Metadata,
+    ctx: &ExportContext,
+) -> KfxFragment {
     // Build section list from context's registered sections
     let sections: Vec<IonValue> = ctx
         .section_ids
@@ -241,7 +244,10 @@ pub(super) fn fixed_layout_capabilities(
 
 /// A metadata key-value struct. `value` may be a string or an Ion boolean,
 /// which is what `is_sample` and `override_kindle_font` take.
-pub(super) fn metadata_kv(key: &str, value: &crate::formats::kfx::metadata::MetadataValue) -> IonValue {
+pub(super) fn metadata_kv(
+    key: &str,
+    value: &crate::formats::kfx::metadata::MetadataValue,
+) -> IonValue {
     let ion_value = match value {
         crate::formats::kfx::metadata::MetadataValue::Text(s) => IonValue::String(s.clone()),
         crate::formats::kfx::metadata::MetadataValue::Bool(b) => IonValue::Bool(*b),
@@ -385,7 +391,10 @@ fn ion_has_table(value: &IonValue) -> bool {
 
 /// Build the content features fragment ($585) — the book's content
 /// capabilities. Every conditional entry is gated on a [`ContentFacts`] flag.
-pub(super) fn build_content_features_fragment(ctx: &ExportContext, facts: ContentFacts) -> KfxFragment {
+pub(super) fn build_content_features_fragment(
+    ctx: &ExportContext,
+    facts: ContentFacts,
+) -> KfxFragment {
     // Build feature entries matching reference KFX
     let reflow_style = IonValue::Struct(vec![
         (

@@ -266,8 +266,14 @@ enum Pos {
 /// headword, so the dictionary-guided merge of [`flush_run`] never joins it:
 /// `の` here is a noun, and `で` in `現実的で|は` an auxiliary.
 const FIXED_UNITS: &[&[(&str, &[Pos])]] = &[
-    &[("の", &[Pos::DependentNoun, Pos::Particle]), ("は", &[Pos::Particle])],
-    &[("で", &[Pos::Auxiliary, Pos::Particle]), ("は", &[Pos::Particle])],
+    &[
+        ("の", &[Pos::DependentNoun, Pos::Particle]),
+        ("は", &[Pos::Particle]),
+    ],
+    &[
+        ("で", &[Pos::Auxiliary, Pos::Particle]),
+        ("は", &[Pos::Particle]),
+    ],
     &[
         ("な", &[Pos::Auxiliary]),
         ("の", &[Pos::DependentNoun]),

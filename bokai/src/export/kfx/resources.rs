@@ -78,7 +78,10 @@ pub(super) fn encode_jxr_asset(data: &[u8], mode: crate::jxr::ColorMode) -> Opti
 /// Encode a decoded raster as JPEG-XR in the requested
 /// [`ColorMode`][crate::jxr::ColorMode]. Shared by [`encode_jxr_asset`] and the
 /// fixed-layout manga thumbnailer.
-pub(super) fn encode_dynimg_jxr(img: &::image::DynamicImage, mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
+pub(super) fn encode_dynimg_jxr(
+    img: &::image::DynamicImage,
+    mode: crate::jxr::ColorMode,
+) -> Option<Vec<u8>> {
     use crate::jxr::{ChromaSampling, ColorMode, EncodeOptions, ImageInput, encode_with_options};
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 || w > (1 << 16) || h > (1 << 16) {
@@ -176,7 +179,11 @@ pub(super) fn build_external_resource_fragment(
 }
 
 /// Build a resource fragment (bcRawMedia $417) - the actual bytes.
-pub(super) fn build_resource_fragment(href: &str, data: &[u8], ctx: &mut ExportContext) -> KfxFragment {
+pub(super) fn build_resource_fragment(
+    href: &str,
+    data: &[u8],
+    ctx: &mut ExportContext,
+) -> KfxFragment {
     // Use resource/ prefix to distinguish from external_resource fragment
     let resource_name = generate_resource_name(href, ctx);
     let raw_name = format!("resource/{}", resource_name);
@@ -191,7 +198,11 @@ pub(super) fn build_resource_fragment(href: &str, data: &[u8], ctx: &mut ExportC
 /// Build a font resource fragment (bcRawFont $418) — a typeface's raw bytes, with
 /// no `external_resource` beside it: that fragment describes a picture and KFX's
 /// format enum has no font member. Amazon writes bcRawFont plus a `font` ($262).
-pub(super) fn build_font_resource_fragment(href: &str, data: &[u8], ctx: &mut ExportContext) -> KfxFragment {
+pub(super) fn build_font_resource_fragment(
+    href: &str,
+    data: &[u8],
+    ctx: &mut ExportContext,
+) -> KfxFragment {
     let resource_name = generate_resource_name(href, ctx);
     let raw_name = format!("resource/{}", resource_name);
     ctx.symbols.get_or_intern(&raw_name);
@@ -284,7 +295,9 @@ pub(super) fn build_font_fragments(book: &mut Book, ctx: &mut ExportContext) -> 
 /// Build anchor fragments ($266) for every recorded anchor. Returns
 /// (fragments, anchor_ids_by_fragment), the latter fragment_id → anchor symbol
 /// IDs for position_map.
-pub(super) fn build_anchor_fragments(ctx: &mut ExportContext) -> (Vec<KfxFragment>, HashMap<u64, Vec<u64>>) {
+pub(super) fn build_anchor_fragments(
+    ctx: &mut ExportContext,
+) -> (Vec<KfxFragment>, HashMap<u64, Vec<u64>>) {
     let mut fragments = Vec::new();
     let mut anchor_ids_by_fragment: HashMap<u64, Vec<u64>> = HashMap::new();
 

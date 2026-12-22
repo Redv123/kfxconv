@@ -10,8 +10,9 @@ use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
 use crate::model::{Chapter, Generated, Node, NodeId, Role, TextRange};
 use crate::style::{
-    CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet, WhiteSpace,
-    compute_first_letter_style, compute_generated_text, compute_styles_indexed, dimension_attr,
+    CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet,
+    WhiteSpace, compute_first_letter_style, compute_generated_text, compute_styles_indexed,
+    dimension_attr,
 };
 
 /// User agent stylesheet.
@@ -240,7 +241,9 @@ impl<'a> TransformContext<'a> {
         inline.style = self.chapter.styles.intern(style);
         let inline = self.chapter.alloc_node(inline);
         let piece = |ctx: &mut Self, start: u32, len: u32, part: Generated| {
-            let id = ctx.chapter.alloc_node(Node::text(TextRange::new(start, len)));
+            let id = ctx
+                .chapter
+                .alloc_node(Node::text(TextRange::new(start, len)));
             if generated.is_some() {
                 ctx.chapter.semantics.set_generated(id, part);
             }
@@ -268,7 +271,11 @@ impl<'a> TransformContext<'a> {
             if let Some(href) = link.and_then(|l| self.chapter.semantics.href(l)) {
                 let href = href.to_string();
                 let mut link = Node::new(Role::Link);
-                link.style = self.chapter.node(inline).map(|n| n.style).unwrap_or_default();
+                link.style = self
+                    .chapter
+                    .node(inline)
+                    .map(|n| n.style)
+                    .unwrap_or_default();
                 holder = self.chapter.alloc_node(link);
                 self.chapter.semantics.set_href(holder, &href);
                 self.chapter.append_child(inline, holder);
@@ -532,12 +539,7 @@ impl<'a> TransformContext<'a> {
 
     /// Append `text` to `ir_parent`, its white space treated as `style` says;
     /// `None` where none of it is left.
-    fn lay_text(
-        &mut self,
-        ir_parent: NodeId,
-        text: &str,
-        style: &ComputedStyle,
-    ) -> Option<NodeId> {
+    fn lay_text(&mut self, ir_parent: NodeId, text: &str, style: &ComputedStyle) -> Option<NodeId> {
         let first = text.chars().next()?;
         if matches!(
             style.white_space,
@@ -656,11 +658,7 @@ impl<'a> TransformContext<'a> {
 /// goes to `blanks`.
 fn first_text(chapter: &Chapter, block: NodeId, blanks: &mut Vec<NodeId>) -> Option<NodeId> {
     /// `Err` ends the search.
-    fn walk(
-        chapter: &Chapter,
-        id: NodeId,
-        blanks: &mut Vec<NodeId>,
-    ) -> Result<Option<NodeId>, ()> {
+    fn walk(chapter: &Chapter, id: NodeId, blanks: &mut Vec<NodeId>) -> Result<Option<NodeId>, ()> {
         for child in chapter.children(id) {
             let Some(node) = chapter.node(child) else {
                 continue;
@@ -686,8 +684,7 @@ fn first_text(chapter: &Chapter, block: NodeId, blanks: &mut Vec<NodeId>) -> Opt
 /// The byte lengths of the white space `text` opens with, and of its first
 /// letter with the punctuation on either side of it.
 fn first_letter_len(text: &str) -> (u32, u32) {
-    let punctuation =
-        |c: char| c.general_category_group() == GeneralCategoryGroup::Punctuation;
+    let punctuation = |c: char| c.general_category_group() == GeneralCategoryGroup::Punctuation;
     let trimmed = text.trim_start();
     let after_opening = trimmed.trim_start_matches(punctuation);
     let after_letter = match after_opening.graphemes(true).next() {
@@ -1097,18 +1094,34 @@ mod tests {
         let text = |css: &str, body: &str| block_texts(&compile_styled(css, body)).join("|");
         for (css, expected) in [
             (r#"p::before { content: "ONE " }"#, "ONE body"),
-            (r#"p:before { content: "\201C" } p:after { content: "\201D" }"#, "\u{201C}body\u{201D}"),
+            (
+                r#"p:before { content: "\201C" } p:after { content: "\201D" }"#,
+                "\u{201C}body\u{201D}",
+            ),
             ("p::before { content: attr(title) }", "TTbody"),
             (r#"p::before { content: "a\A b" }"#, "a bbody"),
-            (r#"p::before { content: "x" } p.c::before { content: none }"#, "body"),
+            (
+                r#"p::before { content: "x" } p.c::before { content: none }"#,
+                "body",
+            ),
             (r#"p::before { content: "x"; display: none }"#, "body"),
-            (r#"p::after { content: "."; display: block; height: 0; visibility: hidden }"#, "body"),
-            (r#"p::after { content: ""; display: table; clear: both }"#, "body"),
+            (
+                r#"p::after { content: "."; display: block; height: 0; visibility: hidden }"#,
+                "body",
+            ),
+            (
+                r#"p::after { content: ""; display: table; clear: both }"#,
+                "body",
+            ),
             (r#"p::before { content: counter(c) ". " }"#, "body"),
             (r#"p::before { color: red }"#, "body"),
             (r#"q::before { content: "x" }"#, "body"),
         ] {
-            assert_eq!(text(css, r#"<p class="c" title="TT">body</p>"#), expected, "{css}");
+            assert_eq!(
+                text(css, r#"<p class="c" title="TT">body</p>"#),
+                expected,
+                "{css}"
+            );
         }
         assert_eq!(text("", "<p>a <q>b</q></p>"), "a \"b\"");
         assert_eq!(
@@ -1128,7 +1141,10 @@ mod tests {
         let body = r#"<div class="c"><p>a</p></div><p class="c"><span>b</span>c</p>"#;
         let roles = |css: &str| -> Vec<Role> {
             let chapter = compile_styled(css, body);
-            chapter.iter_dfs().map(|id| chapter.node(id).unwrap().role).collect()
+            chapter
+                .iter_dfs()
+                .map(|id| chapter.node(id).unwrap().role)
+                .collect()
         };
         for css in [
             r#".c::before, .c::after { content: " "; display: table; clear: both }"#,
@@ -1177,7 +1193,12 @@ mod tests {
             let chapter = compile_styled(css, &body);
             let blue = Some(crate::style::Color::rgb(0, 0, 255));
             let styled = chapter.iter_dfs().any(|id| {
-                chapter.styles.get(chapter.node(id).unwrap().style).unwrap().color == blue
+                chapter
+                    .styles
+                    .get(chapter.node(id).unwrap().style)
+                    .unwrap()
+                    .color
+                    == blue
             });
             assert!(!styled, "{body}");
         }
@@ -1186,7 +1207,9 @@ mod tests {
     /// Each inline a `::first-letter` rule makes: its text, and the role of
     /// its parent.
     fn first_letters(css: &str, body: &str) -> Vec<(String, Role)> {
-        let css = format!("{css} .n::first-letter {{ color: red }} .f::first-letter {{ color: red; float: left; font-size: 3em }}");
+        let css = format!(
+            "{css} .n::first-letter {{ color: red }} .f::first-letter {{ color: red; float: left; font-size: 3em }}"
+        );
         let chapter = compile_styled(&css, body);
         let red = Some(crate::style::Color::rgb(255, 0, 0));
         let mut out = Vec::new();
@@ -1236,22 +1259,46 @@ mod tests {
         let one = |letter: &str, role| vec![(letter.to_string(), role)];
         for (body, expected) in [
             (r#"<p class="n"><b>Bold</b> x</p>"#, one("B", Role::Inline)),
-            (r#"<p class="f"><b>Bold</b> x</p>"#, one("B", Role::Paragraph)),
-            (r##"<p class="f"><a href="#z">Link</a></p>"##, one("L", Role::Paragraph)),
-            (r#"<div class="n"> <p>One</p><p>Two</p></div>"#, one("O", Role::Paragraph)),
-            (r#"<div class="n"><p class="n">One</p></div>"#, one("O", Role::Paragraph)),
+            (
+                r#"<p class="f"><b>Bold</b> x</p>"#,
+                one("B", Role::Paragraph),
+            ),
+            (
+                r##"<p class="f"><a href="#z">Link</a></p>"##,
+                one("L", Role::Paragraph),
+            ),
+            (
+                r#"<div class="n"> <p>One</p><p>Two</p></div>"#,
+                one("O", Role::Paragraph),
+            ),
+            (
+                r#"<div class="n"><p class="n">One</p></div>"#,
+                one("O", Role::Paragraph),
+            ),
             (
                 r##"<div class="n"><p class="f"><a href="#z">Link</a></p></div>"##,
                 one("L", Role::Paragraph),
             ),
-            (r#"<div class="n"><ul><li>One</li></ul></div>"#, one("O", Role::ListItem)),
-            (r#"<p class="n"><ruby>漢<rt>x</rt></ruby></p>"#, one("漢", Role::Ruby)),
+            (
+                r#"<div class="n"><ul><li>One</li></ul></div>"#,
+                one("O", Role::ListItem),
+            ),
+            (
+                r#"<p class="n"><ruby>漢<rt>x</rt></ruby></p>"#,
+                one("漢", Role::Ruby),
+            ),
             (r#"<p class="f"><ruby>漢<rt>x</rt></ruby></p>"#, vec![]),
             (r#"<p class="n"><img src="a.png"/>One</p>"#, vec![]),
             (r#"<p><span class="n">One</span></p>"#, vec![]),
             (r#"<p class="n"></p>"#, vec![]),
-            (r#"<table class="n"><tr class="n"><td>One</td></tr></table>"#, vec![]),
-            (r#"<table><tr><td class="n">One</td></tr></table>"#, one("O", Role::TableCell)),
+            (
+                r#"<table class="n"><tr class="n"><td>One</td></tr></table>"#,
+                vec![],
+            ),
+            (
+                r#"<table><tr><td class="n">One</td></tr></table>"#,
+                one("O", Role::TableCell),
+            ),
         ] {
             assert_eq!(first_letters("", body), expected, "{body}");
         }
@@ -1264,7 +1311,8 @@ mod tests {
             r##"<p class="f"><a href="#z">L</a>ink</p>"##,
             r#"<div class="n"><p class="f">“Both rules</p></div>"#,
         ] {
-            let css = ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
+            let css =
+                ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
             assert_eq!(
                 block_texts(&compile_styled(css, body)),
                 block_texts(&compile(body)),
@@ -1286,14 +1334,18 @@ mod tests {
     /// stands at the front of its block; any other letter keeps them.
     #[test]
     fn white_space_before_a_first_letter_never_lands_behind_it() {
-        let css = ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
+        let css =
+            ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
         let text = |body: &str| block_texts(&compile_styled(css, body)).join("|");
         for (body, expected) in [
             ("<p class='f'>\u{3000}漢字</p>", "漢字"),
             ("<p class='f'>\u{A0}\u{A0}Word</p>", "Word"),
             ("<p class='f'><b>\u{3000}</b>漢字</p>", "漢字"),
             ("<p class='n'>\u{3000}漢字</p>", "\u{3000}漢字"),
-            ("<div class='f'><p>\u{3000}</p><p>漢字</p></div>", "\u{3000}漢字"),
+            (
+                "<div class='f'><p>\u{3000}</p><p>漢字</p></div>",
+                "\u{3000}漢字",
+            ),
         ] {
             assert_eq!(text(body), expected, "{body}");
         }
@@ -1322,13 +1374,21 @@ mod tests {
         );
         let blocks: Vec<_> = chapter
             .children(NodeId::ROOT)
-            .map(|id| (id, chapter.styles.get(chapter.node(id).unwrap().style).unwrap()))
+            .map(|id| {
+                (
+                    id,
+                    chapter.styles.get(chapter.node(id).unwrap().style).unwrap(),
+                )
+            })
             .collect();
         assert_ne!(blocks[0].1.font_weight, FontWeight::BOLD);
         assert!(!blocks[0].1.text_decoration_underline);
         assert_eq!(blocks[1].1.font_style, crate::style::FontStyle::Italic);
         let before = chapter.children(blocks[0].0).next().unwrap();
-        let before = chapter.styles.get(chapter.node(before).unwrap().style).unwrap();
+        let before = chapter
+            .styles
+            .get(chapter.node(before).unwrap().style)
+            .unwrap();
         assert_eq!(before.font_weight, FontWeight::BOLD);
         assert!(before.text_decoration_underline);
     }

@@ -383,12 +383,18 @@ fn a_run_styled_as_its_block_takes_no_style_event() {
     let covered: Vec<_> = para.events.iter().map(|(c, _, _)| c.as_str()).collect();
     assert_eq!(covered, ["強調"], "{:?}", para.events);
     assert!(
-        para.events.iter().all(|(_, _, st)| !st.contains_key("keep_lines_together")),
+        para.events
+            .iter()
+            .all(|(_, _, st)| !st.contains_key("keep_lines_together")),
         "{:?}",
         para.events
     );
     let link = texts.iter().find(|t| t.text == "回去").expect("link");
-    assert!(link.events.iter().any(|(_, has_link, _)| *has_link), "{:?}", link.events);
+    assert!(
+        link.events.iter().any(|(_, has_link, _)| *has_link),
+        "{:?}",
+        link.events
+    );
 }
 
 impl Exported {
@@ -591,7 +597,11 @@ fn a_run_spanning_its_whole_block_styles_the_block() {
     let whole = find("Whole line.");
     assert!(whole.events.is_empty(), "{:?}", whole.events);
     let style = &ex.styles[&whole.fields["style"]];
-    assert_eq!(style.get("font_style").map(String::as_str), Some("italic"), "{style:?}");
+    assert_eq!(
+        style.get("font_style").map(String::as_str),
+        Some("italic"),
+        "{style:?}"
+    );
 
     let part = find("Plain part.");
     let covered: Vec<_> = part.events.iter().map(|(c, _, _)| c.as_str()).collect();

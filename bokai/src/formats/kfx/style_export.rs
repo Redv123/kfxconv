@@ -24,7 +24,10 @@ fn with_reader_font_first(stack: &str) -> String {
     let mut families: Vec<&str> = Vec::new();
     for family in compact.split(',') {
         let name = family.trim_matches('"');
-        if !families.iter().any(|f| f.trim_matches('"').eq_ignore_ascii_case(name)) {
+        if !families
+            .iter()
+            .any(|f| f.trim_matches('"').eq_ignore_ascii_case(name))
+        {
             families.push(family);
         }
     }
@@ -213,10 +216,7 @@ impl ExportContext {
     /// The KFX properties an IR style states, for a caller outside a
     /// `$157 style` fragment — a table's `column_format` states its geometry
     /// inline.
-    pub fn kfx_properties(
-        &self,
-        ir_style: &crate::style::ComputedStyle,
-    ) -> Vec<KfxProperty> {
+    pub fn kfx_properties(&self, ir_style: &crate::style::ComputedStyle) -> Vec<KfxProperty> {
         self.build_ir_style(ir_style).iter().cloned().collect()
     }
 
@@ -491,7 +491,14 @@ impl ExportContext {
     ) -> bool {
         style_id == parent_id
             || self
-                .build_memoized_ir_style(style_id, parent_id, style_pool, None, false, Default::default())
+                .build_memoized_ir_style(
+                    style_id,
+                    parent_id,
+                    style_pool,
+                    None,
+                    false,
+                    Default::default(),
+                )
                 .is_none_or(|s| s.is_empty())
     }
 
@@ -505,8 +512,19 @@ impl ExportContext {
         parent_id: StyleId,
         style_pool: &crate::style::StylePool,
     ) -> Option<Vec<KfxProperty>> {
-        let delta = self.build_memoized_ir_style(style_id, parent_id, style_pool, None, false, Default::default())?;
-        if delta.is_empty() || delta.iter().any(|(_, v)| matches!(v, KfxValue::Dimensioned { .. })) {
+        let delta = self.build_memoized_ir_style(
+            style_id,
+            parent_id,
+            style_pool,
+            None,
+            false,
+            Default::default(),
+        )?;
+        if delta.is_empty()
+            || delta
+                .iter()
+                .any(|(_, v)| matches!(v, KfxValue::Dimensioned { .. }))
+        {
             return None;
         }
         Some(delta.iter().cloned().collect())
@@ -577,10 +595,7 @@ impl ExportContext {
     /// following vertical ellipsis (`……`).
     pub fn register_nobreak_style(&mut self) -> u64 {
         let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::new();
-        kfx_style.set(
-            KfxSymbol::Nobreak,
-            KfxValue::Bool(true),
-        );
+        kfx_style.set(KfxSymbol::Nobreak, KfxValue::Bool(true));
         self.style_registry
             .register_with_hint(kfx_style, None, &mut self.symbols)
     }
@@ -594,15 +609,9 @@ fn set_collapsed_margins(
     adjust: MarginAdjust,
 ) {
     let (start_sym, end_sym) = match wm {
-        crate::style::WritingMode::HorizontalTb => {
-            (KfxSymbol::MarginTop, KfxSymbol::MarginBottom)
-        }
-        crate::style::WritingMode::VerticalRl => {
-            (KfxSymbol::MarginRight, KfxSymbol::MarginLeft)
-        }
-        crate::style::WritingMode::VerticalLr => {
-            (KfxSymbol::MarginLeft, KfxSymbol::MarginRight)
-        }
+        crate::style::WritingMode::HorizontalTb => (KfxSymbol::MarginTop, KfxSymbol::MarginBottom),
+        crate::style::WritingMode::VerticalRl => (KfxSymbol::MarginRight, KfxSymbol::MarginLeft),
+        crate::style::WritingMode::VerticalLr => (KfxSymbol::MarginLeft, KfxSymbol::MarginRight),
     };
     let abs_font = ir_style
         .map(crate::formats::kfx::collapse::font_size_abs_em)

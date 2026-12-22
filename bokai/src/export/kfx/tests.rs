@@ -95,7 +95,9 @@ fn kfx_with_fonts(face_css: &str, body_stack: &str, extra_css: &str) -> Vec<u8> 
 /// `document_data`'s `font_family`, if it states one.
 fn document_font_family(kfx: &[u8]) -> Option<String> {
     let data = crate::formats::kfx::loader::load(kfx).unwrap();
-    let (_, raw) = data.by_type[&(KfxSymbol::DocumentData as u64)].iter().next()?;
+    let (_, raw) = data.by_type[&(KfxSymbol::DocumentData as u64)]
+        .iter()
+        .next()?;
     let fields = raw.unwrap_annotated().as_struct()?;
     fields
         .iter()
@@ -105,7 +107,9 @@ fn document_font_family(kfx: &[u8]) -> Option<String> {
 }
 
 fn contains(haystack: &[u8], needle: &str) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
+    haystack
+        .windows(needle.len())
+        .any(|w| w == needle.as_bytes())
 }
 
 #[test]
@@ -837,9 +841,7 @@ fn test_document_data_max_id_reflects_all_fragment_ids() {
     let frag = build_document_data_fragment(&ctx);
 
     // Extract max_id from the fragment
-    if let crate::formats::kfx::fragment::FragmentData::Ion(IonValue::Struct(fields)) =
-        &frag.data
-    {
+    if let crate::formats::kfx::fragment::FragmentData::Ion(IonValue::Struct(fields)) = &frag.data {
         let max_id_field = fields.iter().find(|(id, _)| *id == KfxSymbol::MaxId as u64);
 
         if let Some((_, IonValue::Int(max_id))) = max_id_field {
@@ -1743,11 +1745,10 @@ mod resource_export_tests {
 
     #[test]
     fn color_mode_preserves_jpeg_while_grayscale_encodes_jxr() {
-        let img = ::image::DynamicImage::ImageRgb8(::image::ImageBuffer::from_fn(
-            16,
-            16,
-            |x, _| ::image::Rgb([(x * 16) as u8, 128, 64]),
-        ));
+        let img =
+            ::image::DynamicImage::ImageRgb8(::image::ImageBuffer::from_fn(16, 16, |x, _| {
+                ::image::Rgb([(x * 16) as u8, 128, 64])
+            }));
         let jpg = crate::image::jpeg::encode_as_jpeg(&img).expect("encode test JPEG");
         let color_out = encode_asset_for_kfx(&jpg, crate::jxr::ColorMode::Color);
         assert_eq!(

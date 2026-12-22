@@ -682,9 +682,9 @@ where
                 };
                 let node_id = chapter.alloc_node(Node::new(node_role));
                 if node_role == Role::TableCell
-                    && stack
-                        .iter()
-                        .any(|(id, _, _)| chapter.node(*id).is_some_and(|n| n.role == Role::TableHead))
+                    && stack.iter().any(|(id, _, _)| {
+                        chapter.node(*id).is_some_and(|n| n.role == Role::TableHead)
+                    })
                 {
                     chapter.semantics.set_header_cell(node_id, true);
                 }

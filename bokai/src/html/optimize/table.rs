@@ -334,7 +334,11 @@ mod tests {
         normalize_table_structure(&mut chapter);
 
         assert_eq!(chapter.node(table).and_then(|n| n.first_child), Some(group));
-        let body = chapter.children(table).nth(1).and_then(|b| chapter.node(b)).unwrap();
+        let body = chapter
+            .children(table)
+            .nth(1)
+            .and_then(|b| chapter.node(b))
+            .unwrap();
         assert_eq!(body.role, Role::TableBody);
         assert_eq!(chapter.styles.get(body.style), Some(&text));
     }

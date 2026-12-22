@@ -1116,8 +1116,14 @@ impl StyleSchema {
                     .map(|m| (m.as_str().into(), KfxValue::Symbol(list_marker_symbol(*m))))
                     .chain([
                         // CSS aliases
-                        ("lower-latin".into(), KfxValue::Symbol(KfxSymbol::AlphaLower)),
-                        ("upper-latin".into(), KfxValue::Symbol(KfxSymbol::AlphaUpper)),
+                        (
+                            "lower-latin".into(),
+                            KfxValue::Symbol(KfxSymbol::AlphaLower),
+                        ),
+                        (
+                            "upper-latin".into(),
+                            KfxValue::Symbol(KfxSymbol::AlphaUpper),
+                        ),
                     ])
                     .collect(),
             ),
@@ -2258,8 +2264,7 @@ impl ValueTransform {
                 None
             }
 
-            ValueTransform::FontSize
-            | ValueTransform::PreserveUnit => {
+            ValueTransform::FontSize | ValueTransform::PreserveUnit => {
                 // Parse {value: N, unit: sym} struct
                 // `value` is an Int, a Float or a Decimal.
                 let fields = value.as_struct()?;
@@ -2933,7 +2938,11 @@ mod tests {
         ] {
             let rule = StyleSchema::standard().get_first(key).expect(key);
             let field = rule.ir_field.expect(key);
-            assert_eq!(extract_ir_field(&ComputedStyle::default(), field, WM), None, "{key}");
+            assert_eq!(
+                extract_ir_field(&ComputedStyle::default(), field, WM),
+                None,
+                "{key}"
+            );
             for css in values.split(' ') {
                 let mut style = ComputedStyle::default();
                 apply_ir_field(&mut style, field, css);
@@ -2943,7 +2952,11 @@ mod tests {
                 assert_eq!(rule.transform.inverse(&kfx).as_deref(), Some(css), "{key}");
                 let props = [(rule.kfx_symbol as u64, kfx)];
                 let back = import_kfx_style(StyleSchema::standard(), &props, WM);
-                assert_eq!(extract_ir_field(&back, field, WM).as_deref(), Some(css), "{key}");
+                assert_eq!(
+                    extract_ir_field(&back, field, WM).as_deref(),
+                    Some(css),
+                    "{key}"
+                );
             }
         }
     }
@@ -2986,13 +2999,18 @@ mod tests {
     /// A colour packs as 0xAARRGGBB.
     #[test]
     fn colours_pack_with_their_alpha() {
-        let rule = StyleSchema::standard().get_first("border-top-color").unwrap();
+        let rule = StyleSchema::standard()
+            .get_first("border-top-color")
+            .unwrap();
         for (css, packed) in [
             ("#ff0000", 0xFFFF_0000u32),
             ("transparent", 0),
             ("rgba(255,0,0,0.502)", 0x80FF_0000),
         ] {
-            assert_eq!(rule.transform.apply(css), Some(KfxValue::Integer(packed.into())));
+            assert_eq!(
+                rule.transform.apply(css),
+                Some(KfxValue::Integer(packed.into()))
+            );
             let back = rule.transform.inverse(&IonValue::Int(packed.into()));
             assert_eq!(back.as_deref(), Some(css));
         }
@@ -3013,7 +3031,11 @@ mod tests {
             (&kept, "1.5em", 1.5, Em),
             (&kept, "50%", 50.0, Percent),
         ] {
-            assert_eq!(transform.apply(css), Some(KfxValue::Dimensioned { value, unit }), "{css}");
+            assert_eq!(
+                transform.apply(css),
+                Some(KfxValue::Dimensioned { value, unit }),
+                "{css}"
+            );
         }
         for (value, unit, css) in [
             (IonValue::Float(1.5), Em, "1.5em"),
@@ -3074,8 +3096,14 @@ mod tests {
     #[test]
     fn a_one_field_border_imports_onto_every_side() {
         let props = vec![
-            (KfxSymbol::BorderStyle as u64, IonValue::Symbol(KfxSymbol::Solid as u64)),
-            (KfxSymbol::BorderWeight as u64, dim(IonValue::Float(0.45), KfxSymbol::Pt)),
+            (
+                KfxSymbol::BorderStyle as u64,
+                IonValue::Symbol(KfxSymbol::Solid as u64),
+            ),
+            (
+                KfxSymbol::BorderWeight as u64,
+                dim(IonValue::Float(0.45), KfxSymbol::Pt),
+            ),
         ];
         let s = import_kfx_style(StyleSchema::standard(), &props, WM);
         assert_eq!(s.border_style_top, ir_style::BorderStyle::Solid);
@@ -3091,7 +3119,11 @@ mod tests {
         use ir_style::WritingMode::{HorizontalTb, VerticalRl};
         for (field, value, axis) in [
             (KfxSymbol::FontWeight, KfxSymbol::Bold, VerticalRl),
-            (KfxSymbol::WritingMode, KfxSymbol::HorizontalTb, HorizontalTb),
+            (
+                KfxSymbol::WritingMode,
+                KfxSymbol::HorizontalTb,
+                HorizontalTb,
+            ),
         ] {
             let props = vec![(field as u64, IonValue::Symbol(value as u64))];
             let style = import_kfx_style(StyleSchema::standard(), &props, VerticalRl);

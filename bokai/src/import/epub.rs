@@ -1284,7 +1284,8 @@ mod tests {
 </container>"#).unwrap();
 
                 zip.start_file("META-INF/encryption.xml", deflated).unwrap();
-                zip.write_all(br#"<?xml version="1.0"?>
+                zip.write_all(
+                    br#"<?xml version="1.0"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
             xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
   <enc:EncryptedData>
@@ -1295,7 +1296,9 @@ mod tests {
     <enc:EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/>
     <enc:CipherData><enc:CipherReference URI="fonts/two.ttf"/></enc:CipherData>
   </enc:EncryptedData>
-</encryption>"#).unwrap();
+</encryption>"#,
+                )
+                .unwrap();
 
                 zip.start_file("OEBPS/content.opf", deflated).unwrap();
                 zip.write_all(
@@ -1341,25 +1344,36 @@ mod tests {
         let mut importer =
             EpubImporter::from_source(Arc::new(MemorySource::new(epub))).expect("import epub");
         assert_eq!(
-            importer.load_asset(Path::new("OEBPS/fonts/one.ttf")).unwrap(),
+            importer
+                .load_asset(Path::new("OEBPS/fonts/one.ttf"))
+                .unwrap(),
             plain
         );
         assert_eq!(
-            importer.load_asset(Path::new("OEBPS/fonts/two.ttf")).unwrap(),
+            importer
+                .load_asset(Path::new("OEBPS/fonts/two.ttf"))
+                .unwrap(),
             plain
         );
 
         // 2. Wrong key leaves obfuscated bytes untouched; plain font passes through.
-        let scrambled = idpf_obfuscate(plain.clone(), "urn:uuid:ffffffff-ffff-ffff-ffff-ffffffffffff");
+        let scrambled = idpf_obfuscate(
+            plain.clone(),
+            "urn:uuid:ffffffff-ffff-ffff-ffff-ffffffffffff",
+        );
         let epub2 = build_epub(&scrambled, &plain);
         let mut importer2 =
             EpubImporter::from_source(Arc::new(MemorySource::new(epub2))).expect("import epub2");
         assert_eq!(
-            importer2.load_asset(Path::new("OEBPS/fonts/one.ttf")).unwrap(),
+            importer2
+                .load_asset(Path::new("OEBPS/fonts/one.ttf"))
+                .unwrap(),
             scrambled
         );
         assert_eq!(
-            importer2.load_asset(Path::new("OEBPS/fonts/two.ttf")).unwrap(),
+            importer2
+                .load_asset(Path::new("OEBPS/fonts/two.ttf"))
+                .unwrap(),
             plain
         );
     }

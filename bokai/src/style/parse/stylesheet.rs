@@ -493,15 +493,32 @@ mod tests {
         let p = sheet
             .rules
             .iter()
-            .find(|r| !r.declarations.is_empty() && r.selectors.len() == 1 && Specificity::from_selector(&r.selectors[0]).elements == 1)
+            .find(|r| {
+                !r.declarations.is_empty()
+                    && r.selectors.len() == 1
+                    && Specificity::from_selector(&r.selectors[0]).elements == 1
+            })
             .expect("p rule");
         let d = &p.declarations;
         let has = |f: &dyn Fn(&Declaration) -> bool| d.iter().any(f);
-        assert!(has(&|x| matches!(x, Declaration::LineHeight(Length::Em(v)) if (*v - 1.6).abs() < 1e-6)), "{d:?}");
-        assert!(has(&|x| matches!(x, Declaration::MarginBottom(Length::Em(v)) if *v == 1.0)), "{d:?}");
-        assert!(has(&|x| matches!(x, Declaration::MarginTop(Length::Em(v)) if *v == 2.0)), "{d:?}");
         assert!(
-            has(&|x| matches!(x, Declaration::Color(c) if *c == crate::style::Color::rgb(70, 130, 180))),
+            has(
+                &|x| matches!(x, Declaration::LineHeight(Length::Em(v)) if (*v - 1.6).abs() < 1e-6)
+            ),
+            "{d:?}"
+        );
+        assert!(
+            has(&|x| matches!(x, Declaration::MarginBottom(Length::Em(v)) if *v == 1.0)),
+            "{d:?}"
+        );
+        assert!(
+            has(&|x| matches!(x, Declaration::MarginTop(Length::Em(v)) if *v == 2.0)),
+            "{d:?}"
+        );
+        assert!(
+            has(
+                &|x| matches!(x, Declaration::Color(c) if *c == crate::style::Color::rgb(70, 130, 180))
+            ),
             "{d:?}"
         );
     }
@@ -534,10 +551,14 @@ mod tests {
     fn var_reads_no_custom_property_of_a_block_that_does_not_apply() {
         let color = |css: &str| {
             let sheet = Stylesheet::parse(css);
-            sheet.rules.iter().rev().find_map(|r| match r.declarations[..] {
-                [Declaration::Color(c)] => Some(c),
-                _ => None,
-            })
+            sheet
+                .rules
+                .iter()
+                .rev()
+                .find_map(|r| match r.declarations[..] {
+                    [Declaration::Color(c)] => Some(c),
+                    _ => None,
+                })
         };
         let red = Some(crate::style::Color::rgb(255, 0, 0));
         assert_eq!(

@@ -216,7 +216,10 @@ pub(super) fn location_stride(ctx: &ExportContext) -> i64 {
 
 /// Place a boundary every [`location_stride`] characters along the pid axis
 /// `secs` defines, on the same pids `section_position_id_map` assigns.
-pub(super) fn location_boundaries(ctx: &ExportContext, secs: &[SectionPos]) -> Vec<LocationBoundary> {
+pub(super) fn location_boundaries(
+    ctx: &ExportContext,
+    secs: &[SectionPos],
+) -> Vec<LocationBoundary> {
     let stride = location_stride(ctx);
     let mut out = Vec::new();
     let mut base = 0i64;

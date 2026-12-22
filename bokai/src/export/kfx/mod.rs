@@ -71,11 +71,11 @@ use content::*;
 use manga_fxl::*;
 use metadata_frags::*;
 use navigation::*;
+#[cfg(feature = "pdf")]
+pub use pdf::{PdfKfxMeta, pdf_to_kfx};
 use positions::*;
 use resources::*;
 use survey::*;
-#[cfg(feature = "pdf")]
-pub use pdf::{PdfKfxMeta, pdf_to_kfx};
 
 /// KFX export configuration.
 #[derive(Debug, Clone, Default)]

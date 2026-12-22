@@ -487,7 +487,12 @@ mod tests {
         let css = inline_css_imports(
             "@import url(a.css) print;@import 'b.css';@import \"c.css\" screen;",
             "s.css",
-            |child| Some(format!(".{} {{ color: red }}", child.trim_end_matches(".css"))),
+            |child| {
+                Some(format!(
+                    ".{} {{ color: red }}",
+                    child.trim_end_matches(".css")
+                ))
+            },
         );
         let selectors: Vec<String> = Stylesheet::parse(&css)
             .rules

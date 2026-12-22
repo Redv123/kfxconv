@@ -18,8 +18,10 @@
 
 use crate::formats::kfx::anchor_table::AnchorTable;
 use crate::formats::kfx::container::{SymbolTable, get_field};
+use crate::formats::kfx::context::ExportContext;
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::schema::{SemanticTarget, schema};
+use crate::formats::kfx::style_export::{BlockStyle, RoleStrip, RunStyle};
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::tokens::{
     ColumnFormat, ContentRef, ElementStart, InlineElement, KfxToken, SpanStart, TokenStream,
@@ -30,10 +32,8 @@ use crate::formats::kfx::yj_properties::{
 };
 use crate::model::{Chapter, Node, NodeId, NoteRole, Role};
 use crate::style::CssDecl;
-use std::collections::HashMap;
-use crate::formats::kfx::context::ExportContext;
-use crate::formats::kfx::style_export::{BlockStyle, RoleStrip, RunStyle};
 use crate::style::{ComputedStyle, Length};
+use std::collections::HashMap;
 
 /// Shorthand for getting a KfxSymbol as u64.
 macro_rules! sym {
@@ -54,13 +54,13 @@ mod list_format;
 mod tests;
 
 pub use export::ir_to_tokens;
+use export::*;
+use import::*;
 pub use import::{
     SectionTemplate, Styles, apply_section_template, build_ir_from_tokens,
     build_ir_from_tokens_anchored, parse_storyline_to_ir, tokenize_storyline,
 };
 pub use ion_synth::tokens_to_ion;
-use export::*;
-use import::*;
 #[cfg(test)]
 use ion_synth::*;
 

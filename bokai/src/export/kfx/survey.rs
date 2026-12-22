@@ -270,7 +270,11 @@ pub(super) fn dominant_font_px_from_ir(book: &mut Book) -> f64 {
             if node.role != crate::model::Role::Text || node.text.is_empty() {
                 continue;
             }
-            let chars = chapter.text(node.text).chars().filter(|c| !c.is_whitespace()).count();
+            let chars = chapter
+                .text(node.text)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .count();
             let style = node
                 .parent
                 .and_then(|p| chapter.node(p))
