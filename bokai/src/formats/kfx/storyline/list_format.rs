@@ -2,9 +2,10 @@
 //! list element, with an item stating a marker only where it departs from its
 //! list's, and the list's start padding as each item's `list_indent`.
 
-use super::collapse::{font_size_abs_em, inline_length_root_em};
+use super::collapse::{InlineBox, font_size_abs_em, inline_length_root_em};
 use super::*;
-use crate::formats::kfx::style_schema::list_marker_symbol;
+use crate::formats::kfx::style_export::KfxProperty;
+use crate::formats::kfx::style_schema::{KfxValue, list_marker_symbol};
 use crate::formats::kfx::tokens::ListFormat;
 use crate::style::{ListStylePosition, ListStyleType, WritingMode};
 
@@ -93,11 +94,26 @@ pub(super) fn is_markerless(chapter: &Chapter, id: NodeId) -> bool {
             .all(unmarked)
 }
 
-/// The share of the page a list without markers insets its blocks by where
-/// it states no padding: the 40px every browser pads a list by.
-pub(super) fn markerless_inset(chapter: &Chapter, id: NodeId) -> Option<f32> {
+/// The start padding, in percent of what `container` leaves of the page, that
+/// a list without markers insets its blocks by where it states none: the 40px
+/// every browser pads a list by.
+pub(super) fn markerless_padding(
+    chapter: &Chapter,
+    id: NodeId,
+    container: InlineBox,
+) -> Option<KfxProperty> {
     let style = style_of(chapter, id)?;
     let horizontal = style.writing_mode == WritingMode::HorizontalTb;
-    (is_list(chapter.node(id)?.role) && style.padding_left == Length::Auto && horizontal)
-        .then(|| inline_length_root_em(Length::Px(40.0), 1.0).unwrap_or(0.0) / 32.0)
+    if !is_list(chapter.node(id)?.role) || style.padding_left != Length::Auto || !horizontal {
+        return None;
+    }
+    let inset = inline_length_root_em(Length::Px(40.0), 1.0).unwrap_or(0.0) / 32.0;
+    let percent = inset as f64 * 100.0 / (1.0 - container.inset as f64);
+    Some((
+        KfxSymbol::PaddingLeft,
+        KfxValue::Dimensioned {
+            value: (percent * 1e3 + 0.5).floor() / 1e3,
+            unit: KfxSymbol::Percent,
+        },
+    ))
 }

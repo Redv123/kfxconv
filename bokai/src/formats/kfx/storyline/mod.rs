@@ -8,6 +8,7 @@
 //!   table spans, drop caps and inline flattening.
 //! - Export, `ion_synth`: `TokenStream` → storyline Ion (`tokens_to_ion`),
 //!   carrying or deriving each text block's word boundaries.
+//! - `block_style`: the style export gives one block element.
 //! - `image_size`, `list_format`: what export writes for an image's size and a
 //!   list's markers.
 //! - `collapse`: the margin-collapsing pre-pass export runs before emitting.
@@ -41,6 +42,7 @@ macro_rules! sym {
     };
 }
 
+mod block_style;
 pub(crate) mod collapse;
 mod export;
 mod image_size;

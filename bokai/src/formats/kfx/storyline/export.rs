@@ -292,89 +292,10 @@ fn walk_node_for_export(
         elem.word_boundaries = boundaries.to_vec();
     }
 
-    // Register the node's style: IR ComputedStyle → a deduplicated KFX style
-    // symbol, named after `class_hint` ("bold", "vrtl") over an `s<N>`.
-    let class_hint = chapter.semantics.class(node_id);
-    // `spans`: a cell's span, carried in its style; a drop cap's
-    // `dropcap_chars` / `dropcap_lines` ride the same way.
-    let mut spans = cell_span_properties(chapter, node_id);
-    if let Some((chars, lines)) = drop_cap_of(chapter, node_id) {
-        use crate::formats::kfx::style_schema::KfxValue;
-        spans.push((KfxSymbol::DropcapChars, KfxValue::Integer(chars)));
-        spans.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
-    }
-    // Lists shed the padding their items take as an indent, and table cells
-    // shed authored widths (column_format carries them).
-    let strip = match role {
-        Role::UnorderedList | Role::OrderedList => RoleStrip::ListIndent,
-        Role::ListItem => RoleStrip::ListMarker,
-        _ if markerless => RoleStrip::ListMarker,
-        Role::TableCell => RoleStrip::CellWidth,
-        Role::TableRow | Role::TableHead | Role::TableBody | Role::TableFoot => {
-            RoleStrip::RowAlign
-        }
-        _ => RoleStrip::None,
-    };
-    // A run spanning the whole block styles the block, as Send to Kindle
-    // writes it: its properties join the block's style and it takes no
-    // style_event, walked below with its own style as its parent's.
-    let folded_run = (node.role != Role::TableCell)
-        .then(|| whole_block_run(chapter, node_id))
-        .flatten()
-        .and_then(|run| {
-            let run_style = chapter.node(run)?.style;
-            let delta = ctx.inline_style_delta(run_style, node.style, &chapter.styles)?;
-            spans.extend(delta);
-            Some((run, run_style))
-        });
     let node_adjust = adjust.get(&node_id).copied().unwrap_or_default();
-    if markerless
-        && ctx.html_source
-        && let Some(inset) = list_format::markerless_inset(chapter, node_id) {
-        let percent = inset as f64 * 100.0 / (1.0 - node_adjust.inline.inset as f64);
-        spans.push((
-            KfxSymbol::PaddingLeft,
-            crate::formats::kfx::style_schema::KfxValue::Dimensioned {
-                value: (percent * 1e3 + 0.5).floor() / 1e3,
-                unit: KfxSymbol::Percent,
-            },
-        ));
-    }
-    let sized = chapter
-        .semantics
-        .src(node_id)
-        .filter(|_| node.role == Role::Image)
-        .and_then(|src| ctx.image_dimensions.get(src))
-        .and_then(|natural| {
-            let wm = chapter.styles.get(node.style)?.writing_mode;
-            let wm = ctx.rendered_writing_mode(wm);
-            image_size::image_size(chapter, node_id, *natural, wm, node_adjust.inline)
-        });
-    let measured = sized.is_some();
-    let mut image = sized.unwrap_or_default();
-    spans.append(&mut image.set);
-    let style_symbol = ctx.register_block_style(
-        BlockStyle {
-            style: node.style,
-            parent: parent_style,
-            class_hint,
-            strip,
-            drop: image.drop,
-            extras: spans,
-            adjust: node_adjust,
-        },
-        &chapter.styles,
-    );
-    elem.style_symbol = Some(style_symbol);
-    // `render_inline` sets an image in a line, like a glyph: one that shares
-    // its line, or, where its pixels are unknown, one sized in `em` or `rem`.
-    elem.render_inline = image.in_line
-        || !measured
-            && node.role == Role::Image
-            && chapter
-                .styles
-                .get(node.style)
-                .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
+    let styled = block_style::style_block(chapter, node_id, markerless, parent_style, node_adjust, ctx);
+    elem.style_symbol = styled.symbol;
+    elem.render_inline = styled.render_inline;
 
     // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
     // `Role::Image`, or a table or part of one, which keeps its own type and
@@ -605,7 +526,7 @@ fn walk_node_for_export(
             {
                 continue;
             }
-            let parent = match folded_run {
+            let parent = match styled.folded_run {
                 Some((run, run_style)) if run == child => run_style,
                 _ => node.style,
             };
@@ -614,42 +535,6 @@ fn walk_node_for_export(
     }
 
     stream.push(KfxToken::EndElement);
-}
-
-/// The block's one child, when it is a plain styled run over all the block's
-/// text: an `Inline` holding only text, with no `id`, `href` or `epub:type` a
-/// link or note could reach it by, and no tate-chu-yoko, which combines
-/// glyphs inside a line and cannot style a block.
-fn whole_block_run(chapter: &Chapter, block: NodeId) -> Option<NodeId> {
-    let node = chapter.node(block)?;
-    if !node.text.is_empty() && !chapter.text(node.text).is_empty() {
-        return None;
-    }
-    let mut children = chapter.children(block);
-    let run = children.next()?;
-    if children.next().is_some() {
-        return None;
-    }
-    let run_node = chapter.node(run)?;
-    let reachable = chapter.semantics.id(run).is_some()
-        || chapter.semantics.href(run).is_some()
-        || chapter.semantics.epub_type(run).is_some();
-    let combines = chapter
-        .styles
-        .get(run_node.style)
-        .is_some_and(|s| s.text_combine_upright == crate::style::TextCombineUpright::All);
-    let text_only = chapter.children(run).all(|c| {
-        chapter
-            .node(c)
-            .is_some_and(|n| n.role == Role::Text && chapter.children(c).next().is_none())
-    });
-    (run_node.role == Role::Inline
-        && run_node.style != node.style
-        && !reachable
-        && !combines
-        && text_only
-        && chapter.children(run).next().is_some())
-    .then_some(run)
 }
 
 /// Per-column widths (percent) for a table's `column_format` when no `<colgroup>`
@@ -848,22 +733,6 @@ pub(super) fn cell_spans_from_style(props: &[(u64, IonValue)]) -> (Option<u32>, 
             .map(|n| n as u32)
     };
     (span_of(sym!(TableColumnSpan)), span_of(sym!(TableRowSpan)))
-}
-
-/// A cell's span as KFX style properties, empty for a node that spans one.
-fn cell_span_properties(
-    chapter: &Chapter,
-    node_id: NodeId,
-) -> Vec<(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)> {
-    use crate::formats::kfx::style_schema::KfxValue;
-    let mut out = Vec::new();
-    if let Some(n) = chapter.semantics.col_span(node_id).filter(|n| *n > 1) {
-        out.push((KfxSymbol::TableColumnSpan, KfxValue::Integer(n as i64)));
-    }
-    if let Some(n) = chapter.semantics.row_span(node_id).filter(|n| *n > 1) {
-        out.push((KfxSymbol::TableRowSpan, KfxValue::Integer(n as i64)));
-    }
-    out
 }
 
 /// Find a table's column group: a direct child, or one level down inside a row
@@ -1496,14 +1365,6 @@ fn emit_flattened_segments(
             }
         }
     }
-}
-
-/// True when `length` is relative to a font size (`em`, `rem`).
-fn sized_by_font(length: crate::style::Length) -> bool {
-    matches!(
-        length,
-        crate::style::Length::Em(_) | crate::style::Length::Rem(_)
-    )
 }
 
 /// Emit `Link`, `Inline` and `Text` content through the flattening walk, each
