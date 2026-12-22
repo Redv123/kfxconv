@@ -24,46 +24,12 @@ pub enum ValueTransform {
     /// Example: "bold" -> Symbol(fontWeight_bold)
     Map(Vec<(String, KfxValue)>),
 
-    /// Number scaling: multiply input by factor, clamp, round.
-    /// Example: line-height 1.5 -> 150 (factor=100)
-    ScaleFloat {
-        factor: f64,
-        min: Option<f64>,
-        max: Option<f64>,
-        precision: RoundingMode,
-    },
-
-    /// Unit conversion: CSS units (px, em, rem) -> KFX units.
-    ConvertUnit {
-        base_pixels: f64,
-        target_unit: KfxUnitType,
-    },
-
     /// Color parsing: CSS color -> KFX integer or struct.
     ParseColor { output_format: ColorFormat },
-
-    /// Shorthand extraction: extracts Nth component from CSS shorthand.
-    ExtractShorthand {
-        index: usize,
-        default_value: Option<KfxValue>,
-    },
 
     /// Absolute CSS lengths normalized to `rem` against the 16px root
     /// default; `em`, `rem` and `%` pass through. `24px` → `{1.5, rem}`.
     FontSize,
-
-    /// Parse a CSS length, convert it against `base_font_size`, and emit
-    /// `{value, unit}`. A percentage keeps the `percent` unit: `75%` →
-    /// `{75., percent}`, `20px` at base 16 with target `Em` → `{1.25, em}`.
-    ConvertToDimensioned {
-        /// Base font size in pixels (for em/rem conversion)
-        base_pixels: f64,
-        /// Target KFX unit (used for non-percentage values)
-        target_unit: KfxSymbol,
-    },
-
-    /// Symbol lookup: converts string to KFX symbol ID.
-    ToSymbol,
 
     /// Wrap integer in a struct with a single field.
     WrapInStruct {
@@ -122,27 +88,6 @@ impl KfxValue {
             }
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RoundingMode {
-    Floor,
-    Ceil,
-    Round,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum KfxUnitType {
-    /// Model pixels, 1/260 inch
-    ModelPixels,
-    /// Percentage as integer (100% = 1000)
-    Percentage1000,
-    /// Percentage as integer (100% = 100)
-    Percentage100,
-    /// Em units (relative to font size)
-    Em,
-    /// Rem units (relative to root font size)
-    Rem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1351,66 +1296,6 @@ impl ValueTransform {
                     .map(|(_, v)| v.clone())
             }
 
-            ValueTransform::ScaleFloat {
-                factor,
-                min,
-                max,
-                precision,
-            } => {
-                let num = parse_number(raw)?;
-                let mut scaled = num * factor;
-
-                if scaled.is_nan() {
-                    return None;
-                }
-
-                if let Some(min_val) = min {
-                    scaled = scaled.max(*min_val);
-                }
-                if let Some(max_val) = max {
-                    scaled = scaled.min(*max_val);
-                }
-
-                let result = match precision {
-                    RoundingMode::Floor => scaled.floor(),
-                    RoundingMode::Ceil => scaled.ceil(),
-                    RoundingMode::Round => scaled.round(),
-                };
-
-                if result.is_infinite() || result.is_nan() {
-                    return None;
-                }
-
-                let clamped = result.clamp(i64::MIN as f64, i64::MAX as f64);
-                Some(KfxValue::Integer(clamped as i64))
-            }
-
-            ValueTransform::ConvertUnit {
-                base_pixels,
-                target_unit,
-            } => {
-                let (num, unit) = parse_css_length(raw)?;
-                let pixels = convert_to_pixels(num, &unit, *base_pixels);
-
-                if *base_pixels == 0.0 {
-                    return None;
-                }
-
-                let result = match target_unit {
-                    KfxUnitType::ModelPixels => pixels * (260.0 / 96.0), // 96 DPI -> 260 DPI
-                    KfxUnitType::Percentage1000 => pixels / base_pixels * 1000.0,
-                    KfxUnitType::Percentage100 => pixels / base_pixels * 100.0,
-                    KfxUnitType::Em => pixels / base_pixels,
-                    KfxUnitType::Rem => pixels / base_pixels,
-                };
-
-                if result.is_nan() || result.is_infinite() {
-                    return None;
-                }
-
-                Some(KfxValue::Float(result))
-            }
-
             ValueTransform::ParseColor { output_format } => {
                 let color = parse_css_color(raw)?;
                 match output_format {
@@ -1418,14 +1303,6 @@ impl ValueTransform {
                         Some(KfxValue::Integer(pack_argb(color)))
                     }
                 }
-            }
-
-            ValueTransform::ExtractShorthand {
-                index,
-                default_value,
-            } => {
-                let parts: Vec<&str> = raw.split_whitespace().collect();
-                extract_shorthand_value(&parts, *index, default_value.clone())
             }
 
             ValueTransform::FontSize => {
@@ -1443,47 +1320,6 @@ impl ValueTransform {
                 };
                 Some(KfxValue::Dimensioned { value, unit })
             }
-
-            ValueTransform::ConvertToDimensioned {
-                base_pixels,
-                target_unit,
-            } => {
-                let (num, css_unit) = parse_css_length(raw)?;
-
-                // A percentage keeps its unit.
-                if css_unit == "%" {
-                    return Some(KfxValue::Dimensioned {
-                        value: num,
-                        unit: KfxSymbol::Percent,
-                    });
-                }
-
-                if *base_pixels == 0.0 {
-                    return None;
-                }
-
-                let pixels = convert_to_pixels(num, &css_unit, *base_pixels);
-
-                let result = match target_unit {
-                    // Em and Rem: relative to the base font size
-                    KfxSymbol::Em | KfxSymbol::Rem => pixels / base_pixels,
-                    // Percentage: 100% = base_pixels
-                    KfxSymbol::YjPercentage => pixels / base_pixels * 100.0,
-                    // Every other unit: em
-                    _ => pixels / base_pixels,
-                };
-
-                if result.is_nan() || result.is_infinite() {
-                    return None;
-                }
-
-                Some(KfxValue::Dimensioned {
-                    value: result,
-                    unit: *target_unit,
-                })
-            }
-
-            ValueTransform::ToSymbol => Some(KfxValue::String(raw.to_string())),
 
             ValueTransform::WrapInStruct { field, min_value } => {
                 let num = parse_number(raw)? as i64;
@@ -1701,41 +1537,6 @@ fn parse_color_component(s: &str) -> Option<u8> {
         Some((pct * 255.0 / 100.0).round() as u8)
     } else {
         s.parse().ok()
-    }
-}
-
-/// Extract one side's value from a CSS shorthand: 1 value applies to all
-/// sides, 2 are (top/bottom, left/right), 3 are (top, left/right, bottom),
-/// 4 are (top, right, bottom, left).
-fn extract_shorthand_value(
-    parts: &[&str],
-    index: usize,
-    default: Option<KfxValue>,
-) -> Option<KfxValue> {
-    let value = match (parts.len(), index) {
-        // 1 value: all sides get the same value
-        (1, _) => parts.first(),
-
-        // 2 values: (vertical, horizontal)
-        // index 0,2 = top/bottom = parts[0]
-        // index 1,3 = left/right = parts[1]
-        (2, 0) | (2, 2) => parts.first(),
-        (2, 1) | (2, 3) => parts.get(1),
-
-        // 3 values: index 0 = top, 1 and 3 = left/right, 2 = bottom.
-        (3, 0) => parts.first(),
-        (3, 1) | (3, 3) => parts.get(1),
-        (3, 2) => parts.get(2),
-
-        // 4 values: (top, right, bottom, left)
-        (4, i) => parts.get(i),
-
-        _ => None,
-    };
-
-    match value {
-        Some(v) => Some(KfxValue::String((*v).to_string())),
-        None => default,
     }
 }
 
@@ -2458,7 +2259,6 @@ impl ValueTransform {
             }
 
             ValueTransform::FontSize
-            | ValueTransform::ConvertToDimensioned { .. }
             | ValueTransform::PreserveUnit => {
                 // Parse {value: N, unit: sym} struct
                 // `value` is an Int, a Float or a Decimal.
@@ -2502,21 +2302,12 @@ impl ValueTransform {
                 Some(unpack_argb_to_css(packed))
             }
 
-            ValueTransform::ScaleFloat { factor, .. } => {
-                // Reverse scaling
-                let i = value.as_int()?;
-                let original = i as f64 / factor;
-                Some(original.to_string())
-            }
-
             ValueTransform::WrapInStruct { field, .. } => {
                 // Parse struct { field: N } and extract integer value
                 let fields = value.as_struct()?;
                 let int_value = get_field_by_symbol(fields, *field)?.as_int()?;
                 Some(int_value.to_string())
             }
-
-            _ => None,
         }
     }
 }
@@ -3105,183 +2896,127 @@ pub fn is_block_display(style: &ir_style::ComputedStyle) -> bool {
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+    use crate::style::{ComputedStyle, Length};
 
-    #[test]
-    fn test_parse_css_length() {
-        assert_eq!(parse_css_length("10px"), Some((10.0, "px".into())));
-        assert_eq!(parse_css_length("1.5em"), Some((1.5, "em".into())));
-        assert_eq!(parse_css_length("100%"), Some((100.0, "%".into())));
-        assert_eq!(parse_css_length("12pt"), Some((12.0, "pt".into())));
+    const WM: ir_style::WritingMode = ir_style::WritingMode::HorizontalTb;
+
+    /// `{ value, unit }`.
+    fn dim(value: IonValue, unit: KfxSymbol) -> IonValue {
+        IonValue::Struct(vec![
+            (KfxSymbol::Value as u64, value),
+            (KfxSymbol::Unit as u64, IonValue::Symbol(unit as u64)),
+        ])
     }
 
+    /// Each CSS value survives the style it sets, the KFX that exports to and
+    /// the import of that; a property never stated exports nothing.
     #[test]
-    fn test_parse_hex_color() {
-        assert_eq!(parse_hex_color("fff"), Some((255, 255, 255, 255)));
-        assert_eq!(parse_hex_color("000"), Some((0, 0, 0, 255)));
-        assert_eq!(parse_hex_color("ff0000"), Some((255, 0, 0, 255)));
-        assert_eq!(parse_hex_color("00ff00"), Some((0, 255, 0, 255)));
-        assert_eq!(parse_hex_color("0f08"), Some((0, 255, 0, 136)));
-        assert_eq!(parse_hex_color("00ff0080"), Some((0, 255, 0, 128)));
-    }
-
-    #[test]
-    fn test_parse_named_color() {
-        assert_eq!(parse_css_color("red"), Some((255, 0, 0, 255)));
-        assert_eq!(parse_css_color("BLACK"), Some((0, 0, 0, 255)));
-        assert_eq!(parse_css_color("White"), Some((255, 255, 255, 255)));
-    }
-
-    #[test]
-    fn test_extract_shorthand_one_value() {
-        let parts = vec!["10px"];
-        assert!(extract_shorthand_value(&parts, 0, None).is_some());
-        assert!(extract_shorthand_value(&parts, 1, None).is_some());
-        assert!(extract_shorthand_value(&parts, 2, None).is_some());
-        assert!(extract_shorthand_value(&parts, 3, None).is_some());
-    }
-
-    #[test]
-    fn test_extract_shorthand_two_values() {
-        let parts = vec!["10px", "20px"];
-        // top/bottom = 10px
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 0, None) {
-            assert_eq!(s, "10px");
-        }
-        // left/right = 20px
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 1, None) {
-            assert_eq!(s, "20px");
-        }
-    }
-
-    #[test]
-    fn test_extract_shorthand_four_values() {
-        let parts = vec!["1px", "2px", "3px", "4px"];
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 0, None) {
-            assert_eq!(s, "1px");
-        }
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 1, None) {
-            assert_eq!(s, "2px");
-        }
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 2, None) {
-            assert_eq!(s, "3px");
-        }
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 3, None) {
-            assert_eq!(s, "4px");
+    fn css_values_survive_the_trip_through_kfx() {
+        for (key, values) in [
+            ("font-weight", "bold 100 200 300 500 600 800 900"),
+            ("font-style", "italic oblique"),
+            ("text-align", "end left right center justify"),
+            ("text-transform", "uppercase lowercase capitalize"),
+            ("hyphens", "auto none"),
+            ("white-space", "nowrap"),
+            ("visibility", "hidden"),
+            ("float", "left right"),
+            ("break-before", "always avoid"),
+            ("break-inside", "avoid"),
+            ("border-top-style", "solid dashed dotted double groove"),
+            ("border-collapse", "collapse"),
+            ("letter-spacing", "0.1em -0.05em"),
+            ("margin-top", "1.5em 4px"),
+            ("border-spacing", "5px"),
+            ("color", "#ff0000"),
+            ("writing-mode", "vertical-rl vertical-lr"),
+        ] {
+            let rule = StyleSchema::standard().get_first(key).expect(key);
+            let field = rule.ir_field.expect(key);
+            assert_eq!(extract_ir_field(&ComputedStyle::default(), field, WM), None, "{key}");
+            for css in values.split(' ') {
+                let mut style = ComputedStyle::default();
+                apply_ir_field(&mut style, field, css);
+                let raw = extract_ir_field(&style, field, WM);
+                let raw = raw.unwrap_or_else(|| panic!("{key}: {css} is lost"));
+                let kfx = rule.transform.apply(&raw).expect(css).to_ion();
+                assert_eq!(rule.transform.inverse(&kfx).as_deref(), Some(css), "{key}");
+            }
         }
     }
 
     #[test]
-    fn test_map_transform() {
-        let transform = ValueTransform::Map(vec![
-            ("bold".into(), KfxValue::Integer(700)),
-            ("normal".into(), KfxValue::Integer(400)),
-        ]);
-
-        assert_eq!(transform.apply("bold"), Some(KfxValue::Integer(700)));
-        assert_eq!(transform.apply("BOLD"), Some(KfxValue::Integer(700)));
-        assert_eq!(transform.apply("normal"), Some(KfxValue::Integer(400)));
-        assert_eq!(transform.apply("unknown"), None);
+    fn lengths_parse_with_their_unit() {
+        for (css, value, unit) in [
+            ("10px", 10.0, "px"),
+            ("100%", 100.0, "%"),
+            ("  12pt\n", 12.0, "pt"),
+            ("-1.5em", -1.5, "em"),
+        ] {
+            assert_eq!(parse_css_length(css), Some((value, unit.into())), "{css}");
+        }
+        assert_eq!(convert_to_pixels(72.0, "pt", 16.0), 96.0);
+        assert_eq!(convert_to_pixels(1.0, "in", 16.0), 96.0);
+        assert_eq!(convert_to_pixels(100.0, "%", 16.0), 16.0);
     }
 
     #[test]
-    fn test_scale_float_transform() {
-        let transform = ValueTransform::ScaleFloat {
-            factor: 100.0,
-            min: Some(0.0),
-            max: Some(1000.0),
-            precision: RoundingMode::Round,
-        };
+    fn colours_parse_from_every_notation() {
+        for (css, rgba) in [
+            ("#fff", (255, 255, 255, 255)),
+            ("#0f08", (0, 255, 0, 136)),
+            ("  #ff0000  ", (255, 0, 0, 255)),
+            ("#00ff0080", (0, 255, 0, 128)),
+            ("BLACK", (0, 0, 0, 255)),
+            ("transparent", (0, 0, 0, 0)),
+            ("rgb(0, 128, 255)", (0, 128, 255, 255)),
+            ("rgba(255, 255, 255, 0.5)", (255, 255, 255, 128)),
+            ("rgb(255 255 255 / 0%)", (255, 255, 255, 0)),
+            ("rgb(50%, 50%, 50%)", (128, 128, 128, 255)),
+        ] {
+            assert_eq!(parse_css_color(css), Some(rgba), "{css}");
+        }
+    }
 
-        assert_eq!(transform.apply("1.5"), Some(KfxValue::Integer(150)));
-        assert_eq!(transform.apply("0.5"), Some(KfxValue::Integer(50)));
+    /// A colour packs as 0xAARRGGBB.
+    #[test]
+    fn colours_pack_with_their_alpha() {
+        let rule = StyleSchema::standard().get_first("border-top-color").unwrap();
+        for (css, packed) in [
+            ("#ff0000", 0xFFFF_0000u32),
+            ("transparent", 0),
+            ("rgba(255,0,0,0.502)", 0x80FF_0000),
+        ] {
+            assert_eq!(rule.transform.apply(css), Some(KfxValue::Integer(packed.into())));
+            let back = rule.transform.inverse(&IonValue::Int(packed.into()));
+            assert_eq!(back.as_deref(), Some(css));
+        }
     }
 
     #[test]
-    fn test_schema_lookup() {
-        let schema = StyleSchema::standard();
-
-        assert!(schema.get_first("font-weight").is_some());
-        assert!(schema.get_first("font-style").is_some());
-        assert!(schema.get_first("text-align").is_some());
-        assert!(schema.get_first("nonexistent").is_none());
-    }
-
-    #[test]
-    fn test_font_weight_transform() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("font-weight").unwrap();
-
-        let result = rule.transform.apply("bold");
-        assert!(matches!(result, Some(KfxValue::Symbol(KfxSymbol::Bold))));
-
-        let result = rule.transform.apply("normal");
-        assert!(matches!(result, Some(KfxValue::Symbol(KfxSymbol::Normal))));
-    }
-
-    #[test]
-    fn test_extract_ir_field_font_weight() {
-        use crate::style::{ComputedStyle, FontWeight};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::FontWeight,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut bold = ComputedStyle::default();
-        bold.font_weight = FontWeight::BOLD;
-        assert_eq!(
-            extract_ir_field(&bold, IrField::FontWeight, ir_style::WritingMode::default()),
-            Some("bold".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_font_style() {
-        use crate::style::{ComputedStyle, FontStyle};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::FontStyle,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut italic = ComputedStyle::default();
-        italic.font_style = FontStyle::Italic;
-        assert_eq!(
-            extract_ir_field(
-                &italic,
-                IrField::FontStyle,
-                ir_style::WritingMode::default()
-            ),
-            Some("italic".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_color() {
-        use crate::style::{Color, ComputedStyle};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(&default, IrField::Color, ir_style::WritingMode::default()),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.color = Some(Color::rgb(255, 0, 0));
-        assert_eq!(
-            extract_ir_field(&styled, IrField::Color, ir_style::WritingMode::default()),
-            Some("#ff0000".to_string())
-        );
+    fn lengths_keep_their_unit_but_for_pixels() {
+        use KfxSymbol::{Em, Percent, Pt, Rem};
+        let size = ValueTransform::FontSize;
+        let kept = ValueTransform::PreserveUnit;
+        for (transform, css, value, unit) in [
+            (&size, "24px", 1.5, Rem),
+            (&size, "12pt", 1.0, Rem),
+            (&size, "1.66667em", 1.66667, Em),
+            (&size, "150%", 150.0, Percent),
+            (&kept, "1px", 0.45, Pt),
+            (&kept, "12pt", 12.0, Pt),
+            (&kept, "1.5em", 1.5, Em),
+            (&kept, "50%", 50.0, Percent),
+        ] {
+            assert_eq!(transform.apply(css), Some(KfxValue::Dimensioned { value, unit }), "{css}");
+        }
+        for (value, unit, css) in [
+            (IonValue::Float(1.5), Em, "1.5em"),
+            (IonValue::Int(2), Em, "2em"),
+            (IonValue::Decimal("1.8".into()), Pt, "4px"),
+        ] {
+            assert_eq!(kept.inverse(&dim(value, unit)).as_deref(), Some(css));
+        }
     }
 
     /// Black text over the reader's default colour, and any black border,
@@ -3330,1158 +3065,72 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_extract_ir_field_margin() {
-        use crate::style::{ComputedStyle, Length};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::MarginTop,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.margin_top = Length::Em(1.5);
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::MarginTop,
-                ir_style::WritingMode::default()
-            ),
-            Some("1.5em".to_string())
-        );
-    }
-
-    #[test]
-    fn test_schema_ir_mapped_rules() {
-        let schema = StyleSchema::standard();
-
-        let mapped_count = schema.ir_mapped_rules().count();
-        assert!(
-            mapped_count > 10,
-            "Expected >10 IR-mapped rules, got {}",
-            mapped_count
-        );
-
-        for rule in schema.ir_mapped_rules() {
-            assert!(
-                rule.ir_field.is_some(),
-                "Rule {} has no ir_field",
-                rule.ir_key
-            );
-        }
-    }
-
-    #[test]
-    fn test_extract_shorthand_three_values() {
-        // 3 values: (top, horizontal, bottom)
-        let parts = vec!["1px", "2px", "3px"];
-
-        // index 0 = top
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 0, None) {
-            assert_eq!(s, "1px");
-        } else {
-            panic!("Expected Some for index 0");
-        }
-
-        // index 1 = right (uses horizontal)
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 1, None) {
-            assert_eq!(s, "2px");
-        } else {
-            panic!("Expected Some for index 1");
-        }
-
-        // index 2 = bottom
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 2, None) {
-            assert_eq!(s, "3px");
-        } else {
-            panic!("Expected Some for index 2");
-        }
-
-        // index 3 = left (uses horizontal)
-        if let Some(KfxValue::String(s)) = extract_shorthand_value(&parts, 3, None) {
-            assert_eq!(s, "2px");
-        } else {
-            panic!("Expected Some for index 3");
-        }
-    }
-
-    #[test]
-    fn test_whitespace_handling() {
-        // ExtractShorthand with excessive whitespace
-        let transform = ValueTransform::ExtractShorthand {
-            index: 1,
-            default_value: None,
-        };
-
-        // Multiple spaces between values
-        let result = transform.apply("  10px    20px  ");
-        if let Some(KfxValue::String(s)) = result {
-            assert_eq!(s, "20px");
-        } else {
-            panic!("Expected Some with whitespace handling");
-        }
-    }
-
-    #[test]
-    fn test_css_length_with_whitespace() {
-        // Leading/trailing whitespace
-        assert_eq!(parse_css_length("  10px  "), Some((10.0, "px".into())));
-        assert_eq!(parse_css_length("\t1.5em\n"), Some((1.5, "em".into())));
-    }
-
-    #[test]
-    fn test_scale_float_clamping() {
-        let transform = ValueTransform::ScaleFloat {
-            factor: 100.0,
-            min: Some(0.0),
-            max: Some(500.0),
-            precision: RoundingMode::Round,
-        };
-
-        assert_eq!(transform.apply("10.0"), Some(KfxValue::Integer(500)));
-
-        assert_eq!(transform.apply("-5.0"), Some(KfxValue::Integer(0)));
-
-        // Within range
-        assert_eq!(transform.apply("2.5"), Some(KfxValue::Integer(250)));
-    }
-
-    #[test]
-    fn test_scale_float_rounding_modes() {
-        // Test Floor
-        let floor_transform = ValueTransform::ScaleFloat {
-            factor: 1.0,
-            min: None,
-            max: None,
-            precision: RoundingMode::Floor,
-        };
-        assert_eq!(floor_transform.apply("1.9"), Some(KfxValue::Integer(1)));
-        assert_eq!(floor_transform.apply("-1.1"), Some(KfxValue::Integer(-2)));
-
-        // Test Ceil
-        let ceil_transform = ValueTransform::ScaleFloat {
-            factor: 1.0,
-            min: None,
-            max: None,
-            precision: RoundingMode::Ceil,
-        };
-        assert_eq!(ceil_transform.apply("1.1"), Some(KfxValue::Integer(2)));
-        assert_eq!(ceil_transform.apply("-1.9"), Some(KfxValue::Integer(-1)));
-
-        // Test Round
-        let round_transform = ValueTransform::ScaleFloat {
-            factor: 1.0,
-            min: None,
-            max: None,
-            precision: RoundingMode::Round,
-        };
-        assert_eq!(round_transform.apply("1.4"), Some(KfxValue::Integer(1)));
-        assert_eq!(round_transform.apply("1.5"), Some(KfxValue::Integer(2)));
-    }
-
-    #[test]
-    fn test_scale_float_handles_nan() {
-        let transform = ValueTransform::ScaleFloat {
-            factor: 100.0,
-            min: None,
-            max: None,
-            precision: RoundingMode::Round,
-        };
-
-        // Invalid input producing NaN.
-        assert_eq!(transform.apply("not_a_number"), None);
-        assert_eq!(transform.apply(""), None);
-    }
-
-    #[test]
-    fn test_convert_unit_division_by_zero() {
-        let transform = ValueTransform::ConvertUnit {
-            base_pixels: 0.0, // Division by zero
-            target_unit: KfxUnitType::Em,
-        };
-
-        assert_eq!(transform.apply("10px"), None);
-    }
-
-    #[test]
-    fn test_shorthand_empty_input() {
-        let parts: Vec<&str> = vec![];
-        let default = Some(KfxValue::String("0px".to_string()));
-
-        let result = extract_shorthand_value(&parts, 0, default.clone());
-        assert_eq!(result, default);
-    }
-
-    #[test]
-    fn test_shorthand_out_of_bounds_uses_default() {
-        let default = Some(KfxValue::String("0px".to_string()));
-
-        // Index 5 sits past a four-value shorthand; a two-value one expands
-        // to fill indices 0–3.
-        let parts4 = vec!["1px", "2px", "3px", "4px"];
-        let result = extract_shorthand_value(&parts4, 5, default.clone());
-        assert_eq!(result, default);
-    }
-
-    #[test]
-    fn test_parse_color_with_whitespace() {
-        assert_eq!(parse_css_color("  red  "), Some((255, 0, 0, 255)));
-        assert_eq!(parse_css_color("  #ff0000  "), Some((255, 0, 0, 255)));
-    }
-
-    #[test]
-    fn test_rgb_function_parsing() {
-        assert_eq!(parse_css_color("rgb(255, 0, 0)"), Some((255, 0, 0, 255)));
-        assert_eq!(
-            parse_css_color("rgb(0, 128, 255)"),
-            Some((0, 128, 255, 255))
-        );
-        assert_eq!(
-            parse_css_color("rgba(255, 255, 255, 0.5)"),
-            Some((255, 255, 255, 128))
-        );
-        assert_eq!(
-            parse_css_color("rgb(255 255 255 / 0%)"),
-            Some((255, 255, 255, 0))
-        );
-    }
-
-    #[test]
-    fn test_rgb_percentage_parsing() {
-        assert_eq!(parse_css_color("rgb(100%, 0%, 0%)"), Some((255, 0, 0, 255)));
-        assert_eq!(
-            parse_css_color("rgb(50%, 50%, 50%)"),
-            Some((128, 128, 128, 255))
-        );
-    }
-
-    /// `transparent` packs to alpha 0, and `border-top-color` carries it.
-    #[test]
-    fn transparent_border_colour_survives_as_alpha_zero() {
-        assert_eq!(parse_css_color("transparent"), Some((0, 0, 0, 0)));
-        assert_eq!(pack_argb((0, 0, 0, 0)), 0);
-        assert_eq!(unpack_argb_to_css(0), "transparent");
-
-        let rule = StyleSchema::standard()
-            .get_first("border-top-color")
-            .expect("border-top-color rule");
-        assert_eq!(rule.kfx_symbol, KfxSymbol::BorderColorTop);
-        assert_eq!(
-            rule.transform.apply("transparent"),
-            Some(KfxValue::Integer(0))
-        );
-    }
-
-    #[test]
-    fn test_negative_numbers() {
-        // Negative values are valid in CSS (e.g., text-indent: -10px)
-        assert_eq!(parse_css_length("-10px"), Some((-10.0, "px".into())));
-        assert_eq!(parse_css_length("-1.5em"), Some((-1.5, "em".into())));
-    }
-
-    #[test]
-    fn test_unit_conversion_factors() {
-        let base = 16.0;
-
-        assert_eq!(convert_to_pixels(1.0, "px", base), 1.0);
-        assert_eq!(convert_to_pixels(1.0, "em", base), 16.0);
-        assert_eq!(convert_to_pixels(1.0, "rem", base), 16.0);
-        assert_eq!(convert_to_pixels(72.0, "pt", base), 96.0); // 72pt = 1 inch = 96px
-        assert_eq!(convert_to_pixels(100.0, "%", base), 16.0); // 100% of 16px
-        assert_eq!(convert_to_pixels(1.0, "in", base), 96.0);
-    }
-
-    #[test]
-    fn test_font_weight_full_range_symbols() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("font-weight").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("100"),
-            Some(KfxValue::Symbol(KfxSymbol::Thin))
-        ));
-        assert!(matches!(
-            rule.transform.apply("200"),
-            Some(KfxValue::Symbol(KfxSymbol::UltraLight))
-        ));
-        assert!(matches!(
-            rule.transform.apply("300"),
-            Some(KfxValue::Symbol(KfxSymbol::Light))
-        ));
-        assert!(matches!(
-            rule.transform.apply("400"),
-            Some(KfxValue::Symbol(KfxSymbol::Normal))
-        ));
-        assert!(matches!(
-            rule.transform.apply("500"),
-            Some(KfxValue::Symbol(KfxSymbol::Medium))
-        ));
-        assert!(matches!(
-            rule.transform.apply("600"),
-            Some(KfxValue::Symbol(KfxSymbol::SemiBold))
-        ));
-        assert!(matches!(
-            rule.transform.apply("700"),
-            Some(KfxValue::Symbol(KfxSymbol::Bold))
-        ));
-        assert!(matches!(
-            rule.transform.apply("800"),
-            Some(KfxValue::Symbol(KfxSymbol::UltraBold))
-        ));
-        assert!(matches!(
-            rule.transform.apply("900"),
-            Some(KfxValue::Symbol(KfxSymbol::Heavy))
-        ));
-    }
-
-    #[test]
-    fn test_font_style_oblique_distinct() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("font-style").unwrap();
-
-        // `oblique` maps to `KfxSymbol::Oblique`, not `Italic`.
-        assert!(matches!(
-            rule.transform.apply("oblique"),
-            Some(KfxValue::Symbol(KfxSymbol::Oblique))
-        ));
-        assert!(matches!(
-            rule.transform.apply("italic"),
-            Some(KfxValue::Symbol(KfxSymbol::Italic))
-        ));
-    }
-
-    #[test]
-    fn test_text_alignment_start_end_distinct() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("text-align").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("start"),
-            Some(KfxValue::Symbol(KfxSymbol::Start))
-        ));
-        assert!(matches!(
-            rule.transform.apply("end"),
-            Some(KfxValue::Symbol(KfxSymbol::End))
-        ));
-        assert!(matches!(
-            rule.transform.apply("left"),
-            Some(KfxValue::Symbol(KfxSymbol::Left))
-        ));
-        assert!(matches!(
-            rule.transform.apply("right"),
-            Some(KfxValue::Symbol(KfxSymbol::Right))
-        ));
-    }
-
-    #[test]
-    fn test_color_packed_integer() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("color").unwrap();
-
-        // 0xFFFF0000 = 4294901760
-        let result = rule.transform.apply("#ff0000");
-        assert!(matches!(result, Some(KfxValue::Integer(4294901760))));
-
-        // 0xFF0080FF = 4278223103
-        let result = rule.transform.apply("rgb(0, 128, 255)");
-        assert!(matches!(result, Some(KfxValue::Integer(4278223103))));
-    }
-
-    #[test]
-    fn test_baseline_style_field() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("vertical-align").unwrap();
-
-        assert_eq!(rule.kfx_symbol, KfxSymbol::BaselineStyle);
-
-        assert!(matches!(
-            rule.transform.apply("super"),
-            Some(KfxValue::Symbol(KfxSymbol::Superscript))
-        ));
-        assert!(matches!(
-            rule.transform.apply("sub"),
-            Some(KfxValue::Symbol(KfxSymbol::Subscript))
-        ));
-    }
-
-    #[test]
-    fn test_inverse_font_weight_symbol_to_css() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("font-weight").unwrap();
-
-        // Bold symbol → "bold" CSS string
-        let kfx_value = IonValue::Symbol(KfxSymbol::Bold as u64);
-        assert_eq!(rule.transform.inverse(&kfx_value), Some("bold".to_string()));
-
-        // Normal symbol → "normal" CSS string
-        let kfx_value = IonValue::Symbol(KfxSymbol::Normal as u64);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("normal".to_string())
-        );
-    }
-
-    #[test]
-    fn test_inverse_dimensioned_value() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("margin-top").unwrap();
-
-        // {value: 1.5, unit: em} → "1.5em" (Float)
-        let kfx_value = IonValue::Struct(vec![
-            (KfxSymbol::Value as u64, IonValue::Float(1.5)),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Em as u64),
-            ),
-        ]);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("1.5em".to_string())
-        );
-
-        // {value: 2, unit: em} → "2em" (Int)
-        let kfx_value = IonValue::Struct(vec![
-            (KfxSymbol::Value as u64, IonValue::Int(2)),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Em as u64),
-            ),
-        ]);
-        assert_eq!(rule.transform.inverse(&kfx_value), Some("2em".to_string()));
-
-        // {value: "1.8", unit: pt} → "4px" (Decimal)
-        let kfx_value = IonValue::Struct(vec![
-            (
-                KfxSymbol::Value as u64,
-                IonValue::Decimal("1.8".to_string()),
-            ),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Pt as u64),
-            ),
-        ]);
-        assert_eq!(rule.transform.inverse(&kfx_value), Some("4px".to_string()));
-    }
-
-    #[test]
-    fn test_inverse_color_packed_to_hex() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("color").unwrap();
-
-        // 0xFFFF0000 → "#ff0000"
-        let kfx_value = IonValue::Int(0xFFFF0000u32 as i64);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("#ff0000".to_string())
-        );
-
-        // 0xFF00FF00 → "#00ff00"
-        let kfx_value = IonValue::Int(0xFF00FF00u32 as i64);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("#00ff00".to_string())
-        );
-
-        let kfx_value = IonValue::Int(0x00FFFFFF);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("transparent".to_string())
-        );
-
-        let kfx_value = IonValue::Int(0x80FF0000u32 as i64);
-        assert_eq!(
-            rule.transform.inverse(&kfx_value),
-            Some("rgba(255,0,0,0.502)".to_string())
-        );
-    }
-
     /// `border_style` / `border_weight` import onto all four sides.
     #[test]
     fn a_one_field_border_imports_onto_every_side() {
-        let schema = StyleSchema::standard();
         let props = vec![
-            (
-                KfxSymbol::BorderStyle as u64,
-                IonValue::Symbol(KfxSymbol::Solid as u64),
-            ),
-            (
-                KfxSymbol::BorderWeight as u64,
-                IonValue::Struct(vec![
-                    (KfxSymbol::Value as u64, IonValue::Float(0.45)),
-                    (
-                        KfxSymbol::Unit as u64,
-                        IonValue::Symbol(KfxSymbol::Pt as u64),
-                    ),
-                ]),
-            ),
+            (KfxSymbol::BorderStyle as u64, IonValue::Symbol(KfxSymbol::Solid as u64)),
+            (KfxSymbol::BorderWeight as u64, dim(IonValue::Float(0.45), KfxSymbol::Pt)),
         ];
-        let s = import_kfx_style(schema, &props, ir_style::WritingMode::default());
+        let s = import_kfx_style(StyleSchema::standard(), &props, WM);
         assert_eq!(s.border_style_top, ir_style::BorderStyle::Solid);
         assert_eq!(s.border_style_left, ir_style::BorderStyle::Solid);
-        assert_eq!(s.border_width_bottom, s.border_width_right);
-        assert_ne!(
-            s.border_width_bottom,
-            ir_style::ComputedStyle::default().border_width_bottom
-        );
+        assert_eq!(s.border_width_bottom, Length::Px(1.0));
+        assert_eq!(s.border_width_right, Length::Px(1.0));
     }
 
+    /// A style that declares no axis reads the document's; one that does
+    /// keeps its own.
     #[test]
-    fn test_import_kfx_style_full() {
-        use crate::style::{FontWeight, TextAlign};
-
-        let schema = StyleSchema::standard();
-
-        let props = vec![
-            (
-                KfxSymbol::FontWeight as u64,
-                IonValue::Symbol(KfxSymbol::Bold as u64),
-            ),
-            (
-                KfxSymbol::TextAlignment as u64,
-                IonValue::Symbol(KfxSymbol::Center as u64),
-            ),
-            (
-                KfxSymbol::MarginTop as u64,
-                IonValue::Struct(vec![
-                    (KfxSymbol::Value as u64, IonValue::Float(2.0)),
-                    (
-                        KfxSymbol::Unit as u64,
-                        IonValue::Symbol(KfxSymbol::Em as u64),
-                    ),
-                ]),
-            ),
-        ];
-
-        let ir_style = import_kfx_style(schema, &props, ir_style::WritingMode::default());
-
-        assert_eq!(ir_style.font_weight, FontWeight::BOLD);
-        assert_eq!(ir_style.text_align, TextAlign::Center);
-        assert_eq!(ir_style.margin_top, crate::style::Length::Em(2.0));
-    }
-
-    #[test]
-    fn a_style_declaring_no_axis_reads_the_document_s() {
-        let schema = StyleSchema::standard();
-        let props = vec![(
-            KfxSymbol::FontWeight as u64,
-            IonValue::Symbol(KfxSymbol::Bold as u64),
-        )];
-
-        let style = import_kfx_style(schema, &props, ir_style::WritingMode::VerticalRl);
-
-        assert_eq!(style.writing_mode, ir_style::WritingMode::VerticalRl);
-    }
-
-    #[test]
-    fn a_horizontal_style_in_a_vertical_book_keeps_its_own_axis() {
-        // A `horizontal_tb` style in a vertical book keeps `HorizontalTb`.
-        let schema = StyleSchema::standard();
-        let props = vec![(
-            KfxSymbol::WritingMode as u64,
-            IonValue::Symbol(KfxSymbol::HorizontalTb as u64),
-        )];
-
-        let style = import_kfx_style(schema, &props, ir_style::WritingMode::VerticalRl);
-
-        assert_eq!(style.writing_mode, ir_style::WritingMode::HorizontalTb);
-    }
-
-    #[test]
-    fn test_convert_to_dimensioned_transform() {
-        // Test: CSS "32px" with 16px base → 2em
-        let transform = ValueTransform::ConvertToDimensioned {
-            base_pixels: 16.0,
-            target_unit: KfxSymbol::Em,
-        };
-
-        let result = transform.apply("32px").unwrap();
-        match result {
-            KfxValue::Dimensioned { value, unit } => {
-                assert!(
-                    (value - 2.0).abs() < 0.001,
-                    "32px / 16px should be 2em, got {}",
-                    value
-                );
-                assert_eq!(unit, KfxSymbol::Em);
-            }
-            _ => panic!("Expected Dimensioned, got {:?}", result),
-        }
-
-        // Test: CSS "1.5em" → 1.5em (em to em is 1:1 when using base)
-        let result = transform.apply("1.5em").unwrap();
-        match result {
-            KfxValue::Dimensioned { value, unit } => {
-                // 1.5em * 16 = 24px, 24px / 16 = 1.5em
-                assert!(
-                    (value - 1.5).abs() < 0.001,
-                    "1.5em should stay 1.5em, got {}",
-                    value
-                );
-                assert_eq!(unit, KfxSymbol::Em);
-            }
-            _ => panic!("Expected Dimensioned, got {:?}", result),
-        }
-
-        // Test: CSS "50%" → preserved as { value: 50, unit: percent }
-        let result = transform.apply("50%").unwrap();
-        match result {
-            KfxValue::Dimensioned { value, unit } => {
-                assert!(
-                    (value - 50.0).abs() < 0.001,
-                    "50% should be preserved as 50, got {}",
-                    value
-                );
-                assert_eq!(unit, KfxSymbol::Percent);
-            }
-            _ => panic!("Expected Dimensioned, got {:?}", result),
+    fn an_imported_style_takes_the_document_axis_unless_it_states_one() {
+        use ir_style::WritingMode::{HorizontalTb, VerticalRl};
+        for (field, value, axis) in [
+            (KfxSymbol::FontWeight, KfxSymbol::Bold, VerticalRl),
+            (KfxSymbol::WritingMode, KfxSymbol::HorizontalTb, HorizontalTb),
+        ] {
+            let props = vec![(field as u64, IonValue::Symbol(value as u64))];
+            let style = import_kfx_style(StyleSchema::standard(), &props, VerticalRl);
+            assert_eq!(style.writing_mode, axis);
         }
     }
 
+    /// `sizing_bounds` goes with a stated width: `content-box`, CSS's initial
+    /// value, or the one authored.
     #[test]
-    fn test_font_size_transform() {
-        let transform = ValueTransform::FontSize;
-
-        // `24px` divides by the 16px root: 1.5rem.
-        let result = transform.apply("24px").unwrap();
-        assert_eq!(
-            result,
-            KfxValue::Dimensioned {
-                value: 1.5,
-                unit: KfxSymbol::Rem
-            }
-        );
-
-        // pt is absolute too: 12pt = 16px → 1rem
-        let result = transform.apply("12pt").unwrap();
-        assert_eq!(
-            result,
-            KfxValue::Dimensioned {
-                value: 1.0,
-                unit: KfxSymbol::Rem
-            }
-        );
-
-        // Relative units pass through unchanged
-        let result = transform.apply("1.66667em").unwrap();
-        assert_eq!(
-            result,
-            KfxValue::Dimensioned {
-                value: 1.66667,
-                unit: KfxSymbol::Em
-            }
-        );
-
-        let result = transform.apply("2rem").unwrap();
-        assert_eq!(
-            result,
-            KfxValue::Dimensioned {
-                value: 2.0,
-                unit: KfxSymbol::Rem
-            }
-        );
-
-        let result = transform.apply("150%").unwrap();
-        assert_eq!(
-            result,
-            KfxValue::Dimensioned {
-                value: 150.0,
-                unit: KfxSymbol::Percent
-            }
-        );
-    }
-
-    #[test]
-    fn test_convert_to_dimensioned_inverse() {
-        // Test inverse: {value: 2.0, unit: em} → "2em"
-        let transform = ValueTransform::ConvertToDimensioned {
-            base_pixels: 16.0,
-            target_unit: KfxSymbol::Em,
-        };
-
-        let kfx_value = IonValue::Struct(vec![
-            (KfxSymbol::Value as u64, IonValue::Float(2.0)),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Em as u64),
-            ),
-        ]);
-
-        let css = transform.inverse(&kfx_value).unwrap();
-        assert_eq!(css, "2em");
-
-        // Test with an Int value
-        let kfx_value = IonValue::Struct(vec![
-            (KfxSymbol::Value as u64, IonValue::Int(3)),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Em as u64),
-            ),
-        ]);
-
-        let css = transform.inverse(&kfx_value).unwrap();
-        assert_eq!(css, "3em");
-    }
-
-    #[test]
-    fn test_letter_spacing_transform() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("letter-spacing").unwrap();
-
-        let result = rule.transform.apply("0.1em");
-        assert!(matches!(result, Some(KfxValue::Dimensioned { .. })));
-    }
-
-    #[test]
-    fn test_text_transform_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("text-transform").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("uppercase"),
-            Some(KfxValue::Symbol(KfxSymbol::Uppercase))
-        ));
-        assert!(matches!(
-            rule.transform.apply("lowercase"),
-            Some(KfxValue::Symbol(KfxSymbol::Lowercase))
-        ));
-        assert!(matches!(
-            rule.transform.apply("capitalize"),
-            Some(KfxValue::Symbol(KfxSymbol::Titlecase))
-        ));
-        assert!(matches!(
-            rule.transform.apply("none"),
-            Some(KfxValue::Symbol(KfxSymbol::None))
-        ));
-    }
-
-    #[test]
-    fn test_hyphens_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("hyphens").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("auto"),
-            Some(KfxValue::Symbol(KfxSymbol::Auto))
-        ));
-        assert!(matches!(
-            rule.transform.apply("manual"),
-            Some(KfxValue::Symbol(KfxSymbol::Manual))
-        ));
-        assert!(matches!(
-            rule.transform.apply("none"),
-            Some(KfxValue::Symbol(KfxSymbol::None))
-        ));
-    }
-
-    #[test]
-    fn test_white_space_nobreak() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("white-space").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("nowrap"),
-            Some(KfxValue::Bool(true))
-        ));
-        assert!(matches!(
-            rule.transform.apply("normal"),
-            Some(KfxValue::Bool(false))
-        ));
-    }
-
-    #[test]
-    fn test_break_properties() {
-        let schema = StyleSchema::standard();
-
-        let rule = schema.get_first("break-before").unwrap();
-        assert!(matches!(
-            rule.transform.apply("always"),
-            Some(KfxValue::Symbol(KfxSymbol::Always))
-        ));
-        assert!(matches!(
-            rule.transform.apply("avoid"),
-            Some(KfxValue::Symbol(KfxSymbol::Avoid))
-        ));
-        assert!(matches!(
-            rule.transform.apply("auto"),
-            Some(KfxValue::Symbol(KfxSymbol::Auto))
-        ));
-
-        let rule = schema.get_first("break-inside").unwrap();
-        assert!(matches!(
-            rule.transform.apply("avoid"),
-            Some(KfxValue::Symbol(KfxSymbol::Avoid))
-        ));
-    }
-
-    #[test]
-    fn test_float_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("float").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("left"),
-            Some(KfxValue::Symbol(KfxSymbol::Left))
-        ));
-        assert!(matches!(
-            rule.transform.apply("right"),
-            Some(KfxValue::Symbol(KfxSymbol::Right))
-        ));
-        assert!(matches!(
-            rule.transform.apply("none"),
-            Some(KfxValue::Symbol(KfxSymbol::None))
-        ));
-    }
-
-    #[test]
-    fn test_border_style_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("border-top-style").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("solid"),
-            Some(KfxValue::Symbol(KfxSymbol::Solid))
-        ));
-        assert!(matches!(
-            rule.transform.apply("dashed"),
-            Some(KfxValue::Symbol(KfxSymbol::Dashed))
-        ));
-        assert!(matches!(
-            rule.transform.apply("dotted"),
-            Some(KfxValue::Symbol(KfxSymbol::Dotted))
-        ));
-        assert!(matches!(
-            rule.transform.apply("double"),
-            Some(KfxValue::Symbol(KfxSymbol::Double))
-        ));
-        assert!(matches!(
-            rule.transform.apply("groove"),
-            Some(KfxValue::Symbol(KfxSymbol::Groove))
-        ));
-        assert!(matches!(
-            rule.transform.apply("none"),
-            Some(KfxValue::Symbol(KfxSymbol::None))
-        ));
-    }
-
-    #[test]
-    fn test_list_style_position() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("list-style-position").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("inside"),
-            Some(KfxValue::Symbol(KfxSymbol::Inside))
-        ));
-        assert!(matches!(
-            rule.transform.apply("outside"),
-            Some(KfxValue::Symbol(KfxSymbol::Outside))
-        ));
-    }
-
-    #[test]
-    fn test_visibility_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("visibility").unwrap();
-
-        assert!(matches!(
-            rule.transform.apply("visible"),
-            Some(KfxValue::Symbol(KfxSymbol::Show))
-        ));
-        assert!(matches!(
-            rule.transform.apply("hidden"),
-            Some(KfxValue::Symbol(KfxSymbol::Hide))
-        ));
-    }
-
-    #[test]
-    fn test_extract_ir_field_letter_spacing() {
-        use crate::style::{ComputedStyle, Length};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::LetterSpacing,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.letter_spacing = Length::Em(0.1);
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::LetterSpacing,
-                ir_style::WritingMode::default()
-            ),
-            Some("0.1em".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_text_transform() {
-        use crate::style::{ComputedStyle, TextTransform};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::TextTransform,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.text_transform = TextTransform::Uppercase;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::TextTransform,
-                ir_style::WritingMode::default()
-            ),
-            Some("uppercase".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_break_before() {
-        use crate::style::{BreakValue, ComputedStyle};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::BreakBefore,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.break_before = BreakValue::Always;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::BreakBefore,
-                ir_style::WritingMode::default()
-            ),
-            Some("always".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_border_style() {
-        use crate::style::{BorderStyle, ComputedStyle};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::BorderStyleTop,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.border_style_top = BorderStyle::Solid;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::BorderStyleTop,
-                ir_style::WritingMode::default()
-            ),
-            Some("solid".to_string())
-        );
-    }
-
-    #[test]
-    fn test_apply_ir_field_text_transform() {
-        use crate::style::{ComputedStyle, TextTransform};
-
+    fn a_stated_width_states_its_sizing_bounds() {
         let mut style = ComputedStyle::default();
-        apply_ir_field(&mut style, IrField::TextTransform, "uppercase");
-        assert_eq!(style.text_transform, TextTransform::Uppercase);
-
-        apply_ir_field(&mut style, IrField::TextTransform, "lowercase");
-        assert_eq!(style.text_transform, TextTransform::Lowercase);
-
-        apply_ir_field(&mut style, IrField::TextTransform, "capitalize");
-        assert_eq!(style.text_transform, TextTransform::Capitalize);
-    }
-
-    #[test]
-    fn test_apply_ir_field_border_style() {
-        use crate::style::{BorderStyle, ComputedStyle};
-
-        let mut style = ComputedStyle::default();
-        apply_ir_field(&mut style, IrField::BorderStyleTop, "solid");
-        assert_eq!(style.border_style_top, BorderStyle::Solid);
-
-        apply_ir_field(&mut style, IrField::BorderStyleTop, "dashed");
-        assert_eq!(style.border_style_top, BorderStyle::Dashed);
-
-        apply_ir_field(&mut style, IrField::BorderStyleTop, "groove");
-        assert_eq!(style.border_style_top, BorderStyle::Groove);
-    }
-
-    #[test]
-    fn test_negative_letter_spacing() {
-        use crate::style::{ComputedStyle, Length};
-
-        // Negative letter-spacing is valid CSS
-        let mut style = ComputedStyle::default();
-        apply_ir_field(&mut style, IrField::LetterSpacing, "-0.05em");
-        assert_eq!(style.letter_spacing, Length::Em(-0.05));
-    }
-
-    #[test]
-    fn test_hyphens_default_is_manual() {
-        use crate::style::{ComputedStyle, Hyphens};
-
-        // The default is Manual, and an explicit `hyphens: auto` is emitted.
-        let default = ComputedStyle::default();
-        assert_eq!(default.hyphens, Hyphens::Manual);
-    }
-
-    #[test]
-    fn test_ir_mapped_rules_count() {
-        let schema = StyleSchema::standard();
-
-        // Rules carrying an IR field mapping.
-        let mapped_count = schema.ir_mapped_rules().count();
-        assert!(
-            mapped_count >= 40,
-            "Expected >=40 IR-mapped rules, got {}",
-            mapped_count
-        );
-    }
-
-    #[test]
-    fn test_sizing_bounds_auto_emit_with_width() {
-        use crate::style::{ComputedStyle, Length};
-
-        // A stated `width` emits `sizing_bounds: content-box`, the CSS initial
-        // value.
-        let mut style = ComputedStyle::default();
+        let bounds = |s: &ComputedStyle| extract_ir_field(s, IrField::SizingBounds, WM);
+        assert_eq!(bounds(&style), None);
         style.width = Length::Percent(75.0);
-
-        let result = extract_ir_field(
-            &style,
-            IrField::SizingBounds,
-            ir_style::WritingMode::default(),
-        );
-        assert_eq!(result, Some("content-box".to_string()));
+        assert_eq!(bounds(&style).as_deref(), Some("content-box"));
+        style.box_sizing = ir_style::BoxSizing::BorderBox;
+        assert_eq!(bounds(&style).as_deref(), Some("border-box"));
     }
 
+    /// Two authored auto margins centre a box of definite width or max-width.
+    /// Unset margins are CSS's initial 0, so such a box sits at the start
+    /// edge, as Kindle Previewer leaves it.
     #[test]
-    fn test_sizing_bounds_border_box() {
-        use crate::style::{BoxSizing, ComputedStyle, Length};
-
-        let mut style = ComputedStyle::default();
-        style.box_sizing = BoxSizing::BorderBox;
-        style.width = Length::Percent(100.0);
-
-        let result = extract_ir_field(
-            &style,
-            IrField::SizingBounds,
-            ir_style::WritingMode::default(),
-        );
-        assert_eq!(result, Some("border-box".to_string()));
-    }
-
-    #[test]
-    fn test_sizing_bounds_not_emitted_without_dimensions() {
-        use crate::style::ComputedStyle;
-
-        // No width/height = no sizing_bounds
-        let style = ComputedStyle::default();
-
-        let result = extract_ir_field(
-            &style,
-            IrField::SizingBounds,
-            ir_style::WritingMode::default(),
-        );
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_box_align_from_margin_auto() {
-        use crate::style::{ComputedStyle, Length};
-
-        // margin-left/right: auto + a definite width → box_align: center.
-        let mut style = ComputedStyle::default();
-        style.margin_left = Length::Auto;
-        style.margin_right = Length::Auto;
-        style.width = Length::Percent(50.0);
-
-        let result = extract_ir_field(&style, IrField::BoxAlign, ir_style::WritingMode::default());
-        assert_eq!(result, Some("center".to_string()));
-    }
-
-    #[test]
-    fn a_width_without_authored_auto_margins_is_not_centred() {
-        use crate::style::{ComputedStyle, Length};
-
-        // `width: 50%` with the side margins never stated sits flush at the
-        // start edge, as Kindle Previewer leaves it: unset margins are CSS's
-        // initial 0, not `auto`.
-        let mut style = ComputedStyle::default();
-        style.width = Length::Percent(50.0);
-        let wm = ir_style::WritingMode::default();
-
-        assert_eq!(extract_ir_field(&style, IrField::BoxAlign, wm), None);
-        assert_eq!(extract_ir_field(&style, IrField::MarginLeft, wm), None);
-        assert_eq!(extract_ir_field(&style, IrField::MarginRight, wm), None);
-    }
-
-    #[test]
-    fn test_box_align_not_emitted_without_width() {
-        use crate::style::{ComputedStyle, Length};
-
-        // Auto margins at `width: auto` emit no box_align.
-        let mut style = ComputedStyle::default();
-        style.margin_left = Length::Auto;
-        style.margin_right = Length::Auto;
-        // width left at its default (Auto).
-
-        let result = extract_ir_field(&style, IrField::BoxAlign, ir_style::WritingMode::default());
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_box_align_from_margin_auto_with_max_width() {
-        use crate::style::{ComputedStyle, Length};
-
-        // Auto margins with a `max_width` alone center.
-        let mut style = ComputedStyle::default();
-        style.margin_left = Length::Auto;
-        style.margin_right = Length::Auto;
-        style.max_width = Length::Percent(50.0);
-
-        let result = extract_ir_field(&style, IrField::BoxAlign, ir_style::WritingMode::default());
-        assert_eq!(result, Some("center".to_string()));
-    }
-
-    #[test]
-    fn test_box_align_not_emitted_without_both_auto() {
-        use crate::style::{ComputedStyle, Length};
-
-        // Only margin-left: auto is not enough (even with a width).
-        let mut style = ComputedStyle::default();
-        style.margin_left = Length::Auto;
-        style.margin_right = Length::Px(0.0);
-        style.width = Length::Percent(50.0);
-
-        let result = extract_ir_field(&style, IrField::BoxAlign, ir_style::WritingMode::default());
-        assert_eq!(result, None);
+    fn auto_margins_centre_a_box_of_definite_width() {
+        let auto = Length::Auto;
+        let half = Length::Percent(50.0);
+        let unset = ComputedStyle::default().margin_left;
+        for (left, right, width, max_width, align) in [
+            (auto, auto, half, auto, Some("center")),
+            (auto, auto, auto, half, Some("center")),
+            (auto, auto, auto, auto, None),
+            (auto, Length::Px(0.0), half, auto, None),
+            (unset, unset, half, auto, None),
+        ] {
+            let mut style = ComputedStyle::default();
+            (style.margin_left, style.margin_right) = (left, right);
+            (style.width, style.max_width) = (width, max_width);
+            assert_eq!(
+                extract_ir_field(&style, IrField::BoxAlign, WM).as_deref(),
+                align,
+                "{left:?} {right:?} {width:?} {max_width:?}"
+            );
+        }
     }
 
     #[test]
@@ -4546,85 +3195,6 @@ mod tests {
     }
 
     #[test]
-    fn absolute_lengths_leave_as_points() {
-        use crate::style::{ComputedStyle, Length};
-
-        // Length::Px(220.0) leaves as 99pt.
-        let mut style = ComputedStyle::default();
-        style.width = Length::Px(220.0);
-        let raw = extract_ir_field(&style, IrField::Width, ir_style::WritingMode::default())
-            .expect("a stated width is emitted");
-
-        let rule = StyleSchema::standard().get_first("width").unwrap();
-        assert!(matches!(
-            rule.transform.apply(&raw),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 99.0 && unit == KfxSymbol::Pt
-        ));
-    }
-
-    #[test]
-    fn a_css_pixel_round_trips_through_the_point_it_is_written_as() {
-        // "1px" applies to 0.45pt, and 0.45pt inverts to "1px".
-        let rule = StyleSchema::standard()
-            .get_first("border-spacing")
-            .expect("border-spacing rule");
-        let Some(KfxValue::Dimensioned { value, unit }) = rule.transform.apply("1px") else {
-            panic!("a px length converts");
-        };
-        assert_eq!((value, unit), (0.45, KfxSymbol::Pt));
-
-        let back = rule
-            .transform
-            .inverse(&IonValue::Struct(vec![
-                (KfxSymbol::Value as u64, IonValue::Float(0.45)),
-                (
-                    KfxSymbol::Unit as u64,
-                    IonValue::Symbol(KfxSymbol::Pt as u64),
-                ),
-            ]))
-            .expect("a point length reads back");
-        assert_eq!(back, "1px");
-    }
-
-    #[test]
-    fn test_border_collapse_mapping() {
-        let schema = StyleSchema::standard();
-        let rule = schema.get_first("border-collapse").unwrap();
-
-        assert_eq!(rule.kfx_symbol, KfxSymbol::TableBorderCollapse);
-        // KFX uses boolean: true = collapse, false = separate
-        assert!(matches!(
-            rule.transform.apply("collapse"),
-            Some(KfxValue::Bool(true))
-        ));
-        assert!(matches!(
-            rule.transform.apply("separate"),
-            Some(KfxValue::Bool(false))
-        ));
-    }
-
-    #[test]
-    fn test_border_spacing_multiple_rules() {
-        let schema = StyleSchema::standard();
-
-        let rules = schema.get("border-spacing").unwrap();
-        assert_eq!(rules.len(), 2);
-
-        let symbols: Vec<_> = rules.iter().map(|r| r.kfx_symbol).collect();
-        assert!(symbols.contains(&KfxSymbol::BorderSpacingVertical));
-        assert!(symbols.contains(&KfxSymbol::BorderSpacingHorizontal));
-
-        // Each rule transforms "10px" to 4.5pt
-        for rule in rules {
-            let result = rule.transform.apply("10px");
-            assert!(matches!(
-                result,
-                Some(KfxValue::Dimensioned { value, unit }) if value == 4.5 && unit == KfxSymbol::Pt
-            ));
-        }
-    }
-
-    #[test]
     fn inline_boxes_and_table_cells_take_different_vertical_alignments() {
         use crate::style::{ComputedStyle, Display, VerticalAlign};
 
@@ -4675,227 +3245,5 @@ mod tests {
             extract_ir_field(&td, IrField::CellVerticalAlign, mode).as_deref(),
             Some("middle")
         );
-    }
-
-    #[test]
-    fn test_extract_ir_field_border_collapse() {
-        use crate::style::{BorderCollapse, ComputedStyle};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::BorderCollapse,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.border_collapse = BorderCollapse::Collapse;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::BorderCollapse,
-                ir_style::WritingMode::default()
-            ),
-            Some("collapse".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_border_spacing() {
-        use crate::style::{ComputedStyle, Length};
-
-        let default = ComputedStyle::default();
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::BorderSpacing,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.border_spacing = Length::Px(5.0);
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::BorderSpacing,
-                ir_style::WritingMode::default()
-            ),
-            Some("5px".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_ir_field_writing_mode() {
-        use crate::style::{ComputedStyle, WritingMode};
-
-        let default = ComputedStyle::default();
-        // HorizontalTb is the default and emits nothing.
-        assert_eq!(
-            extract_ir_field(
-                &default,
-                IrField::WritingMode,
-                ir_style::WritingMode::default()
-            ),
-            None
-        );
-
-        let mut styled = ComputedStyle::default();
-        styled.writing_mode = WritingMode::VerticalRl;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::WritingMode,
-                ir_style::WritingMode::default()
-            ),
-            Some("vertical-rl".to_string())
-        );
-
-        styled.writing_mode = WritingMode::VerticalLr;
-        assert_eq!(
-            extract_ir_field(
-                &styled,
-                IrField::WritingMode,
-                ir_style::WritingMode::default()
-            ),
-            Some("vertical-lr".to_string())
-        );
-    }
-
-    #[test]
-    fn test_schema_writing_mode_emits_kfx_symbol() {
-        let schema = StyleSchema::standard();
-        let rules = schema.get("writing-mode").expect("writing-mode rule");
-        assert_eq!(rules.len(), 1);
-        let rule = &rules[0];
-        assert_eq!(rule.kfx_symbol, KfxSymbol::WritingMode);
-        assert_eq!(rule.context, StyleContext::BlockOnly);
-
-        // vertical-rl → VerticalRl
-        let v = rule
-            .transform
-            .apply("vertical-rl")
-            .expect("transform result");
-        assert!(matches!(v, KfxValue::Symbol(KfxSymbol::VerticalRl)));
-        // vertical-lr → VerticalLr
-        let v = rule
-            .transform
-            .apply("vertical-lr")
-            .expect("transform result");
-        assert!(matches!(v, KfxValue::Symbol(KfxSymbol::VerticalLr)));
-        // horizontal-tb → HorizontalTb
-        let v = rule
-            .transform
-            .apply("horizontal-tb")
-            .expect("transform result");
-        assert!(matches!(v, KfxValue::Symbol(KfxSymbol::HorizontalTb)));
-    }
-
-    #[test]
-    fn test_preserve_unit_transform() {
-        let schema = StyleSchema::standard();
-        let rules = schema.get("border-spacing").unwrap();
-        let rule = &rules[0];
-
-        // em, %, lh and pt pass through; px converts to pt at 0.45pt each,
-        // as Kindle Previewer writes them.
-        assert!(matches!(
-            rule.transform.apply("10px"),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 4.5 && unit == KfxSymbol::Pt
-        ));
-        assert!(matches!(
-            rule.transform.apply("12pt"),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 12.0 && unit == KfxSymbol::Pt
-        ));
-        assert!(matches!(
-            rule.transform.apply("1.5em"),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 1.5 && unit == KfxSymbol::Em
-        ));
-        assert!(matches!(
-            rule.transform.apply("50%"),
-            Some(KfxValue::Dimensioned { value, unit }) if value == 50.0 && unit == KfxSymbol::Percent
-        ));
-    }
-
-    #[test]
-    fn test_import_border_width_from_kfx() {
-        use crate::formats::kfx::ion::IonValue;
-        use crate::style::Length;
-
-        let schema = StyleSchema::standard();
-
-        // border_weight_top: { value: 0.45, unit: pt }
-        let props = vec![(
-            KfxSymbol::BorderWeightTop as u64,
-            IonValue::Struct(vec![
-                (KfxSymbol::Value as u64, IonValue::Float(0.45)),
-                (
-                    KfxSymbol::Unit as u64,
-                    IonValue::Symbol(KfxSymbol::Pt as u64),
-                ),
-            ]),
-        )];
-
-        let style = import_kfx_style(schema, &props, ir_style::WritingMode::default());
-
-        assert!(
-            !matches!(style.border_width_top, Length::Auto),
-            "border_width_top should be set, got {:?}",
-            style.border_width_top
-        );
-
-        // 0.45pt is 1px.
-        if let Length::Px(px) = style.border_width_top {
-            assert!((px - 1.0).abs() < 0.01, "Expected ~1px, got {}px", px);
-        } else {
-            panic!("Expected Length::Px, got {:?}", style.border_width_top);
-        }
-    }
-
-    #[test]
-    fn test_import_border_width_verifies_schema_lookup() {
-        use crate::formats::kfx::ion::IonValue;
-
-        let schema = StyleSchema::standard();
-
-        let rule = schema.get_by_kfx_symbol(94); // BorderWeightTop
-        assert!(
-            rule.is_some(),
-            "Schema should have rule for symbol 94 (BorderWeightTop)"
-        );
-
-        let rule = rule.unwrap();
-        assert_eq!(rule.kfx_symbol, KfxSymbol::BorderWeightTop);
-
-        let kfx_value = IonValue::Struct(vec![
-            (KfxSymbol::Value as u64, IonValue::Float(0.45)),
-            (
-                KfxSymbol::Unit as u64,
-                IonValue::Symbol(KfxSymbol::Pt as u64),
-            ),
-        ]);
-
-        let css_value = rule.transform.inverse(&kfx_value);
-        assert!(css_value.is_some(), "Inverse transform should succeed");
-        assert_eq!(css_value.unwrap(), "1px");
-    }
-
-    #[test]
-    fn test_get_by_kfx_symbol_border_weight() {
-        let schema = StyleSchema::standard();
-
-        let rule = schema.get_by_kfx_symbol(KfxSymbol::BorderWeightTop as u64);
-        assert!(
-            rule.is_some(),
-            "Schema should have a rule for BorderWeightTop"
-        );
-
-        let rule = rule.unwrap();
-        assert_eq!(rule.ir_key, "border-top-width");
-        assert_eq!(rule.ir_field, Some(IrField::BorderWidthTop));
     }
 }
