@@ -517,7 +517,8 @@ impl AnchorRegistry {
 
     /// Targets carrying a symbol that Pass 2 placed nowhere — an id on a node
     /// the export flattens into its parent, whose `link_to` names an anchor no
-    /// fragment defines. Each is paired with the chapter it sits in.
+    /// fragment defines. Each is paired with the chapter it sits in, in chapter
+    /// order and then the order registered, so a book converts the same twice.
     pub fn stranded_targets(&self) -> Vec<(ChapterId, String)> {
         let nodes = self
             .node_to_symbol
@@ -527,11 +528,14 @@ impl AnchorRegistry {
             .chapter_to_symbol
             .iter()
             .map(|(c, symbol)| (*c, symbol));
-        nodes
+        let mut stranded: Vec<(ChapterId, String)> = nodes
             .chain(chapters)
             .filter(|(_, symbol)| !self.resolved_symbols.contains(*symbol))
             .map(|(chapter, symbol)| (chapter, symbol.clone()))
-            .collect()
+            .collect();
+        // Symbols count up in unpadded hex: a shorter one came first.
+        stranded.sort_by(|(ca, a), (cb, b)| (ca, a.len(), a).cmp(&(cb, b.len(), b)));
+        stranded
     }
 
     /// Place `symbol` at `fragment_id` within `section_id`, offset 0.
@@ -2273,6 +2277,18 @@ mod tests {
     /// sides that differ stay per side.
     /// With most text at 13px, 13px is written as the reader's 1rem and an
     /// unstyled 16px block states 16/13rem.
+    #[test]
+    fn stranded_targets_come_in_the_order_registered() {
+        let mut anchors = AnchorRegistry::new();
+        for n in 0..40 {
+            let target = GlobalNodeId::new(ChapterId(1 - n / 20), NodeId(n));
+            anchors.register_internal_target(target, &format!("c.xhtml#n{n}"));
+        }
+        let symbols: Vec<String> = anchors.stranded_targets().into_iter().map(|t| t.1).collect();
+        let expected: Vec<String> = (20..40).chain(0..20).map(|n| format!("a{n:X}")).collect();
+        assert_eq!(symbols, expected);
+    }
+
     #[test]
     fn the_dominant_font_size_becomes_1rem() {
         use crate::formats::kfx::style_schema::KfxValue;
