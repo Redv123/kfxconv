@@ -1,0 +1,92 @@
+# Not counted in any verdict: Previewer writes the border spacing on the table
+# itself, not in its style; gives a table without borders no viewer features,
+# and its cells no container; and guesses no column widths.
+css: p { margin: 0 }
+
+=== cells pad and centre by default
+previewer: same
+<table><tr><td>a</td></tr></table>
+
+# Borders
+
+=== border=N draws the table outset at N and its cells inset at 1
+previewer: same
+<table border="2"><tr><td>a</td></tr></table>
+
+=== border=0 draws nothing
+previewer: same
+<table border="0"><tr><td>a</td></tr></table>
+
+=== an author border outranks the attribute
+previewer: same
+<table border="1" style="border: 2px solid #333333"><tr><td>a</td></tr></table>
+<table border="1"><tr><td style="border: none">a</td></tr></table>
+
+=== a collapsed table says so
+previewer: differs: keeps the border spacing
+<table border="1" style="border-collapse: collapse"><tr><td>a</td></tr></table>
+
+=== the table's border model stays out of what its cells hold
+previewer: same
+css: table { border-collapse: collapse; border-spacing: 5px }
+<table><tr><td>a <b>bold</b></td><td><p>p1</p><p>p2</p></td></tr></table>
+
+# Padding and alignment
+
+=== cellpadding and cellspacing, of the table inside its border
+previewer: same
+<table border="1" cellpadding="6" cellspacing="4"><tr><td>a</td></tr></table>
+
+=== cell padding is a share of a narrower table
+previewer: same
+<table style="width: 50%"><tr><td>a</td></tr></table>
+
+=== cells align as their row or section does
+previewer: same
+<table><tr valign="top"><td>a</td></tr></table>
+<table><tr style="vertical-align: bottom"><td>a</td></tr></table>
+<table><tbody style="vertical-align: top"><tr><td>a</td><td style="vertical-align: baseline">b</td></tr></tbody></table>
+
+# Column widths, stated by the column and never by its cells
+
+=== a cell's width is its column's
+previewer: same
+<table><tr><td style="width: 30%">a</td><td>b</td></tr></table>
+
+=== any row may state a column's width
+previewer: same
+<table><tr><td>a</td><td style="width: 30%">b</td><td>c</td></tr><tr><td style="width: 20%">d</td><td>e</td><td>f</td></tr></table>
+
+=== a cell across columns leaves their widths to other rows
+previewer: same
+<table><tr><td colspan="2">wide</td></tr><tr><td width="40%">a</td><td width="60%">b</td></tr></table>
+
+=== a cell from the row above fills its column
+previewer: unchecked
+<table><tr><td rowspan="2">a</td><td>b</td></tr><tr><td style="width: 70%">c</td></tr></table>
+
+=== lengths become shares of the table
+previewer: same
+<table><tr><td style="width: 100px">a</td><td style="width: 5em">b</td></tr></table>
+
+=== col outranks a cell's width
+previewer: unchecked
+<table><colgroup><col style="width: 20%"/><col style="width: 80%"/></colgroup><tr><td style="width: 50%">a</td><td>b</td></tr></table>
+
+=== without a width, columns share by their text
+previewer: differs: writes no widths
+<table><tr><td style="min-width: 100px">A</td><td style="min-width: 100px">Longer header</td></tr></table>
+
+# Structure
+
+=== a foot is a footer behind the body
+previewer: unchecked
+<table><thead><tr><th>h</th></tr></thead><tfoot><tr><td>f</td></tr></tfoot><tbody><tr><td>b</td></tr></tbody></table>
+
+=== cells span rows and columns
+previewer: same
+<table><tr><td rowspan="2">a</td><td>b</td></tr><tr><td>c</td></tr><tr><td colspan="2">d</td></tr></table>
+
+=== a nested table stays nested
+previewer: differs: makes it a row of the outer table
+<table border="1"><tr><td>a<table><tr><td>inner</td></tr></table></td></tr></table>
