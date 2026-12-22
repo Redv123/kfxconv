@@ -575,6 +575,7 @@ fn a_link_over_an_inline_child_element_wraps_it() {
     let mut marker = SpanStart::new(Role::Link, 3, 1);
     marker.set_semantic(SemanticTarget::Href, "#n1".to_string());
     marker.set_semantic(SemanticTarget::EpubType, "noteref".to_string());
+    marker.set_semantic(SemanticTarget::Alt, "note 1".to_string());
     let mut para = ElementStart::new(Role::Paragraph);
     para.style_events = vec![marker];
     let mut tcy = ElementStart::new(Role::Paragraph);
@@ -606,6 +607,7 @@ fn a_link_over_an_inline_child_element_wraps_it() {
     let link = children[1];
     assert_eq!(chapter.semantics.href(link), Some("#n1"));
     assert_eq!(chapter.semantics.epub_type(link), Some("noteref"));
+    assert_eq!(chapter.semantics.alt(link), Some("note 1"));
     let inner = chapter.children(link).next().unwrap();
     assert_eq!(chapter.node(inner).unwrap().role, Role::Inline);
     let digit = chapter.children(inner).next().unwrap();
