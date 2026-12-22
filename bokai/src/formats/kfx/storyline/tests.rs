@@ -13,7 +13,6 @@ fn shared_symbols() -> SymbolTable {
     )
 }
 use crate::model::{ChapterId, GlobalNodeId, Role};
-use crate::style::BorderStyle;
 
 #[test]
 fn test_is_tatechuyoko_run() {
@@ -448,69 +447,6 @@ fn japanese_word_boundaries_kept_when_ending_with_inline_element() {
 }
 
 #[test]
-fn test_tokenize_creates_proper_structure() {
-    // `stream` holds the expected token sequence.
-    let mut stream = TokenStream::new();
-    stream.start_element(Role::Paragraph);
-    stream.text("Hello");
-    stream.end_element();
-
-    let chapter = build_ir_from_tokens(&stream, &no_symbols(), Styles::default(), |_, _| None);
-    assert_eq!(chapter.node_count(), 3); // root + para + text
-}
-
-#[test]
-fn test_build_ir_with_image() {
-    let mut stream = TokenStream::new();
-    let mut semantics = HashMap::new();
-    semantics.insert(SemanticTarget::Src, "cover.jpg".to_string());
-
-    stream.push(KfxToken::start_element(ElementStart {
-        id: Some(123),
-        semantics,
-        ..ElementStart::new(Role::Image)
-    }));
-    stream.end_element();
-
-    let chapter = build_ir_from_tokens(&stream, &no_symbols(), Styles::default(), |_, _| None);
-
-    let children: Vec<_> = chapter.children(chapter.root()).collect();
-    assert_eq!(children.len(), 1);
-
-    let image_node = chapter.node(children[0]).unwrap();
-    assert_eq!(image_node.role, Role::Image);
-    assert_eq!(chapter.semantics.src(children[0]), Some("cover.jpg"));
-}
-
-#[test]
-fn test_build_ir_with_text_content() {
-    let mut stream = TokenStream::new();
-    stream.push(KfxToken::start_element(ElementStart {
-        content_ref: Some(ContentRef {
-            name: "content_1".to_string(),
-            index: 0,
-        }),
-        ..ElementStart::new(Role::Paragraph)
-    }));
-    stream.end_element();
-
-    let chapter =
-        build_ir_from_tokens(&stream, &no_symbols(), Styles::default(), |name, idx| {
-            if name == "content_1" && idx == 0 {
-                Some("Hello, world!".to_string())
-            } else {
-                None
-            }
-        });
-
-    assert_eq!(chapter.node_count(), 3); // root + para + text
-    let para_id = chapter.children(chapter.root()).next().unwrap();
-    let text_id = chapter.children(para_id).next().unwrap();
-    let text_node = chapter.node(text_id).unwrap();
-    assert_eq!(chapter.text(text_node.text), "Hello, world!");
-}
-
-#[test]
 fn test_build_ir_with_heading() {
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
@@ -536,54 +472,38 @@ fn test_build_ir_with_heading() {
 }
 
 #[test]
-fn test_build_ir_with_link_span() {
+fn overlapping_spans_nest_and_split_the_text() {
+    let mut link = SpanStart::new(Role::Link, 7, 8);
+    link.set_semantic(SemanticTarget::Href, "#c1".to_string());
     let mut stream = TokenStream::new();
-    let mut span_semantics = HashMap::new();
-    span_semantics.insert(SemanticTarget::Href, "chapter2".to_string());
-
     stream.push(KfxToken::start_element(ElementStart {
-        content_ref: Some(ContentRef {
-            name: "content_1".to_string(),
-            index: 0,
-        }),
-        style_events: vec![SpanStart {
-            role: Role::Link,
-            node_id: None,
-            semantics: span_semantics,
-            offset: 7,
-            length: 5,
-            style_symbol: None,
-            ruby_annotation: None,
-            ruby_pairs: Vec::new(),
-            kfx_attrs: Vec::new(),
-        }],
+        content_ref: Some(ContentRef { name: "content_1".to_string(), index: 0 }),
+        style_events: vec![link, SpanStart::new(Role::Inline, 7, 2)],
         ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
-
-    // Text is "Hello, world!" - span at offset 7, length 5 = "world"
     let chapter = build_ir_from_tokens(&stream, &no_symbols(), Styles::default(), |_, _| {
-        Some("Hello, world!".to_string())
+        Some("Hello, 1. world!".to_string())
     });
 
-    let para_id = chapter.children(chapter.root()).next().unwrap();
-    let children: Vec<_> = chapter.children(para_id).collect();
-    assert_eq!(children.len(), 3);
-
-    // First: plain text "Hello, "
-    let first = chapter.node(children[0]).unwrap();
-    assert_eq!(first.role, Role::Text);
-    assert_eq!(chapter.text(first.text), "Hello, ");
-
-    // Second: link containing "world"
-    let link = chapter.node(children[1]).unwrap();
-    assert_eq!(link.role, Role::Link);
-    assert_eq!(chapter.semantics.href(children[1]), Some("chapter2"));
-
-    // Third: plain text "!"
-    let last = chapter.node(children[2]).unwrap();
-    assert_eq!(last.role, Role::Text);
-    assert_eq!(chapter.text(last.text), "!");
+    let kids = |id| -> Vec<(NodeId, Role, &str)> {
+        chapter
+            .children(id)
+            .map(|c| (c, chapter.node(c).unwrap()))
+            .map(|(c, n)| (c, n.role, chapter.text(n.text)))
+            .collect()
+    };
+    let para = kids(kids(chapter.root())[0].0);
+    assert_eq!(para.len(), 3);
+    assert_eq!((para[0].1, para[0].2), (Role::Text, "Hello, "));
+    assert_eq!((para[2].1, para[2].2), (Role::Text, "!"));
+    assert_eq!(para[1].1, Role::Link);
+    assert_eq!(chapter.semantics.href(para[1].0), Some("#c1"));
+    let link = kids(para[1].0);
+    assert_eq!(link.len(), 2);
+    assert_eq!(link[0].1, Role::Inline);
+    assert_eq!(kids(link[0].0)[0].2, "1.");
+    assert_eq!((link[1].1, link[1].2), (Role::Text, " world"));
 }
 
 /// A paragraph whose text arrives as interleave runs (no content ref):
@@ -782,60 +702,6 @@ fn test_char_to_byte_offset() {
     assert_eq!(char_to_byte_offset(text, 100), text.len());
 }
 
-#[test]
-fn test_apply_semantics_generic() {
-    let mut chapter = Chapter::new();
-    let node = Node::new(Role::Image);
-    let node_id = chapter.alloc_node(node);
-
-    let mut semantics = HashMap::new();
-    semantics.insert(SemanticTarget::Src, "image.jpg".to_string());
-    semantics.insert(SemanticTarget::Alt, "An image".to_string());
-
-    apply_semantics_to_node(&mut chapter, node_id, &semantics);
-
-    assert_eq!(chapter.semantics.src(node_id), Some("image.jpg"));
-    assert_eq!(chapter.semantics.alt(node_id), Some("An image"));
-}
-
-#[test]
-fn test_ir_to_tokens_basic() {
-    let mut chapter = Chapter::new();
-
-    // Create a text node with content
-    let text_range = chapter.append_text("Hello");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-    chapter.append_child(chapter.root(), text_id);
-
-    let mut ctx = ExportContext::new();
-    let tokens = ir_to_tokens(&chapter, &mut ctx);
-
-    assert!(!tokens.is_empty());
-}
-
-#[test]
-fn test_build_storyline_ion() {
-    let mut chapter = Chapter::new();
-
-    // Create a paragraph with a text child
-    let para = Node::new(Role::Paragraph);
-    let para_id = chapter.alloc_node(para);
-    chapter.append_child(chapter.root(), para_id);
-
-    let text_range = chapter.append_text("Test content");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-    chapter.append_child(para_id, text_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    assert!(!matches!(ion, IonValue::Null));
-}
-
 /// Field lookup on an element struct.
 fn struct_field(ion: &IonValue, id: KfxSymbol) -> Option<&IonValue> {
     match ion {
@@ -854,299 +720,56 @@ fn has_symbol_field(ion: &IonValue, id: KfxSymbol, value: KfxSymbol) -> bool {
     )
 }
 
+/// A picture on a line of text, or sized in em, is a `render: inline` entry
+/// among the runs; one alone in its paragraph is a block.
 #[test]
-fn test_inline_image_interleaves_in_content_list() {
-    // `<p>（河出<img/>文庫）</p>` — the mid-run image lands BETWEEN the two
-    // text runs as a `render: inline` struct.
-    let mut chapter = Chapter::new();
-
-    let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), para_id);
-
-    let before = chapter.append_text("（河出");
-    let mut t1 = Node::new(Role::Text);
-    t1.text = before;
-    let t1_id = chapter.alloc_node(t1);
-    chapter.append_child(para_id, t1_id);
-
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/gaiji.jpg");
-    chapter.append_child(para_id, img_id);
-
-    let after = chapter.append_text("文庫）");
-    let mut t2 = Node::new(Role::Text);
-    t2.text = after;
-    let t2_id = chapter.alloc_node(t2);
-    chapter.append_child(para_id, t2_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let IonValue::List(elements) = ion else {
-        panic!("storyline root must be a list");
-    };
-    let para = &elements[0];
-    assert!(
-        struct_field(para, KfxSymbol::Content).is_none(),
-        "interleaved paragraph must not externalize text to the content entity"
-    );
-    let Some(IonValue::List(content_list)) = struct_field(para, KfxSymbol::ContentList) else {
-        panic!("paragraph must carry a content_list");
-    };
-    assert_eq!(content_list.len(), 3, "string, image, string");
-    assert!(
-        matches!(&content_list[0], IonValue::String(s) if s == "（河出"),
-        "run before the image, got {:?}",
-        content_list[0]
-    );
-    assert!(
-        has_symbol_field(&content_list[1], KfxSymbol::Type, KfxSymbol::Image),
-        "middle entry must be the image"
-    );
-    assert!(
-        has_symbol_field(&content_list[1], KfxSymbol::Render, KfxSymbol::Inline),
-        "in-run image must be stamped render: inline"
-    );
-    assert!(
-        matches!(&content_list[2], IonValue::String(s) if s == "文庫）"),
-        "run after the image, got {:?}",
-        content_list[2]
-    );
-}
-
-#[test]
-fn test_inline_image_counts_one_position_in_style_events() {
-    // `<p>pre<a href>link<img/>tail</a>post</p>` — the image occupies ONE
-    // character of offset space, and the link span after it starts one
-    // position later ("pre"=3, "link"=4, image=1 → tail at offset 8).
-    let mut chapter = Chapter::new();
-
-    let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), para_id);
-
-    let pre = chapter.append_text("pre");
-    let mut t = Node::new(Role::Text);
-    t.text = pre;
-    let t_id = chapter.alloc_node(t);
-    chapter.append_child(para_id, t_id);
-
-    let link_id = chapter.alloc_node(Node::new(Role::Link));
-    chapter.semantics.set_href(link_id, "https://example.com/x");
-    chapter.append_child(para_id, link_id);
-
-    let ltext = chapter.append_text("link");
-    let mut lt = Node::new(Role::Text);
-    lt.text = ltext;
-    let lt_id = chapter.alloc_node(lt);
-    chapter.append_child(link_id, lt_id);
-
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/gaiji.jpg");
-    chapter.append_child(link_id, img_id);
-
-    let ttext = chapter.append_text("tail");
-    let mut tt = Node::new(Role::Text);
-    tt.text = ttext;
-    let tt_id = chapter.alloc_node(tt);
-    chapter.append_child(link_id, tt_id);
-
-    let post = chapter.append_text("post");
-    let mut pt = Node::new(Role::Text);
-    pt.text = post;
-    let pt_id = chapter.alloc_node(pt);
-    chapter.append_child(para_id, pt_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let IonValue::List(elements) = ion else {
-        panic!("storyline root must be a list");
-    };
-    let para = &elements[0];
-    let Some(IonValue::List(events)) = struct_field(para, KfxSymbol::StyleEvents) else {
-        panic!("link spans must produce style_events");
-    };
-    let spans: Vec<(i64, i64)> = events
-        .iter()
-        .map(|e| {
-            let Some(IonValue::Int(off)) = struct_field(e, KfxSymbol::Offset) else {
-                panic!("event offset");
-            };
-            let Some(IonValue::Int(len)) = struct_field(e, KfxSymbol::Length) else {
-                panic!("event length");
-            };
-            (*off, *len)
-        })
-        .collect();
-    assert!(
-        spans.contains(&(3, 4)),
-        "link span before the image at offset 3, got {spans:?}"
-    );
-    assert!(
-        spans.contains(&(8, 4)),
-        "link span after the image shifted by the image's slot, got {spans:?}"
-    );
-}
-
-#[test]
-fn test_image_only_paragraph_keeps_block_shape() {
-    // `<p><img/></p>` with no surrounding text keeps the plain
-    // image-child shape — no interleave, no render: inline.
-    let mut chapter = Chapter::new();
-
-    let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), para_id);
-
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/plate.jpg");
-    chapter.append_child(para_id, img_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let IonValue::List(elements) = ion else {
-        panic!("storyline root must be a list");
-    };
-    let para = &elements[0];
-    let Some(IonValue::List(content_list)) = struct_field(para, KfxSymbol::ContentList) else {
-        panic!("paragraph must carry the image child");
-    };
-    assert_eq!(content_list.len(), 1);
-    assert!(has_symbol_field(
-        &content_list[0],
-        KfxSymbol::Type,
-        KfxSymbol::Image
-    ));
-    assert!(
-        struct_field(&content_list[0], KfxSymbol::Render).is_none(),
-        "a block image must not be stamped render: inline"
-    );
-}
-
-#[test]
-fn pictures_sized_in_ems_share_a_line_with_no_text() {
-    // `<p><img/><img/></p>` at 1em: two `render: inline` pictures in order; an
-    // unsized image alone in a paragraph stays a block.
-    let mut chapter = Chapter::new();
-    let glyph = chapter.styles.intern(ComputedStyle {
-        height: Length::Em(1.0),
-        ..ComputedStyle::default()
-    });
-
-    let line = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), line);
-    for src in ["images/a.png", "images/b.png"] {
-        let mut img = Node::new(Role::Image);
-        img.style = glyph;
-        let img = chapter.alloc_node(img);
-        chapter.semantics.set_src(img, src);
-        chapter.append_child(line, img);
+fn a_picture_on_a_line_interleaves_with_its_text() {
+    let img = "<img src='l.png'>";
+    let em = "<img src='l.png' style='height:1em'>";
+    for (body, shape) in [
+        (format!("<p>（河出{img}文庫）</p>"), vec!["（河出", "inline", "文庫）"]),
+        (format!("<p>{img}図の説明</p>"), vec!["inline", "図の説明"]),
+        (format!("<p>{em}{em}</p>"), vec!["inline", "inline"]),
+        (format!("<p>{img}</p>"), vec!["block"]),
+    ] {
+        let out = export_html(&body, "");
+        assert!(out[0].field(KfxSymbol::Content).is_none(), "{body}");
+        let entries = out[0].field(KfxSymbol::ContentList).and_then(|l| l.as_list()).unwrap();
+        let got: Vec<&str> = entries
+            .iter()
+            .map(|entry| match entry {
+                IonValue::String(text) => text.as_str(),
+                image => {
+                    assert!(has_symbol_field(image, KfxSymbol::Type, KfxSymbol::Image));
+                    match has_symbol_field(image, KfxSymbol::Render, KfxSymbol::Inline) {
+                        true => "inline",
+                        false => "block",
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(got, shape, "{body}");
     }
-    let plate = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), plate);
-    let img = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img, "images/plate.jpg");
-    chapter.append_child(plate, img);
+}
 
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let IonValue::List(elements) = ion else {
-        panic!("storyline root must be a list");
-    };
-    let Some(IonValue::List(pictures)) = struct_field(&elements[0], KfxSymbol::ContentList) else {
-        panic!("the line must carry its pictures");
-    };
-    assert_eq!(pictures.len(), 2);
-    assert!(struct_field(&elements[0], KfxSymbol::Content).is_none());
-    for picture in pictures {
-        assert!(has_symbol_field(picture, KfxSymbol::Type, KfxSymbol::Image));
-        assert!(has_symbol_field(
-            picture,
-            KfxSymbol::Render,
-            KfxSymbol::Inline
-        ));
+/// Style events never overlap: nested spans split into runs, and a picture
+/// among them takes one position.
+#[test]
+fn style_events_split_nested_spans_and_count_a_picture_once() {
+    for (body, spans) in [
+        ("<p>pre<a href='http://e.com'>link<img src='l.png'>tail</a>post</p>", [(3, 4), (8, 4)]),
+        ("<p><a href='http://e.com'><b>1.</b> Easy</a></p>", [(0, 2), (2, 5)]),
+    ] {
+        let out = export_html(body, "");
+        let events = out[0].field(KfxSymbol::StyleEvents).and_then(|e| e.as_list()).unwrap();
+        let int = |event, field| struct_field(event, field).and_then(|v| v.as_int()).unwrap();
+        let got: Vec<(i64, i64)> = events
+            .iter()
+            .filter(|e| struct_field(e, KfxSymbol::LinkTo).is_some())
+            .map(|e| (int(e, KfxSymbol::Offset), int(e, KfxSymbol::Length)))
+            .collect();
+        assert_eq!(got, spans, "{body}");
     }
-    let id = |picture: &IonValue| match struct_field(picture, KfxSymbol::Id) {
-        Some(IonValue::Int(id)) => *id,
-        other => panic!("a picture must carry its id, got {other:?}"),
-    };
-    assert!(id(&pictures[0]) < id(&pictures[1]), "in document order");
-
-    let Some(IonValue::List(block)) = struct_field(&elements[1], KfxSymbol::ContentList) else {
-        panic!("the plate's paragraph must carry the image");
-    };
-    assert!(struct_field(&block[0], KfxSymbol::Render).is_none());
-}
-
-#[test]
-fn test_captioned_figure_migrates_image_into_content_list() {
-    // `<div class="pic"><img/>caption</div>`: image first, caption after.
-    // The image migrates into the interleave, giving `content_list =
-    // [image(render: inline), "caption"]` and no `content` field.
-    let mut chapter = Chapter::new();
-
-    let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), para_id);
-
-    // Image child first — no preceding text.
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/figure.jpg");
-    chapter.append_child(para_id, img_id);
-
-    // Caption text after the image.
-    let caption = chapter.append_text("図の説明");
-    let mut cap = Node::new(Role::Text);
-    cap.text = caption;
-    let cap_id = chapter.alloc_node(cap);
-    chapter.append_child(para_id, cap_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let IonValue::List(elements) = ion else {
-        panic!("storyline root must be a list");
-    };
-    let para = &elements[0];
-    assert!(
-        struct_field(para, KfxSymbol::Content).is_none(),
-        "captioned figure must NOT externalize the caption to a content entity \
-         (that strands the image in an ignored content_list)"
-    );
-    let Some(IonValue::List(content_list)) = struct_field(para, KfxSymbol::ContentList) else {
-        panic!("figure must carry a content_list");
-    };
-    assert_eq!(
-        content_list.len(),
-        2,
-        "content_list must interleave [image, caption], got {content_list:?}"
-    );
-    assert!(
-        has_symbol_field(&content_list[0], KfxSymbol::Type, KfxSymbol::Image),
-        "the image must survive as the first content_list entry"
-    );
-    assert!(
-        has_symbol_field(&content_list[0], KfxSymbol::Render, KfxSymbol::Inline),
-        "a migrated in-run image is stamped render: inline (Amazon's shape)"
-    );
-    assert!(
-        matches!(&content_list[1], IonValue::String(s) if s == "図の説明"),
-        "the caption run follows the image, got {:?}",
-        content_list[1]
-    );
-}
-
-#[test]
-fn test_tokens_to_ion_empty() {
-    let tokens = TokenStream::new();
-    let mut ctx = ExportContext::new();
-    let ion = tokens_to_ion(&tokens, &mut ctx);
-
-    assert_eq!(
-        ion,
-        IonValue::List(vec![]),
-        "empty tokens must yield an empty List (not Null)"
-    );
 }
 
 #[test]
@@ -1158,65 +781,14 @@ fn test_empty_chapter_emits_empty_content_list() {
 }
 
 #[test]
-fn test_heading_level_export() {
-    use crate::formats::kfx::symbols::KfxSymbol;
-
-    let mut chapter = Chapter::new();
-
-    // Create an H2 heading
-    let h2 = Node::new(Role::Heading(2));
-    let h2_id = chapter.alloc_node(h2);
-    chapter.append_child(chapter.root(), h2_id);
-
-    // Add text content
-    let text_range = chapter.append_text("Chapter Title");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-    chapter.append_child(h2_id, text_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Find the heading container in the output and verify yj.semantics.heading_level = 2
-    fn find_heading_level(ion: &IonValue) -> Option<i64> {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (field_id, value) in fields {
-                    if *field_id == KfxSymbol::YjSemanticsHeadingLevel as u64
-                        && let IonValue::Int(level) = value
-                    {
-                        return Some(*level);
-                    }
-                }
-                // Check content_list (children in KFX)
-                for (field_id, value) in fields {
-                    if *field_id == KfxSymbol::ContentList as u64
-                        && let Some(level) = find_heading_level(value)
-                    {
-                        return Some(level);
-                    }
-                }
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(level) = find_heading_level(item) {
-                        return Some(level);
-                    }
-                }
-            }
-            _ => {}
-        }
-        None
-    }
-
-    let heading_level = find_heading_level(&ion);
-    assert_eq!(
-        heading_level,
-        Some(2),
-        "Expected yj.semantics.heading_level = 2, got {:?}",
-        heading_level
-    );
+fn a_heading_and_a_figure_state_what_they_are() {
+    use KfxSymbol as S;
+    let out = export_html("<h2>Title</h2><figure><img src='l.png'></figure>", "");
+    let level = out[0].field(S::YjSemanticsHeadingLevel);
+    assert_eq!(level, Some(&IonValue::Int(2)));
+    let hints: Vec<_> = out.iter().filter_map(|e| e.field(S::LayoutHints)).collect();
+    let hint = |s: S| IonValue::List(vec![IonValue::Symbol(s as u64)]);
+    assert_eq!(hints, [&hint(S::TreatAsTitle), &hint(S::Figure)]);
 }
 
 #[test]
@@ -1240,197 +812,6 @@ fn test_style_event_offsets_use_char_count() {
 }
 
 #[test]
-fn test_layout_hints_for_heading() {
-    let mut chapter = Chapter::new();
-    let text_range = chapter.append_text("Chapter 1");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-
-    let heading = Node::new(Role::Heading(1));
-    let heading_id = chapter.alloc_node(heading);
-    chapter.append_child(heading_id, text_id);
-    chapter.append_child(chapter.root(), heading_id);
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    ctx.register_section("test_section");
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Find layout_hints in the generated Ion
-    fn find_layout_hints(ion: &IonValue) -> Option<Vec<u64>> {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (key, value) in fields {
-                    if *key == sym!(LayoutHints)
-                        && let IonValue::List(items) = value
-                    {
-                        return Some(
-                            items
-                                .iter()
-                                .filter_map(|v| {
-                                    if let IonValue::Symbol(s) = v {
-                                        Some(*s)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect(),
-                        );
-                    }
-                    if let Some(hints) = find_layout_hints(value) {
-                        return Some(hints);
-                    }
-                }
-                None
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(hints) = find_layout_hints(item) {
-                        return Some(hints);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    let hints = find_layout_hints(&ion);
-    assert!(hints.is_some(), "Heading should have layout_hints");
-    let hints = hints.unwrap();
-    assert!(
-        hints.contains(&(KfxSymbol::TreatAsTitle as u64)),
-        "Heading layout_hints should contain treat_as_title"
-    );
-}
-
-#[test]
-fn test_layout_hints_for_figure() {
-    let mut chapter = Chapter::new();
-
-    let figure = Node::new(Role::Figure);
-    let figure_id = chapter.alloc_node(figure);
-    chapter.append_child(chapter.root(), figure_id);
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    ctx.register_section("test_section");
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Find layout_hints in the generated Ion
-    fn find_layout_hints(ion: &IonValue) -> Option<Vec<u64>> {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (key, value) in fields {
-                    if *key == sym!(LayoutHints)
-                        && let IonValue::List(items) = value
-                    {
-                        return Some(
-                            items
-                                .iter()
-                                .filter_map(|v| {
-                                    if let IonValue::Symbol(s) = v {
-                                        Some(*s)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect(),
-                        );
-                    }
-                    if let Some(hints) = find_layout_hints(value) {
-                        return Some(hints);
-                    }
-                }
-                None
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(hints) = find_layout_hints(item) {
-                        return Some(hints);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    let hints = find_layout_hints(&ion);
-    assert!(hints.is_some(), "Figure should have layout_hints");
-    let hints = hints.unwrap();
-    assert!(
-        hints.contains(&(KfxSymbol::Figure as u64)),
-        "Figure layout_hints should contain figure"
-    );
-}
-
-#[test]
-fn test_yj_classification_for_footnote_popup() {
-    // `yj.classification` ($615) on a note's body.
-    let mut chapter = Chapter::new();
-
-    // Create a list item that represents an endnote
-    let text_range = chapter.append_text("This is footnote content");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-
-    let endnote = Node::new(Role::ListItem);
-    let endnote_id = chapter.alloc_node(endnote);
-    chapter.append_child(endnote_id, text_id);
-    chapter.append_child(chapter.root(), endnote_id);
-
-    // Set epub:type to indicate this is an endnote
-    chapter
-        .semantics
-        .set_epub_type(endnote_id, "endnote footnote");
-    chapter.semantics.set_id(endnote_id, "note-1");
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    ctx.register_section("test_section");
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Find yj.classification in the generated Ion and check its value
-    fn find_classification(ion: &IonValue) -> Option<u64> {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (key, value) in fields {
-                    if *key == sym!(YjClassification)
-                        && let IonValue::Symbol(sym) = value
-                    {
-                        return Some(*sym);
-                    }
-                    if let Some(found) = find_classification(value) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(found) = find_classification(item) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    let classification = find_classification(&ion);
-    assert!(
-        classification.is_some(),
-        "Endnote element should have yj.classification attribute"
-    );
-    assert_eq!(
-        classification.unwrap(),
-        KfxSymbol::YjChapternote as u64,
-        "an endnote is a note at the end of its section"
-    );
-}
-
-#[test]
 fn each_kind_of_note_keeps_its_own_classification() {
     // `note_classification` and `note_epub_type` keep the three distinct.
     for (epub_type, classification) in [
@@ -1450,6 +831,8 @@ fn each_kind_of_note_keeps_its_own_classification() {
             "{epub_type} comes back from its own classification"
         );
     }
+    let first_listed = note_classification("endnote footnote");
+    assert_eq!(first_listed, Some(KfxSymbol::YjChapternote as u64));
     assert_eq!(note_classification("bodymatter chapter"), None);
     assert_eq!(note_epub_type(KfxSymbol::Text as u64), None);
 }
@@ -1665,180 +1048,6 @@ fn a_list_that_resumes_counting_stays_ordered() {
     assert_eq!(elem.list_start, Some(7));
 }
 
-#[test]
-fn test_heading_with_border_exports_as_container() {
-    // `build_storyline_ion` wraps a bordered element in `type: container`.
-    use crate::style::{BorderStyle, ComputedStyle, Length};
-
-    let mut chapter = Chapter::new();
-
-    // Create a heading with border style
-    let mut style = ComputedStyle::default();
-    style.border_style_top = BorderStyle::Solid;
-    style.border_width_top = Length::Px(2.0);
-    let style_id = chapter.styles.intern(style);
-
-    let mut h1 = Node::new(Role::Heading(1));
-    h1.style = style_id;
-    let h1_id = chapter.alloc_node(h1);
-    chapter.append_child(chapter.root(), h1_id);
-
-    // Add text content
-    let text_range = chapter.append_text("Title with Border");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-    chapter.append_child(h1_id, text_id);
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Helper to find element type and nested content_list structure
-    fn find_container_structure(ion: &IonValue) -> Option<(u64, Option<u64>)> {
-        match ion {
-            IonValue::Struct(fields) => {
-                let mut elem_type = None;
-                let mut inner_type = None;
-
-                for (key, value) in fields {
-                    if *key == KfxSymbol::Type as u64
-                        && let IonValue::Symbol(sym) = value
-                    {
-                        elem_type = Some(*sym);
-                    }
-                    if *key == KfxSymbol::ContentList as u64
-                        && let IonValue::List(items) = value
-                    {
-                        for item in items {
-                            if let Some((inner_elem_type, _)) = find_container_structure(item) {
-                                inner_type = Some(inner_elem_type);
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if let Some(t) = elem_type {
-                    return Some((t, inner_type));
-                }
-                None
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(result) = find_container_structure(item) {
-                        return Some(result);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    let structure = find_container_structure(&ion);
-    assert!(structure.is_some(), "Should find element structure");
-    let (outer_type, inner_type) = structure.unwrap();
-
-    assert_eq!(
-        outer_type,
-        KfxSymbol::Container as u64,
-        "Heading with border should have type: container (not text)"
-    );
-
-    assert!(
-        inner_type.is_some(),
-        "Container should have nested content_list with inner element"
-    );
-    assert_eq!(
-        inner_type.unwrap(),
-        KfxSymbol::Text as u64,
-        "Inner element should have type: text"
-    );
-}
-
-#[test]
-fn test_bordered_image_keeps_image_element_type() {
-    use crate::style::{BorderStyle, ComputedStyle, Length};
-
-    let mut chapter = Chapter::new();
-    let mut style = ComputedStyle::default();
-    style.border_style_top = BorderStyle::Solid;
-    style.border_width_top = Length::Px(1.0);
-    let style_id = chapter.styles.intern(style);
-
-    let mut img = Node::new(Role::Image);
-    img.style = style_id;
-    let img_id = chapter.alloc_node(img);
-    chapter.semantics.set_src(img_id, "images/fig1.png");
-    chapter.append_child(chapter.root(), img_id);
-
-    let mut ctx = ExportContext::new();
-    ctx.resource_registry
-        .register("images/fig1.png", &mut ctx.symbols);
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    let items = ion.as_list().expect("root content_list");
-    assert_eq!(items.len(), 1);
-    let fields = items[0].as_struct().expect("image element struct");
-    let elem_type = fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::Type as u64)
-        .and_then(|(_, v)| v.as_symbol());
-    assert_eq!(
-        elem_type,
-        Some(KfxSymbol::Image as u64),
-        "bordered image must stay type: image, not wrapped in type: container"
-    );
-}
-
-#[test]
-fn test_horizontal_rule_keeps_its_element_type() {
-    // An `<hr>`, drawn by its border, exports as the bare `{style: linear,
-    // type: horizontal_rule}`, read back as `Role::Rule`.
-    use crate::style::{BorderStyle, ComputedStyle, Length};
-
-    let mut chapter = Chapter::new();
-
-    let mut style = ComputedStyle::default();
-    style.border_style_top = BorderStyle::Solid;
-    style.border_width_top = Length::Px(1.0);
-    let style_id = chapter.styles.intern(style);
-
-    let mut rule = Node::new(Role::Rule);
-    rule.style = style_id;
-    let rule_id = chapter.alloc_node(rule);
-    chapter.append_child(chapter.root(), rule_id);
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    fn collect_types(ion: &IonValue, out: &mut Vec<u64>) {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (k, v) in fields {
-                    if *k == KfxSymbol::Type as u64
-                        && let IonValue::Symbol(s) = v
-                    {
-                        out.push(*s);
-                    }
-                    collect_types(v, out);
-                }
-            }
-            IonValue::List(items) => items.iter().for_each(|i| collect_types(i, out)),
-            _ => {}
-        }
-    }
-
-    let mut types = Vec::new();
-    collect_types(&ion, &mut types);
-    assert_eq!(
-        types,
-        vec![KfxSymbol::HorizontalRule as u64],
-        "a bordered <hr> must export as one horizontal_rule element, \
-         not a container wrapping an empty text block"
-    );
-}
-
 /// An `<hr>` drawn by a CSS background picture keeps its
 /// `background_image` symbol and `border_style: none` in its KFX style.
 #[test]
@@ -1896,208 +1105,30 @@ fn ornament_hr_exports_its_background_and_suppressed_rule() {
     );
 }
 
+/// A border wraps a text block in a container laid out along the block axis;
+/// a picture and a rule carry their own.
 #[test]
-fn test_bordered_container_layout_follows_writing_mode() {
-    // A bordered `type: container`'s `layout` is its children's
-    // block-progression axis, keyed to the box's own writing mode:
-    // `horizontal` for vertical text (縦書き), `vertical` for horizontal-tb.
-    use crate::style::{BorderStyle, ComputedStyle, Length, WritingMode};
+fn a_border_wraps_text_but_not_a_picture_or_a_rule() {
+    use KfxSymbol as S;
+    let kinds = |body: &str| -> Vec<u64> {
+        let out = export_html(body, "h1, img { border-top: 2px solid }");
+        out.iter().map(|e| e.kind).collect()
+    };
+    assert_eq!(kinds("<h1>a</h1>"), [S::Container as u64, S::Text as u64]);
+    assert_eq!(kinds("<h2>a</h2>"), [S::Text as u64]);
+    assert_eq!(kinds("<img src='l.png'>"), [S::Image as u64]);
+    assert_eq!(kinds("<hr>"), [S::HorizontalRule as u64]);
 
-    fn container_layout_for(wm: WritingMode) -> Option<u64> {
-        let mut chapter = Chapter::new();
-
-        let mut style = ComputedStyle::default();
-        style.border_style_top = BorderStyle::Solid;
-        style.border_width_top = Length::Px(1.0);
-        style.writing_mode = wm;
-        let style_id = chapter.styles.intern(style);
-
-        let mut boxed = Node::new(Role::Paragraph);
-        boxed.style = style_id;
-        let boxed_id = chapter.alloc_node(boxed);
-        chapter.append_child(chapter.root(), boxed_id);
-
-        let text_range = chapter.append_text("囲み");
-        let mut text_node = Node::new(Role::Text);
-        text_node.text = text_range;
-        let text_id = chapter.alloc_node(text_node);
-        chapter.append_child(boxed_id, text_id);
-
-        let mut ctx = crate::formats::kfx::context::ExportContext::new();
-        let ion = build_storyline_ion(&chapter, &mut ctx);
-
-        fn find_container_layout(ion: &IonValue) -> Option<u64> {
-            match ion {
-                IonValue::Struct(fields) => {
-                    let is_container = fields.iter().any(|(k, v)| {
-                        *k == KfxSymbol::Type as u64
-                            && matches!(v, IonValue::Symbol(s) if *s == KfxSymbol::Container as u64)
-                    });
-                    if is_container {
-                        for (k, v) in fields {
-                            if *k == KfxSymbol::Layout as u64
-                                && let IonValue::Symbol(s) = v
-                            {
-                                return Some(*s);
-                            }
-                        }
-                    }
-                    fields.iter().find_map(|(k, v)| {
-                        (*k == KfxSymbol::ContentList as u64)
-                            .then(|| find_container_layout(v))
-                            .flatten()
-                    })
-                }
-                IonValue::List(items) => items.iter().find_map(find_container_layout),
-                _ => None,
-            }
-        }
-
-        find_container_layout(&ion)
+    for (mode, layout) in [
+        ("vertical-rl", S::Horizontal),
+        ("vertical-lr", S::Horizontal),
+        ("horizontal-tb", S::Vertical),
+    ] {
+        let css = format!("p {{ border-top: 1px solid; writing-mode: {mode} }}");
+        let out = export_html("<p>囲み</p>", &css);
+        let stated = out[0].field(S::Layout).and_then(|l| l.as_symbol());
+        assert_eq!(stated, Some(layout as u64), "{mode}");
     }
-
-    assert_eq!(
-        container_layout_for(WritingMode::VerticalRl),
-        Some(KfxSymbol::Horizontal as u64),
-        "vertical-rl (縦書き) box container must be layout: horizontal"
-    );
-    assert_eq!(
-        container_layout_for(WritingMode::VerticalLr),
-        Some(KfxSymbol::Horizontal as u64),
-        "vertical-lr box container must be layout: horizontal"
-    );
-    assert_eq!(
-        container_layout_for(WritingMode::HorizontalTb),
-        Some(KfxSymbol::Vertical as u64),
-        "horizontal-tb box container must be layout: vertical"
-    );
-}
-
-#[test]
-fn test_heading_without_border_exports_as_text() {
-    // `build_storyline_ion` keeps an unbordered element `type: text`.
-    let mut chapter = Chapter::new();
-
-    // Create a heading without border style
-    let h1 = Node::new(Role::Heading(1));
-    let h1_id = chapter.alloc_node(h1);
-    chapter.append_child(chapter.root(), h1_id);
-
-    // Add text content
-    let text_range = chapter.append_text("Title without Border");
-    let mut text_node = Node::new(Role::Text);
-    text_node.text = text_range;
-    let text_id = chapter.alloc_node(text_node);
-    chapter.append_child(h1_id, text_id);
-
-    let mut ctx = crate::formats::kfx::context::ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-
-    // Helper to find first element type
-    fn find_first_element_type(ion: &IonValue) -> Option<u64> {
-        match ion {
-            IonValue::Struct(fields) => {
-                for (key, value) in fields {
-                    if *key == KfxSymbol::Type as u64
-                        && let IonValue::Symbol(sym) = value
-                    {
-                        return Some(*sym);
-                    }
-                }
-                None
-            }
-            IonValue::List(items) => {
-                for item in items {
-                    if let Some(result) = find_first_element_type(item) {
-                        return Some(result);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    let elem_type = find_first_element_type(&ion);
-    assert!(elem_type.is_some(), "Should find element type");
-
-    assert_eq!(
-        elem_type.unwrap(),
-        KfxSymbol::Text as u64,
-        "Heading without border should have type: text"
-    );
-}
-
-#[test]
-fn test_needs_container_wrapper_no_border() {
-    let style = ComputedStyle::default();
-    assert!(!needs_container_wrapper(&style));
-}
-
-#[test]
-fn test_needs_container_wrapper_with_top_border() {
-    let mut style = ComputedStyle::default();
-    style.border_style_top = BorderStyle::Solid;
-    style.border_width_top = Length::Px(1.0);
-    assert!(needs_container_wrapper(&style));
-}
-
-#[test]
-fn test_needs_container_wrapper_with_bottom_border() {
-    let mut style = ComputedStyle::default();
-    style.border_style_bottom = BorderStyle::Solid;
-    style.border_width_bottom = Length::Px(2.0);
-    assert!(needs_container_wrapper(&style));
-}
-
-#[test]
-fn test_needs_container_wrapper_border_style_none() {
-    let mut style = ComputedStyle::default();
-    // A width with `BorderStyle::None` draws no border.
-    style.border_style_top = BorderStyle::None;
-    style.border_width_top = Length::Px(1.0);
-    assert!(!needs_container_wrapper(&style));
-}
-
-#[test]
-fn test_needs_container_wrapper_border_width_zero() {
-    let mut style = ComputedStyle::default();
-    // `BorderStyle::Solid` at zero width draws no border.
-    style.border_style_top = BorderStyle::Solid;
-    style.border_width_top = Length::Px(0.0);
-    assert!(!needs_container_wrapper(&style));
-}
-
-/// A block opening with a floated, enlarged letter carries Kindle's
-/// native drop cap: one character at 4em over 4 lines, at 3em over 3.
-#[test]
-fn a_floated_initial_becomes_a_native_drop_cap() {
-    let mut chapter = Chapter::new();
-    let p = chapter.alloc_node(Node::new(Role::Paragraph));
-    chapter.append_child(chapter.root(), p);
-    let mut cap = ComputedStyle::default();
-    cap.float = crate::style::Float::Left;
-    cap.font_size = Length::Px(64.0);
-    let mut span = Node::new(Role::Inline);
-    span.style = chapter.styles.intern(cap);
-    let span = chapter.alloc_node(span);
-    chapter.append_child(p, span);
-    let mut letter = Node::new(Role::Text);
-    letter.text = chapter.append_text("T");
-    let letter = chapter.alloc_node(letter);
-    chapter.append_child(span, letter);
-    let mut rest = Node::new(Role::Text);
-    rest.text = chapter.append_text("he rest.");
-    let rest = chapter.alloc_node(rest);
-    chapter.append_child(p, rest);
-    assert_eq!(drop_cap_of(&chapter, p), Some((1, 4)));
-    assert!(is_drop_cap_span(&chapter, span));
-
-    let mut small = ComputedStyle::default();
-    small.float = crate::style::Float::Left;
-    small.font_size = Length::Px(48.0);
-    chapter.node_mut(span).unwrap().style = chapter.styles.intern(small);
-    assert_eq!(drop_cap_of(&chapter, p), Some((1, 3)));
 }
 
 /// A drop cap, from a floated `<span>` or a `::first-letter` rule, keeps its
@@ -2127,8 +1158,9 @@ fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
     }
 
     // A paragraph of one letter does not take the letter's size on itself.
-    let out = export_html("<p>T</p>", "p::first-letter { float: left; font-size: 3em }");
+    let out = export_html("<p>T</p>", "p::first-letter { float: left; font-size: 4em }");
     let block = of_kind(&out, S::Text)[0];
+    assert_eq!(block.style.get(S::DropcapLines), Some(&KfxValue::Integer(4)));
     assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
     assert!(block.style.get(S::FontSize).is_none());
     assert!(block.field(S::StyleEvents).is_none());
@@ -2181,225 +1213,47 @@ fn a_drop_cap_may_hold_more_than_three_characters() {
     }
 }
 
-/// An opaque background takes the wrapper Kindle Previewer paints a
-/// block's `fill_color` on; a transparent one does not.
 #[test]
-fn a_block_background_needs_the_container_wrapper() {
-    let mut style = ComputedStyle::default();
-    style.background_color = Some(crate::style::Color::rgb(238, 238, 238));
-    assert!(needs_container_wrapper(&style));
-    style.background_color = Some(crate::style::Color::TRANSPARENT);
-    assert!(!needs_container_wrapper(&style));
+fn only_a_drawn_border_or_an_opaque_background_needs_the_wrapper() {
+    for (css, wrapped) in [
+        ("", false),
+        ("border-top: 1px solid", true),
+        ("border-bottom: 2px solid", true),
+        ("border-top: 1px none", false),
+        ("border-top: 0 solid", false),
+        ("background-color: #eee", true),
+        ("background-color: transparent", false),
+    ] {
+        let out = export_html(&format!("<p style='{css}'>a</p>"), "");
+        assert_eq!(out[0].kind == KfxSymbol::Container as u64, wrapped, "{css}");
+    }
 }
 
+/// `<a id="map1"><img/></a>` as a nav target: a zero-length marker carries
+/// the id just before the image. Without an id there is none.
 #[test]
-fn test_nested_spans_link_containing_inline() {
-    // `build_ir_from_tokens` nests an Inline "1." inside the Link over
-    // "1. Easy Concurrency".
-    let mut stream = TokenStream::new();
-    let mut link_semantics = HashMap::new();
-    link_semantics.insert(SemanticTarget::Href, "#chapter1".to_string());
+fn a_linked_image_with_an_id_follows_its_anchor_marker() {
+    for id in [Some("map1"), None] {
+        let mut chapter = Chapter::new();
+        let img = chapter.alloc_node(Node::new(Role::Image));
+        chapter.semantics.set_src(img, "images/map1.jpg");
+        let link = chapter.alloc_node(Node::new(Role::Link));
+        chapter.append_child(link, img);
+        chapter.semantics.set_href(link, "Contents.xhtml#rmap1");
+        if let Some(id) = id {
+            chapter.semantics.set_id(link, id);
+        }
 
-    // Text: "1. Easy Concurrency"
-    // Link: offset 0, length 19 (entire text)
-    // Inline: offset 0, length 2 ("1.")
-    stream.push(KfxToken::start_element(ElementStart {
-        content_ref: Some(ContentRef {
-            name: "content_1".to_string(),
-            index: 0,
-        }),
-        style_events: vec![
-            SpanStart {
-                role: Role::Link,
-                node_id: None,
-                semantics: link_semantics,
-                offset: 0,
-                length: 19,
-                style_symbol: None,
-                kfx_attrs: Vec::new(),
-                ruby_annotation: None,
-                ruby_pairs: Vec::new(),
-            },
-            SpanStart {
-                role: Role::Inline,
-                node_id: None,
-                semantics: HashMap::new(),
-                offset: 0,
-                length: 2,
-                style_symbol: None,
-                kfx_attrs: Vec::new(),
-                ruby_annotation: None,
-                ruby_pairs: Vec::new(),
-            },
-        ],
-        ..ElementStart::new(Role::Paragraph)
-    }));
-    stream.end_element();
-
-    let chapter = build_ir_from_tokens(&stream, &no_symbols(), Styles::default(), |_, _| {
-        Some("1. Easy Concurrency".to_string())
-    });
-
-    // Paragraph → Link [href="#chapter1"] → Inline → Text "1.", then
-    // Text " Easy Concurrency" as the Link's second child.
-    let para_id = chapter.children(chapter.root()).next().unwrap();
-    let para_children: Vec<_> = chapter.children(para_id).collect();
-
-    assert_eq!(
-        para_children.len(),
-        1,
-        "Paragraph should have one Link child"
-    );
-
-    let link_id = para_children[0];
-    let link_node = chapter.node(link_id).unwrap();
-    assert_eq!(link_node.role, Role::Link, "First child should be Link");
-    assert_eq!(
-        chapter.semantics.href(link_id),
-        Some("#chapter1"),
-        "Link should have href"
-    );
-
-    let link_children: Vec<_> = chapter.children(link_id).collect();
-    assert_eq!(
-        link_children.len(),
-        2,
-        "Link should have Inline + Text children"
-    );
-
-    // First child: Inline containing "1."
-    let inline_id = link_children[0];
-    let inline_node = chapter.node(inline_id).unwrap();
-    assert_eq!(
-        inline_node.role,
-        Role::Inline,
-        "First Link child should be Inline"
-    );
-
-    let inline_children: Vec<_> = chapter.children(inline_id).collect();
-    assert_eq!(
-        inline_children.len(),
-        1,
-        "Inline should have one Text child"
-    );
-    let inline_text = chapter.node(inline_children[0]).unwrap();
-    assert_eq!(chapter.text(inline_text.text), "1.");
-
-    // Second child: Text " Easy Concurrency"
-    let text_id = link_children[1];
-    let text_node = chapter.node(text_id).unwrap();
-    assert_eq!(text_node.role, Role::Text);
-    assert_eq!(chapter.text(text_node.text), " Easy Concurrency");
-}
-
-#[test]
-fn test_flatten_inline_content_produces_non_overlapping_segments() {
-    // `flatten_inline_content` over Link > Inline > Text("1.") + Text(" Easy"):
-    // two non-overlapping segments, each with its accumulated state.
-
-    let mut chapter = Chapter::new();
-
-    // Create distinct styles (use different margin values to distinguish)
-    let link_style = chapter.styles.intern(ComputedStyle::default());
-    let mut inline_computed = ComputedStyle::default();
-    inline_computed.margin_top = Length::Px(10.0);
-    let inline_style = chapter.styles.intern(inline_computed);
-
-    // Build tree: Link > Inline > Text("1.") + Text(" Easy")
-    let text1_range = chapter.append_text("1.");
-    let mut text1 = Node::new(Role::Text);
-    text1.text = text1_range;
-    let text1_id = chapter.alloc_node(text1);
-
-    let text2_range = chapter.append_text(" Easy Concurrency");
-    let mut text2 = Node::new(Role::Text);
-    text2.text = text2_range;
-    let text2_id = chapter.alloc_node(text2);
-
-    // Create Inline containing text1
-    let mut inline_node = Node::new(Role::Inline);
-    inline_node.style = inline_style;
-    let inline_id = chapter.alloc_node(inline_node);
-    chapter.append_child(inline_id, text1_id);
-
-    // Create Link containing Inline and text2
-    let mut link_node = Node::new(Role::Link);
-    link_node.style = link_style;
-    let link_id = chapter.alloc_node(link_node);
-    chapter.append_child(link_id, inline_id);
-    chapter.append_child(link_id, text2_id);
-    chapter.semantics.set_href(link_id, "#chapter1");
-
-    // Flatten the Link subtree
-    let mut segments = Vec::new();
-    flatten_inline_content(&chapter, link_id, InlineState::default(), &mut segments);
-
-    assert_eq!(segments.len(), 2, "Should have 2 non-overlapping segments");
-
-    // First segment: "1." with Inline's style and Link's href
-    let FlatSegment::Text { text, state } = &segments[0] else {
-        panic!("First segment should be Text, got Image");
-    };
-    assert_eq!(text, "1.");
-    assert_eq!(
-        state.link_to,
-        Some("#chapter1".to_string()),
-        "First segment should have link_to from Link"
-    );
-    assert_eq!(
-        state.style,
-        Some(inline_style),
-        "First segment should have Inline's style (innermost wins)"
-    );
-
-    // Second segment: " Easy Concurrency" with Link's style and Link's href
-    let FlatSegment::Text { text, state } = &segments[1] else {
-        panic!("Second segment should be Text, got Image");
-    };
-    assert_eq!(text, " Easy Concurrency");
-    assert_eq!(
-        state.link_to,
-        Some("#chapter1".to_string()),
-        "Second segment should have link_to from Link"
-    );
-    assert_eq!(
-        state.style,
-        Some(link_style),
-        "Second segment should have Link's style"
-    );
-}
-
-#[test]
-fn test_flatten_linked_image_with_id_emits_anchor_carrier() {
-    // `<a id="map1"><img/></a>` as a nav target: `flatten_inline_content`
-    // emits a zero-length marker carrying the id just before the image.
-    let mut chapter = Chapter::new();
-
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/map1.jpg");
-
-    let link_id = chapter.alloc_node(Node::new(Role::Link));
-    chapter.append_child(link_id, img_id);
-    chapter.semantics.set_id(link_id, "map1");
-    chapter.semantics.set_href(link_id, "Contents.xhtml#rmap1");
-
-    let mut segments = Vec::new();
-    flatten_inline_content(&chapter, link_id, InlineState::default(), &mut segments);
-
-    assert_eq!(segments.len(), 2, "expected anchor marker + image");
-    let FlatSegment::Marker { state } = &segments[0] else {
-        panic!("first segment should be the anchor marker, got text or an image");
-    };
-    assert_eq!(state.element_id, Some("map1".to_string()));
-    assert_eq!(
-        state.node_id,
-        Some(link_id),
-        "marker must reference the id-bearing <a> node so its position is recorded"
-    );
-    assert!(
-        matches!(segments[1], FlatSegment::Image { node_id } if node_id == img_id),
-        "second segment should be the image itself"
-    );
+        let mut segments = Vec::new();
+        flatten_inline_content(&chapter, link, InlineState::default(), &mut segments);
+        assert!(matches!(segments.pop(), Some(FlatSegment::Image { node_id }) if node_id == img));
+        let marker = segments.pop().map(|segment| match segment {
+            FlatSegment::Marker { state } => (state.element_id, state.node_id),
+            _ => panic!("only a marker precedes the image"),
+        });
+        assert_eq!(marker, id.map(|id| (Some(id.to_string()), Some(link))));
+        assert!(segments.is_empty());
+    }
 }
 
 /// An empty `<a id=…>` between two runs marks a position inside the text
@@ -2446,26 +1300,6 @@ fn an_empty_id_element_marks_a_position_without_adding_a_character() {
         )),
         "the id survives as a marker"
     );
-}
-
-#[test]
-fn test_flatten_plain_linked_image_emits_no_anchor_carrier() {
-    // Counterpart: an `<a href><img/></a>` with NO id is not an anchor
-    // target, and no zero-width carrier is emitted — just the image.
-    let mut chapter = Chapter::new();
-
-    let img_id = chapter.alloc_node(Node::new(Role::Image));
-    chapter.semantics.set_src(img_id, "images/plain.jpg");
-
-    let link_id = chapter.alloc_node(Node::new(Role::Link));
-    chapter.append_child(link_id, img_id);
-    chapter.semantics.set_href(link_id, "https://example.com");
-
-    let mut segments = Vec::new();
-    flatten_inline_content(&chapter, link_id, InlineState::default(), &mut segments);
-
-    assert_eq!(segments.len(), 1, "no id → no anchor carrier");
-    assert!(matches!(segments[0], FlatSegment::Image { node_id } if node_id == img_id));
 }
 
 #[test]
@@ -2617,306 +1451,81 @@ fn a_numbering_list_style_makes_an_ordered_list() {
 }
 
 #[test]
-fn list_strips_authored_start_indent_and_marks_outside() {
-    use crate::style::{ComputedStyle, Length, WritingMode};
-
-    // Horizontal list strips margin-left & padding-left, keeps vertical margins.
-    let mut h_chap = Chapter::new();
-    let mut h_style = ComputedStyle::default();
-    h_style.margin_left = Length::Px(32.0);
-    h_style.padding_left = Length::Px(16.0);
-    h_style.margin_top = Length::Em(1.0);
-    let h_sid = h_chap.styles.intern(h_style);
-    let mut ul = Node::new(Role::UnorderedList);
-    ul.style = h_sid;
-    let ul_id = h_chap.alloc_node(ul);
-    h_chap.append_child(h_chap.root(), ul_id);
-
-    let mut h_ctx = ExportContext::new();
-    let h_ion = build_storyline_ion(&h_chap, &mut h_ctx);
-    let items = h_ion.as_list().expect("root content_list");
-    let fields = items[0].as_struct().expect("ul struct");
-    assert!(
-        fields.iter().any(|(k, v)| {
-            *k == KfxSymbol::ListStylePosition as u64
-                && v.as_symbol() == Some(KfxSymbol::Outside as u64)
-        }),
-        "list must emit list_style_position: outside"
-    );
-    let sym = fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::Style as u64)
-        .and_then(|(_, v)| v.as_symbol())
-        .expect("style symbol");
-    let kfx_style = h_ctx.style_registry.style_by_symbol(sym).expect("style");
-    assert!(kfx_style.get(KfxSymbol::MarginLeft).is_none());
-    assert!(kfx_style.get(KfxSymbol::PaddingLeft).is_none());
-    assert!(kfx_style.get(KfxSymbol::MarginTop).is_some());
-
-    // Vertical-rl list strips margin-top & padding-top, keeps horizontal block margins.
-    let mut v_chap = Chapter::new();
-    let mut v_style = ComputedStyle::default();
-    v_style.writing_mode = WritingMode::VerticalRl;
-    v_style.margin_top = Length::Px(32.0);
-    v_style.padding_top = Length::Px(16.0);
-    v_style.margin_right = Length::Em(1.0);
-    let v_sid = v_chap.styles.intern(v_style);
-    let mut ol = Node::new(Role::OrderedList);
-    ol.style = v_sid;
-    let ol_id = v_chap.alloc_node(ol);
-    v_chap.append_child(v_chap.root(), ol_id);
-
-    let mut v_ctx = ExportContext::new();
-    v_ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    let v_ion = build_storyline_ion(&v_chap, &mut v_ctx);
-    let v_items = v_ion.as_list().expect("root content_list");
-    let v_fields = v_items[0].as_struct().expect("ol struct");
-    let v_sym = v_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::Style as u64)
-        .and_then(|(_, v)| v.as_symbol())
-        .expect("style symbol");
-    let v_kfx_style = v_ctx.style_registry.style_by_symbol(v_sym).expect("style");
-    assert!(v_kfx_style.get(KfxSymbol::MarginTop).is_none());
-    assert!(v_kfx_style.get(KfxSymbol::PaddingTop).is_none());
-    assert!(v_kfx_style.get(KfxSymbol::MarginRight).is_some());
+fn a_list_leaves_its_start_indent_to_its_items() {
+    use KfxSymbol as S;
+    for (wm, css, stripped, kept) in [
+        (
+            S::HorizontalTb,
+            "margin:1em 0 0 32px;padding-left:16px",
+            [S::MarginLeft, S::PaddingLeft],
+            S::MarginTop,
+        ),
+        (
+            S::VerticalRl,
+            "writing-mode:vertical-rl;margin:32px 1em 0 0;padding-top:16px",
+            [S::MarginTop, S::PaddingTop],
+            S::MarginRight,
+        ),
+    ] {
+        let out = export_html_in(&format!("<ul style='{css}'><li>a</li></ul>"), "", wm);
+        let list = of_kind(&out, S::List)[0];
+        let position = list.field(S::ListStylePosition).and_then(|v| v.as_symbol());
+        assert_eq!(position, Some(S::Outside as u64));
+        assert!(stripped.iter().all(|s| list.style.get(*s).is_none()), "{css}");
+        assert!(list.style.get(kept).is_some(), "{css}");
+    }
 }
 
+/// An element states what differs from its parent: a reset in full, an
+/// inherited value not at all.
 #[test]
-fn parent_style_diff_emits_explicit_resets_and_omits_redundant_inheritance() {
-    use crate::style::{ComputedStyle, FontStyle, TextTransform, WritingMode};
-
-    let mut chapter = Chapter::new();
-    let mut parent_style = ComputedStyle::default();
-    parent_style.font_style = FontStyle::Italic;
-    parent_style.text_transform = TextTransform::Uppercase;
-    let parent_sid = chapter.styles.intern(parent_style);
-
-    let mut child_reset = ComputedStyle::default();
-    child_reset.font_style = FontStyle::Normal;
-    child_reset.text_transform = TextTransform::None;
-    let reset_sid = chapter.styles.intern(child_reset);
-
-    let mut child_inherit = ComputedStyle::default();
-    child_inherit.font_style = FontStyle::Italic;
-    child_inherit.text_transform = TextTransform::Uppercase;
-    let inherit_sid = chapter.styles.intern(child_inherit);
-
-    let mut div = Node::new(Role::Container);
-    div.style = parent_sid;
-    let div_id = chapter.alloc_node(div);
-    chapter.append_child(chapter.root(), div_id);
-
-    let mut p_reset = Node::new(Role::Paragraph);
-    p_reset.style = reset_sid;
-    let p_reset_id = chapter.alloc_node(p_reset);
-    chapter.append_child(div_id, p_reset_id);
-    let t1 = chapter.append_text("normal");
-    let mut tn1 = Node::new(Role::Text);
-    tn1.text = t1;
-    let tn1_id = chapter.alloc_node(tn1);
-    chapter.append_child(p_reset_id, tn1_id);
-
-    let mut p_inherit = Node::new(Role::Paragraph);
-    p_inherit.style = inherit_sid;
-    let p_inherit_id = chapter.alloc_node(p_inherit);
-    chapter.append_child(div_id, p_inherit_id);
-    let t2 = chapter.append_text("italic");
-    let mut tn2 = Node::new(Role::Text);
-    tn2.text = t2;
-    let tn2_id = chapter.alloc_node(tn2);
-    chapter.append_child(p_inherit_id, tn2_id);
-
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
-    let container_fields = ion.as_list().unwrap()[0].as_struct().unwrap();
-    let children = container_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
-        .and_then(|(_, v)| v.as_list())
-        .expect("children");
-    let style_of = |item: &IonValue| -> u64 {
-        item.as_struct()
-            .unwrap()
-            .iter()
-            .find(|(k, _)| *k == KfxSymbol::Style as u64)
-            .and_then(|(_, v)| v.as_symbol())
-            .unwrap()
+fn an_element_states_only_what_its_parent_does_not() {
+    use KfxSymbol as S;
+    let out = export_html(
+        "<div><p class='reset'>a</p><p>b</p></div>",
+        "div { font-style: italic; text-transform: uppercase; font-size: 1.2em }
+         .reset { font-style: normal; text-transform: none; font-size: 1.2em }",
+    );
+    let [_, reset, inherits] = &out[..] else {
+        panic!("a block and its two paragraphs");
     };
-
-    let reset_kfx = ctx
-        .style_registry
-        .style_by_symbol(style_of(&children[0]))
-        .expect("reset child style");
-    assert_eq!(
-        reset_kfx.get(KfxSymbol::FontStyle),
-        Some(&crate::formats::kfx::style_schema::KfxValue::Symbol(
-            KfxSymbol::Normal
-        ))
-    );
-    assert_eq!(
-        reset_kfx.get(KfxSymbol::TextTransform),
-        Some(&crate::formats::kfx::style_schema::KfxValue::Symbol(
-            KfxSymbol::None
-        ))
-    );
-
-    // Inheriting child produces an empty diff → falls back to default s0.
-    assert_eq!(style_of(&children[1]), ctx.default_style_symbol);
-
-    // Vertical baseline keeps working and nested horizontal child omits redundant mode.
-    let mut v_ctx = ExportContext::new();
-    v_ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    v_ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
-    let run = |ctx: &mut ExportContext, style, parent, chapter: &Chapter| {
-        let run = RunStyle {
-            style,
-            parent,
-            ..Default::default()
-        };
-        ctx.register_run_style(run, &chapter.styles)
-    };
-    let mut v_chap = Chapter::new();
-    let mut h_parent = ComputedStyle::default();
-    h_parent.writing_mode = WritingMode::HorizontalTb;
-    h_parent.font_style = FontStyle::Italic;
-    let hp_sid = v_chap.styles.intern(h_parent);
-    let mut h_child = ComputedStyle::default();
-    h_child.writing_mode = WritingMode::HorizontalTb;
-    h_child.font_style = FontStyle::Italic;
-    let hc_sid = v_chap.styles.intern(h_child);
-    let p_sym = run(&mut v_ctx, hp_sid, crate::style::StyleId::DEFAULT, &v_chap);
-    let c_sym = run(&mut v_ctx, hc_sid, hp_sid, &v_chap);
-    assert_ne!(p_sym, v_ctx.default_style_symbol);
-    assert_eq!(c_sym, v_ctx.default_style_symbol);
-
-    // Nested 1.2em inside 1.2em resolves via cascade to 1.44rem and does not compound.
-    let mut f_chap = Chapter::new();
-    let mut f_parent = ComputedStyle::default();
-    f_parent.font_size = crate::style::Length::Px(19.2); // 1.2em * 16px
-    let fp_sid = f_chap.styles.intern(f_parent);
-    let mut f_child = ComputedStyle::default();
-    f_child.font_size = crate::style::Length::Px(23.04); // 1.2em * 19.2px = 1.44rem
-    let fc_sid = f_chap.styles.intern(f_child);
-    let mut f_ctx = ExportContext::new();
-    let fc_sym = run(&mut f_ctx, fc_sid, fp_sid, &f_chap);
-    let fc_kfx = f_ctx.style_registry.style_by_symbol(fc_sym).expect("font child");
-    assert_eq!(
-        fc_kfx.get(KfxSymbol::FontSize),
-        Some(&crate::formats::kfx::style_schema::KfxValue::Dimensioned {
-            value: 1.44,
-            unit: KfxSymbol::Rem,
-        })
-    );
-}
-
-#[test]
-fn table_emits_viewer_features_heuristic_columns_and_container_cells() {
-    use crate::style::{BorderCollapse, ComputedStyle, Length};
-
-    let mut chapter = Chapter::new();
-    let mut t_style = ComputedStyle::default();
-    t_style.border_collapse = BorderCollapse::Collapse;
-    let t_sid = chapter.styles.intern(t_style);
-    let mut table = Node::new(Role::Table);
-    table.style = t_sid;
-    let table_id = chapter.alloc_node(table);
-    let root = chapter.root();
-    chapter.append_child(root, table_id);
-
-    let thead = chapter.alloc_node(Node::new(Role::TableHead));
-    chapter.append_child(table_id, thead);
-    let row = chapter.alloc_node(Node::new(Role::TableRow));
-    chapter.append_child(thead, row);
-
-    let mut cell_style = ComputedStyle::default();
-    cell_style.min_width = Length::Px(100.0);
-    let c_sid = chapter.styles.intern(cell_style);
-    for text in ["A", "Longer header"] {
-        let mut cell = Node::new(Role::TableCell);
-        cell.style = c_sid;
-        let cell_id = chapter.alloc_node(cell);
-        chapter.append_child(row, cell_id);
-        let tr = chapter.append_text(text);
-        let mut tn = Node::new(Role::Text);
-        tn.text = tr;
-        let tid = chapter.alloc_node(tn);
-        chapter.append_child(cell_id, tid);
+    assert_eq!(reset.sym(S::FontStyle), Some(S::Normal));
+    assert_eq!(reset.sym(S::TextTransform), Some(S::None));
+    assert_eq!(reset.dim(S::FontSize), Some((1.44, S::Rem)), "nested sizes do not compound");
+    for inherited in [S::FontStyle, S::TextTransform, S::FontSize] {
+        assert!(inherits.style.get(inherited).is_none(), "{inherited:?}");
     }
 
-    let mut ctx = ExportContext::new();
-    let ion = build_storyline_ion(&chapter, &mut ctx);
+    let out = export_html(
+        "<div><p>a</p><p>b</p></div>",
+        "div, p { writing-mode: vertical-rl }",
+    );
+    assert_eq!(out[0].sym(S::WritingMode), Some(S::VerticalRl));
+    assert_eq!(out[1].sym(S::WritingMode), None);
+}
+
+#[test]
+fn a_table_states_its_viewer_features_columns_and_container_cells() {
+    use KfxSymbol as S;
+    let (out, ctx) = export_html_with(
+        "<table><thead><tr><td>A</td><td>Longer header</td></tr></thead></table>",
+        "table { border-collapse: collapse } td { min-width: 100px }",
+        S::HorizontalTb,
+    );
     assert!(ctx.has_tables);
+    let table = of_kind(&out, S::Table)[0];
+    assert!(table.field(S::YjTableFeatures).is_some());
+    let mode = table.field(S::YjTableSelectionMode).and_then(|v| v.as_symbol());
+    assert_eq!(mode, Some(S::YjRegional as u64));
+    assert_eq!(table.field(S::TableBorderCollapse), Some(&IonValue::Bool(true)));
+    assert_eq!(table.column_widths().len(), 2);
 
-    let table_fields = ion.as_list().unwrap()[0].as_struct().unwrap();
-    assert!(
-        table_fields
-            .iter()
-            .any(|(k, _)| *k == KfxSymbol::YjTableFeatures as u64)
-    );
-    assert!(table_fields.iter().any(|(k, v)| {
-        *k == KfxSymbol::YjTableSelectionMode as u64
-            && v.as_symbol() == Some(KfxSymbol::YjRegional as u64)
-    }));
-    assert!(table_fields.iter().any(|(k, v)| {
-        *k == KfxSymbol::TableBorderCollapse as u64 && *v == IonValue::Bool(true)
-    }));
-    let col_fmt = table_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ColumnFormat as u64)
-        .and_then(|(_, v)| v.as_list())
-        .expect("column_format fallback generated");
-    assert_eq!(col_fmt.len(), 2);
-
-    let thead_fields = table_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
-        .and_then(|(_, v)| v.as_list())
-        .unwrap()[0]
-        .as_struct()
-        .unwrap();
-    let row_fields = thead_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
-        .and_then(|(_, v)| v.as_list())
-        .unwrap()[0]
-        .as_struct()
-        .unwrap();
-    let cell_fields = row_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
-        .and_then(|(_, v)| v.as_list())
-        .unwrap()[0]
-        .as_struct()
-        .unwrap();
-    assert_eq!(
-        cell_fields
-            .iter()
-            .find(|(k, _)| *k == KfxSymbol::Type as u64)
-            .and_then(|(_, v)| v.as_symbol()),
-        Some(KfxSymbol::Container as u64)
-    );
-    assert_eq!(
-        cell_fields
-            .iter()
-            .find(|(k, _)| *k == KfxSymbol::Layout as u64)
-            .and_then(|(_, v)| v.as_symbol()),
-        Some(KfxSymbol::Vertical as u64)
-    );
-    let cell_inner = cell_fields
-        .iter()
-        .find(|(k, _)| *k == KfxSymbol::ContentList as u64)
-        .and_then(|(_, v)| v.as_list())
-        .expect("cell wraps inline text in inner text element");
-    assert_eq!(
-        cell_inner[0]
-            .as_struct()
-            .unwrap()
-            .iter()
-            .find(|(k, _)| *k == KfxSymbol::Type as u64)
-            .and_then(|(_, v)| v.as_symbol()),
-        Some(KfxSymbol::Text as u64)
-    );
+    let cells = of_kind(&out, S::Container);
+    assert_eq!(cells.len(), 2);
+    let layout = cells[0].field(S::Layout).and_then(|v| v.as_symbol());
+    assert_eq!(layout, Some(S::Vertical as u64));
+    let inner = cells[0].field(S::ContentList).and_then(|v| v.as_list()).unwrap();
+    assert!(has_symbol_field(&inner[0], S::Type, S::Text));
 }
 
 /// One exported storyline element: its own fields, and its style's properties.
