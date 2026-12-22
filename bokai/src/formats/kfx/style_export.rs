@@ -376,10 +376,15 @@ impl ExportContext {
         inline: crate::formats::kfx::collapse::InlineBox,
     ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
         // An unstyled block still states its size when the book's dominant
-        // size is not the reader's 1rem (see `scale_font_size`).
+        // size is not the reader's 1rem (see `scale_font_size`). HTML gives
+        // each element its computed style, so in a vertical HTML source the
+        // default style is one that states `horizontal-tb`.
+        let states_axis =
+            self.html_source && self.style_writing_mode_baseline != KfxSymbol::HorizontalTb;
         if style_id == StyleId::DEFAULT
             && parent_id == StyleId::DEFAULT
             && !is_link
+            && !states_axis
             && (self.font_scale - 1.0).abs() < 1e-6
         {
             return None;

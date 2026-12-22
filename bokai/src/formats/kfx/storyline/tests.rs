@@ -1507,6 +1507,10 @@ fn an_element_states_only_what_its_parent_does_not() {
         assert_eq!(out[0].sym(S::WritingMode), Some(own));
         assert_eq!(out[1].sym(S::WritingMode), None);
     }
+    // Every property of this block is at its default, its axis included.
+    let css = "div { writing-mode: horizontal-tb }";
+    let (out, _) = export_html_over("<div>a</div>", css, S::VerticalRl, S::VerticalRl);
+    assert_eq!(out[0].sym(S::WritingMode), Some(S::HorizontalTb));
 }
 
 #[test]
