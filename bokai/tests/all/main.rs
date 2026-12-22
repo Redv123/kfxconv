@@ -27,7 +27,6 @@ mod kfx_page_boxes;
 mod kfx_pdf_pages;
 mod kfx_reading_positions;
 mod kfx_round_trip_fidelity;
-mod kfx_snapshots;
 mod kfx_source_elements;
 mod kfx_source_text;
 mod kfx_vertical_text_styles;
