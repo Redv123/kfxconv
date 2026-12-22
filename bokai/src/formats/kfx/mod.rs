@@ -35,6 +35,7 @@ pub mod schema;
 pub mod serialization;
 pub mod storyline;
 pub mod structure;
+pub mod style_export;
 pub mod style_registry;
 pub mod style_schema;
 pub mod symbols;

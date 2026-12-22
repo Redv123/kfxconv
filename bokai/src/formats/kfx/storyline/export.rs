@@ -306,14 +306,14 @@ fn walk_node_for_export(
     // Lists shed the padding their items take as an indent, and table cells
     // shed authored widths (column_format carries them).
     let strip = match role {
-        Role::UnorderedList | Role::OrderedList => crate::formats::kfx::context::RoleStrip::ListIndent,
-        Role::ListItem => crate::formats::kfx::context::RoleStrip::ListMarker,
-        _ if markerless => crate::formats::kfx::context::RoleStrip::ListMarker,
-        Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
+        Role::UnorderedList | Role::OrderedList => crate::formats::kfx::style_export::RoleStrip::ListIndent,
+        Role::ListItem => crate::formats::kfx::style_export::RoleStrip::ListMarker,
+        _ if markerless => crate::formats::kfx::style_export::RoleStrip::ListMarker,
+        Role::TableCell => crate::formats::kfx::style_export::RoleStrip::CellWidth,
         Role::TableRow | Role::TableHead | Role::TableBody | Role::TableFoot => {
-            crate::formats::kfx::context::RoleStrip::RowAlign
+            crate::formats::kfx::style_export::RoleStrip::RowAlign
         }
-        _ => crate::formats::kfx::context::RoleStrip::None,
+        _ => crate::formats::kfx::style_export::RoleStrip::None,
     };
     // A run spanning the whole block styles the block, as Send to Kindle
     // writes it: its properties join the block's style and it takes no
