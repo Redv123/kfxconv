@@ -8,7 +8,7 @@ use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
 use super::element_ref::{ElementRef, PseudoElement};
 use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
-use crate::model::{Chapter, Node, NodeId, Role, TextRange};
+use crate::model::{Chapter, Generated, Node, NodeId, Role, TextRange};
 use crate::style::{
     CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet, WhiteSpace,
     compute_first_letter_style, compute_generated_text, compute_styles_indexed, dimension_attr,
@@ -190,7 +190,7 @@ impl<'a> TransformContext<'a> {
         let id = self.chapter.alloc_node(node);
         self.chapter.append_child(ir_parent, id);
         match self.lay_text(id, &text, &style) {
-            Some(text) => self.chapter.semantics.set_generated(text),
+            Some(text) => self.chapter.semantics.set_generated(text, Generated::Whole),
             None => self.chapter.detach(id),
         }
         if block {
@@ -235,29 +235,30 @@ impl<'a> TransformContext<'a> {
         }
 
         let (lead, letter) = first_letter_len(self.chapter.text(node.text));
-        let generated = self.chapter.semantics.is_generated(text);
+        let generated = self.chapter.semantics.generated(text);
         let mut inline = Node::new(Role::Inline);
         inline.style = self.chapter.styles.intern(style);
         let inline = self.chapter.alloc_node(inline);
-        let piece = |ctx: &mut Self, start: u32, len: u32| {
+        let piece = |ctx: &mut Self, start: u32, len: u32, part: Generated| {
             let id = ctx.chapter.alloc_node(Node::text(TextRange::new(start, len)));
-            if generated {
-                ctx.chapter.semantics.set_generated(id);
+            if generated.is_some() {
+                ctx.chapter.semantics.set_generated(id, part);
             }
             id
         };
         let start = node.text.start;
-        let letter_text = piece(self, start + lead, letter);
+        let letter_text = piece(self, start + lead, letter, Generated::FirstLetter);
         let mut parts = Vec::new();
         if !floated {
             if lead > 0 {
-                parts.push(piece(self, start, lead));
+                parts.push(piece(self, start, lead, Generated::FirstLetter));
             }
             parts.push(inline);
         }
         let rest = lead + letter;
         if rest < node.text.len {
-            parts.push(piece(self, start + rest, node.text.len - rest));
+            let len = node.text.len - rest;
+            parts.push(piece(self, start + rest, len, Generated::Rest));
         }
         self.chapter.replace_with(text, &parts);
 

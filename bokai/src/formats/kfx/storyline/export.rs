@@ -1,6 +1,7 @@
 //! Export: IR → `TokenStream`.
 
 use super::*;
+use crate::model::Generated;
 
 /// True for a `style` whose borders or background take a `type: container`
 /// around a nested `type: text`, the shape a bordered block draws its border
@@ -919,17 +920,25 @@ pub(super) fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i
 
 /// The text a `Text` node exports: a stylesheet's own stands between two
 /// U+200B, as Kindle Previewer writes it, but for a drop cap, whose
-/// `dropcap_chars` counts from the block's first character.
+/// `dropcap_chars` counts from the block's first character. Text a
+/// `::first-letter` splits has only the U+200B that ends it.
 fn exported_text(chapter: &Chapter, node_id: NodeId) -> std::borrow::Cow<'_, str> {
     let Some(node) = chapter.node(node_id) else {
         return "".into();
     };
     let text = chapter.text(node.text);
     let drop_cap = || node.parent.is_some_and(|p| is_drop_cap_span(chapter, p));
-    if text.is_empty() || !chapter.semantics.is_generated(node_id) || drop_cap() {
+    let Some(part) = chapter.semantics.generated(node_id) else {
+        return text.into();
+    };
+    if text.is_empty() || drop_cap() {
         return text.into();
     }
-    format!("\u{200B}{text}\u{200B}").into()
+    match part {
+        Generated::Whole => format!("\u{200B}{text}\u{200B}").into(),
+        Generated::FirstLetter => text.into(),
+        Generated::Rest => format!("{text}\u{200B}").into(),
+    }
 }
 
 /// Concatenate every `Text` descendant of a node into `out`, which the

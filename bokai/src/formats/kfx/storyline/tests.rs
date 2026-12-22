@@ -2134,6 +2134,30 @@ fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
     assert!(block.field(S::StyleEvents).is_none());
 }
 
+/// Generated text whose first letter a rule styles opens on that letter, with
+/// no U+200B before it for a drop cap to count.
+#[test]
+fn a_first_letter_of_generated_text_has_no_zero_width_space_beside_it() {
+    use KfxSymbol as S;
+    let note = "p::before { content: 'NOTE ' }";
+    let cap = "p::first-letter { float: left; font-size: 3em }";
+    for (body, css, text, chars) in [
+        ("<p>body</p>", format!("{note} p::first-letter {{ color: red }}"), "NOTE \u{200B}body", None),
+        ("<p>body</p>", format!("{note} {cap}"), "NOTE \u{200B}body", Some(1)),
+        ("<p><a href='#z'>link</a></p>", format!("a::before {{ content: 'Q' }} {cap}"), "Qlink", Some(1)),
+        ("<p>body</p>", note.to_string(), "\u{200B}NOTE \u{200B}body", None),
+    ] {
+        let (out, mut ctx) = export_html_with(body, &css, S::HorizontalTb);
+        assert_eq!(ctx.drain_text(), [text], "{css}");
+        let block = of_kind(&out, S::Text)[0];
+        assert_eq!(
+            block.style.get(S::DropcapChars),
+            chars.map(crate::formats::kfx::style_schema::KfxValue::Integer).as_ref(),
+            "{css}"
+        );
+    }
+}
+
 /// An opaque background takes the wrapper Kindle Previewer paints a
 /// block's `fill_color` on; a transparent one does not.
 #[test]

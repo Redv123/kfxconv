@@ -27,7 +27,7 @@ pub use chapter::{Chapter, ChapterId, ChapterSummary, ChildIter, DfsIter};
 
 pub use node::{Node, NodeId, Role, TextRange};
 
-pub use semantic::SemanticMap;
+pub use semantic::{Generated, SemanticMap};
 
 pub use links::{AnchorTarget, GlobalNodeId, InternalLocation, Link, LinkTarget};
 
