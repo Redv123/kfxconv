@@ -588,9 +588,9 @@ fn matched_rules<'a>(
     for &(sheet_idx, rule_idx) in candidates.iter() {
         let (stylesheet, origin) = &index.stylesheets[sheet_idx as usize];
         let rule = &stylesheet.rules[rule_idx as usize];
-        if !rule_matches_with_caches(elem, pseudo, rule, caches) {
+        let Some(specificity) = matched_specificity(elem, pseudo, rule, caches) else {
             continue;
-        }
+        };
         for (declarations, important) in [
             (&rule.declarations, false),
             (&rule.important_declarations, true),
@@ -601,7 +601,7 @@ fn matched_rules<'a>(
                     origin: *origin,
                     from_style_attr: false,
                     presentational: false,
-                    specificity: rule.specificity,
+                    specificity,
                     order: matched.len(),
                     important,
                 });
@@ -644,13 +644,14 @@ fn resolve_font_size(declared: Length, parent_px: f32) -> Length {
     }
 }
 
-/// Check if a rule matches an element, or its `pseudo`, through shared caches.
-fn rule_matches_with_caches(
+/// The highest specificity among `rule`'s selectors that match an element, or
+/// its `pseudo`; `None` where none does.
+fn matched_specificity(
     elem: ElementRef<'_>,
     pseudo: Option<PseudoElement>,
     rule: &CssRule,
     caches: &mut SelectorCaches,
-) -> bool {
+) -> Option<Specificity> {
     // `ForStatelessPseudoElement` matches a pseudo-element's selector against
     // its element, and takes no other selector.
     let mode = match pseudo {
@@ -666,10 +667,14 @@ fn rule_matches_with_caches(
         selectors::matching::MatchingForInvalidation::No,
     );
 
-    rule.selectors.iter().any(|selector| {
-        selector.pseudo_element() == pseudo.as_ref()
-            && selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
-    })
+    rule.selectors
+        .iter()
+        .filter(|selector| {
+            selector.pseudo_element() == pseudo.as_ref()
+                && selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+        })
+        .map(Specificity::from_selector)
+        .max()
 }
 
 /// Apply a declaration to a computed style.

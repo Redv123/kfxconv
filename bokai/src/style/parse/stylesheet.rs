@@ -29,7 +29,6 @@ pub struct CssRule {
     pub declarations: Vec<Declaration>,
     /// Important declarations (those with !important).
     pub important_declarations: Vec<Declaration>,
-    pub specificity: Specificity,
 }
 
 /// CSS specificity for cascade ordering.
@@ -355,11 +354,6 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelRuleParser<'_> {
         _start: &cssparser::ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Self::QualifiedRule, ParseError<'i, Self::Error>> {
-        let specificity = prelude
-            .first()
-            .map(Specificity::from_selector)
-            .unwrap_or_default();
-
         let mut declarations = Vec::new();
         let mut important_declarations = Vec::new();
         let mut decl_parser = DeclarationListParser {
@@ -376,7 +370,6 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelRuleParser<'_> {
             selectors: prelude,
             declarations,
             important_declarations,
-            specificity,
         });
 
         Ok(())
@@ -500,7 +493,7 @@ mod tests {
         let p = sheet
             .rules
             .iter()
-            .find(|r| !r.declarations.is_empty() && r.selectors.len() == 1 && r.specificity.elements == 1)
+            .find(|r| !r.declarations.is_empty() && r.selectors.len() == 1 && Specificity::from_selector(&r.selectors[0]).elements == 1)
             .expect("p rule");
         let d = &p.declarations;
         let has = |f: &dyn Fn(&Declaration) -> bool| d.iter().any(f);

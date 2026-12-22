@@ -943,6 +943,21 @@ mod tests {
         assert_eq!(font_px_of(&chapter, "text"), 20.0);
     }
 
+    /// A selector list is as specific, for an element, as the selector of it
+    /// that matches.
+    #[test]
+    fn a_selector_list_takes_the_specificity_of_the_selector_that_matches() {
+        for css in [
+            ".z, p { font-size: 10px } p { font-size: 20px }",
+            "p::before, p { font-size: 10px } p { font-size: 20px }",
+            "p, .b { font-size: 20px } p { font-size: 10px }",
+            "p, .b, #z { font-size: 20px } p.b { font-size: 20px } .b { font-size: 10px }",
+        ] {
+            let chapter = compile_styled(css, r#"<p class="b">text</p>"#);
+            assert_eq!(font_px_of(&chapter, "text"), 20.0, "{css}");
+        }
+    }
+
     #[test]
     fn test_hidden_elements() {
         let dom = parse_html(
