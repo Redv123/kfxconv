@@ -339,8 +339,6 @@ impl StyleSchema {
             transform: ValueTransform::Map(vec![
                 ("bold".into(), KfxValue::Symbol(KfxSymbol::Bold)),
                 ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
-                ("lighter".into(), KfxValue::Symbol(KfxSymbol::Light)),
-                ("bolder".into(), KfxValue::Symbol(KfxSymbol::Bold)),
                 ("100".into(), KfxValue::Symbol(KfxSymbol::Thin)),
                 ("200".into(), KfxValue::Symbol(KfxSymbol::UltraLight)),
                 ("300".into(), KfxValue::Symbol(KfxSymbol::Light)),
@@ -350,6 +348,9 @@ impl StyleSchema {
                 ("700".into(), KfxValue::Symbol(KfxSymbol::Bold)),
                 ("800".into(), KfxValue::Symbol(KfxSymbol::UltraBold)),
                 ("900".into(), KfxValue::Symbol(KfxSymbol::Heavy)),
+                // Behind the weights: a symbol reads back as its first entry.
+                ("lighter".into(), KfxValue::Symbol(KfxSymbol::Light)),
+                ("bolder".into(), KfxValue::Symbol(KfxSymbol::Bold)),
             ]),
             context: StyleContext::InlineSafe,
         });
