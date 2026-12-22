@@ -11,6 +11,7 @@ use crate::model::FontFace;
 use crate::style::Declaration;
 
 use super::font::parse_font_face_block;
+use super::media::query_list_applies;
 
 /// A parsed CSS stylesheet.
 #[derive(Debug, Default, Clone)]
@@ -145,7 +146,7 @@ fn collect_custom_properties(css: &str) -> std::collections::HashMap<String, Str
 }
 
 /// Walk a token stream for `--name: value` declarations, entering every
-/// `{ … }` block, rules nested in `@media` included.
+/// `{ … }` block but those of the at-rules [`TopLevelRuleParser`] skips.
 fn collect_declarations(
     p: &mut Parser<'_, '_>,
     out: &mut std::collections::HashMap<String, String>,
@@ -170,6 +171,21 @@ fn collect_declarations(
                     .strip_suffix("!important")
                     .map_or(value, str::trim_end);
                 out.insert(name.to_string(), value.to_string());
+            }
+            Token::AtKeyword(name) => {
+                // The prelude ends at the rule's block, or its `;`.
+                let applies = p.parse_until_before(
+                    cssparser::Delimiter::CurlyBracketBlock | cssparser::Delimiter::Semicolon,
+                    |i| {
+                        let applies = name.eq_ignore_ascii_case("media") && query_list_applies(i);
+                        while i.next().is_ok() {}
+                        Ok::<_, ParseError<'_, ()>>(applies)
+                    },
+                );
+                if !applies.unwrap_or(false) {
+                    // The block or `;` itself, whose content `next` skips.
+                    let _ = p.next();
+                }
             }
             Token::CurlyBracketBlock => {
                 let _ = p.parse_nested_block(|q| {
@@ -268,37 +284,54 @@ struct TopLevelRuleParser<'a> {
     font_faces: &'a mut Vec<FontFace>,
 }
 
-/// Prelude for @font-face rules (empty, just a marker).
-struct FontFacePrelude;
+/// The at-rules a sheet's rules are read from.
+enum AtRulePrelude {
+    FontFace,
+    /// `@media`, and whether its query list applies.
+    Media(bool),
+}
 
 impl<'i> AtRuleParser<'i> for TopLevelRuleParser<'_> {
-    type Prelude = FontFacePrelude;
+    type Prelude = AtRulePrelude;
     type AtRule = ();
     type Error = ();
 
     fn parse_prelude<'t>(
         &mut self,
         name: cssparser::CowRcStr<'i>,
-        _input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i, 't>,
     ) -> Result<Self::Prelude, ParseError<'i, Self::Error>> {
         if name.eq_ignore_ascii_case("font-face") {
             // @font-face has no prelude, just a block
-            Ok(FontFacePrelude)
+            Ok(AtRulePrelude::FontFace)
+        } else if name.eq_ignore_ascii_case("media") {
+            Ok(AtRulePrelude::Media(query_list_applies(input)))
         } else {
             // Skip other at-rules
-            Err(_input.new_custom_error(()))
+            Err(input.new_custom_error(()))
         }
     }
 
     fn parse_block<'t>(
         &mut self,
-        _prelude: Self::Prelude,
+        prelude: Self::Prelude,
         _start: &cssparser::ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Self::AtRule, ParseError<'i, Self::Error>> {
-        // Parse @font-face declarations
-        if let Some(font_face) = parse_font_face_block(input) {
-            self.font_faces.push(font_face);
+        match prelude {
+            AtRulePrelude::FontFace => {
+                if let Some(font_face) = parse_font_face_block(input) {
+                    self.font_faces.push(font_face);
+                }
+            }
+            // Rules land in source order, among those around the block.
+            AtRulePrelude::Media(true) => {
+                for result in StyleSheetParser::new(input, self) {
+                    // Ignore errors - lenient parsing
+                    let _ = result;
+                }
+            }
+            AtRulePrelude::Media(false) => while input.next().is_ok() {},
         }
         Ok(())
     }
@@ -477,6 +510,57 @@ mod tests {
         assert!(
             has(&|x| matches!(x, Declaration::Color(c) if *c == crate::style::Color::rgb(70, 130, 180))),
             "{d:?}"
+        );
+    }
+
+    /// The rules of an `@media` block that applies are read in source order,
+    /// nested blocks and `@font-face` included; those of one that does not,
+    /// and of `@supports`, are not.
+    #[test]
+    fn media_blocks_that_apply_give_their_rules_in_source_order() {
+        let sheet = Stylesheet::parse(
+            ".a { color: red }\n\
+             @media amzn-kf8 { .b { color: red } @media (min-width:100px) { .c { color: red } } \
+               @font-face { font-family: F; src: url(f.otf) } @media print { .x { color: red } } }\n\
+             @media amzn-mobi { .x { color: red } }\n\
+             @supports (display:block) { .x { color: red } }\n\
+             .d { color: red }",
+        );
+        let selectors: Vec<String> = sheet
+            .rules
+            .iter()
+            .map(|r| cssparser::ToCss::to_css_string(&r.selectors[0]))
+            .collect();
+        assert_eq!(selectors, [".a", ".b", ".c", ".d"]);
+        assert_eq!(sheet.font_faces.len(), 1);
+    }
+
+    /// A dark-mode palette, like any block that does not apply, gives `var()`
+    /// no value.
+    #[test]
+    fn var_reads_no_custom_property_of_a_block_that_does_not_apply() {
+        let color = |css: &str| {
+            let sheet = Stylesheet::parse(css);
+            sheet.rules.iter().rev().find_map(|r| match r.declarations[..] {
+                [Declaration::Color(c)] => Some(c),
+                _ => None,
+            })
+        };
+        let red = Some(crate::style::Color::rgb(255, 0, 0));
+        assert_eq!(
+            color(
+                "@charset \"utf-8\"; :root { --ink: red } \
+                 @media (prefers-color-scheme: dark) { :root { --ink: white } } \
+                 @supports (display:grid) { :root { --ink: blue } } p { color: var(--ink) }"
+            ),
+            red
+        );
+        assert_eq!(
+            color(
+                ":root { --ink: blue } @media amzn-kf8 { :root { --ink: red } } \
+                 p { color: var(--ink) }"
+            ),
+            red
         );
     }
 

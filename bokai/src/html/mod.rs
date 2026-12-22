@@ -25,6 +25,7 @@ use html5ever::driver::ParseOpts;
 use html5ever::tendril::TendrilSink;
 
 use crate::model::Chapter;
+use crate::style::parse::media::media_applies;
 use crate::util::percent_decode;
 use tree_sink::ArenaSink;
 
@@ -94,7 +95,8 @@ pub fn extract_stylesheets(html: &str) -> (Vec<String>, Vec<String>) {
     extract_stylesheets_from_dom(&parse_dom(html))
 }
 
-/// Extract stylesheet references from a parsed DOM.
+/// Extract stylesheet references from a parsed DOM, leaving out those whose
+/// `media` does not apply.
 pub(crate) fn extract_stylesheets_from_dom(dom: &ArenaDom) -> (Vec<String>, Vec<String>) {
     let mut linked = Vec::new();
     let mut inline = Vec::new();
@@ -104,8 +106,9 @@ pub(crate) fn extract_stylesheets_from_dom(dom: &ArenaDom) -> (Vec<String>, Vec<
         if let Some(node) = dom.get(id)
             && let ArenaNodeData::Element { name, attrs, .. } = &node.data
         {
+            let applies = dom.get_attr(id, "media").is_none_or(media_applies);
             match name.local.as_ref() {
-                "link" => {
+                "link" if applies => {
                     let is_stylesheet = attrs
                         .iter()
                         .any(|a| a.name.local.as_ref() == "rel" && a.value == "stylesheet");
@@ -118,7 +121,7 @@ pub(crate) fn extract_stylesheets_from_dom(dom: &ArenaDom) -> (Vec<String>, Vec<
                         linked.push(href);
                     }
                 }
-                "style" => {
+                "style" if applies => {
                     let mut text = String::new();
                     for child in dom.children(id) {
                         if let Some(t) = dom.text_content(child) {
@@ -191,7 +194,8 @@ pub fn resolve_path(base: &str, rel: &str) -> String {
 }
 
 /// Inline, through `load`, the `@import` rules heading `src`, behind any
-/// `@charset`, `@layer` statements and comments.
+/// `@charset`, `@layer` statements and comments. One imported for some media
+/// is inlined as an `@media` block.
 pub fn inline_css_imports<F>(src: &str, base: &str, mut load: F) -> String
 where
     F: FnMut(&str) -> Option<String>,
@@ -235,17 +239,27 @@ where
                 None => break,
             }
         };
+        let condition_start = k;
         while k < bytes.len() && bytes[k] != b';' && bytes[k] != b'}' {
             k += 1;
         }
+        let condition = src[condition_start..k].trim();
+        // `layer` and `supports(` conditions are not modelled.
+        let media = !condition.is_empty()
+            && !starts_with_ignore_case(condition, "layer")
+            && !starts_with_ignore_case(condition, "supports");
         if k < bytes.len() && bytes[k] == b';' {
             k += 1;
         }
         out.push_str(&src[copied..i]);
         let child = resolve_path(base, &percent_decode(url));
         if let Some(child_css) = load(&child) {
-            out.push_str(&child_css);
-            out.push('\n');
+            if media {
+                out.push_str(&format!("@media {condition} {{\n{child_css}\n}}\n"));
+            } else {
+                out.push_str(&child_css);
+                out.push('\n');
+            }
         }
         copied = k;
         i = k;
@@ -455,6 +469,32 @@ mod tests {
 
         assert_eq!(inline.len(), 1);
         assert!(inline[0].contains("color: red"));
+    }
+
+    #[test]
+    fn stylesheets_for_other_media_are_left_out() {
+        let (linked, inline) = extract_stylesheets(
+            r#"<html><head><link rel="stylesheet" media="print" href="p.css"/>
+            <link rel="stylesheet" media="screen" href="s.css"/>
+            <style media="amzn-mobi">.a {}</style><style media="all">.b {}</style></head></html>"#,
+        );
+        assert_eq!(linked, ["s.css"]);
+        assert_eq!(inline, [".b {}"]);
+    }
+
+    #[test]
+    fn an_import_for_some_media_becomes_a_media_block() {
+        let css = inline_css_imports(
+            "@import url(a.css) print;@import 'b.css';@import \"c.css\" screen;",
+            "s.css",
+            |child| Some(format!(".{} {{ color: red }}", child.trim_end_matches(".css"))),
+        );
+        let selectors: Vec<String> = Stylesheet::parse(&css)
+            .rules
+            .iter()
+            .map(|r| cssparser::ToCss::to_css_string(&r.selectors[0]))
+            .collect();
+        assert_eq!(selectors, [".b", ".c"], "{css}");
     }
 
     #[test]
