@@ -118,6 +118,19 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
         return;
     }
 
+    // The sections made here inherit from the table and draw no box, as CSS's
+    // anonymous ones do; unstyled, they would reset the table's text to defaults.
+    let section_style = chapter
+        .node(table_id)
+        .and_then(|n| chapter.styles.get(n.style))
+        .map(crate::style::inherit_from_parent)
+        .map(|style| chapter.styles.intern(style))
+        .unwrap_or_default();
+    let section = |role| Node {
+        style: section_style,
+        ..Node::new(role)
+    };
+
     // Collect all table rows, separating header rows from body rows
     // A row is a "header row" if ALL its cells are header cells (th)
     let mut column_group: Option<NodeId> = None;
@@ -146,7 +159,7 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
 
     // Create a TableBody wrapper for the body rows
     if !body_rows.is_empty() {
-        let body_id = chapter.alloc_node(Node::new(Role::TableBody));
+        let body_id = chapter.alloc_node(section(Role::TableBody));
 
         // Set body's first child
         if let Some(body) = chapter.node_mut(body_id) {
@@ -168,7 +181,7 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
 
     // Create a TableHead wrapper for the header rows
     if !header_rows.is_empty() {
-        let head_id = chapter.alloc_node(Node::new(Role::TableHead));
+        let head_id = chapter.alloc_node(section(Role::TableHead));
 
         // Set head's first child
         if let Some(head) = chapter.node_mut(head_id) {
@@ -194,7 +207,7 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
 
     // A table with no rows takes an empty TableBody
     if header_rows.is_empty() && body_rows.is_empty() {
-        let body_id = chapter.alloc_node(Node::new(Role::TableBody));
+        let body_id = chapter.alloc_node(section(Role::TableBody));
         if let Some(table) = chapter.node_mut(table_id) {
             table.first_child = Some(body_id);
         }
@@ -296,11 +309,22 @@ mod tests {
         assert_eq!(roles, [Role::TableHead, Role::TableBody, Role::TableFoot]);
     }
 
-    /// A group in the right place is left alone.
+    /// A group in the right place is left alone, and the body made behind it
+    /// inherits the table's text but not its box.
     #[test]
     fn a_leading_column_group_is_untouched() {
+        use crate::style::{ComputedStyle, Length, WritingMode};
+        let text = ComputedStyle {
+            writing_mode: WritingMode::VerticalRl,
+            ..Default::default()
+        };
         let mut chapter = Chapter::new();
-        let table = chapter.alloc_node(Node::new(Role::Table));
+        let mut table = Node::new(Role::Table);
+        table.style = chapter.styles.intern(ComputedStyle {
+            margin_top: Length::Em(1.0),
+            ..text.clone()
+        });
+        let table = chapter.alloc_node(table);
         chapter.append_child(NodeId::ROOT, table);
         let group = chapter.alloc_node(Node::new(Role::ColumnGroup));
         chapter.append_child(table, group);
@@ -310,5 +334,8 @@ mod tests {
         normalize_table_structure(&mut chapter);
 
         assert_eq!(chapter.node(table).and_then(|n| n.first_child), Some(group));
+        let body = chapter.children(table).nth(1).and_then(|b| chapter.node(b)).unwrap();
+        assert_eq!(body.role, Role::TableBody);
+        assert_eq!(chapter.styles.get(body.style), Some(&text));
     }
 }
