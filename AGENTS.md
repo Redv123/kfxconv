@@ -12,4 +12,4 @@ Cover a change with a row or assertion in an existing test. Add a test function 
 
 Test each behaviour once, through `export_html` in `storyline/tests.rs` for KFX export. Integration tests are modules of `bokai/tests/all/main.rs`.
 
-A test cleanup removes more lines than it adds.
+A test cleanup keeps every behaviour covered; fewer lines is the usual result, not the goal.
