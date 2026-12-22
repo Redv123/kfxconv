@@ -1113,7 +1113,7 @@ fn ornament_hr_exports_its_background_and_suppressed_rule() {
 fn a_border_wraps_text_but_not_a_picture_or_a_rule() {
     use KfxSymbol as S;
     let kinds = |body: &str| -> Vec<u64> {
-        let out = export_html(body, "h1, img { border-top: 2px solid }");
+        let out = export_html(body, "h1, img, hr { border-top: 2px solid }");
         out.iter().map(|e| e.kind).collect()
     };
     assert_eq!(kinds("<h1>a</h1>"), [S::Container as u64, S::Text as u64]);
@@ -1498,12 +1498,15 @@ fn an_element_states_only_what_its_parent_does_not() {
         assert!(inherits.style.get(inherited).is_none(), "{inherited:?}");
     }
 
-    let out = export_html(
-        "<div><p>a</p><p>b</p></div>",
-        "div, p { writing-mode: vertical-rl }",
-    );
-    assert_eq!(out[0].sym(S::WritingMode), Some(S::VerticalRl));
-    assert_eq!(out[1].sym(S::WritingMode), None);
+    for (baseline, css, own) in [
+        (S::HorizontalTb, "vertical-rl", S::VerticalRl),
+        (S::VerticalRl, "horizontal-tb", S::HorizontalTb),
+    ] {
+        let css = format!("div, p {{ writing-mode: {css}; font-style: italic }}");
+        let (out, _) = export_html_over("<div><p>a</p><p>b</p></div>", &css, baseline, baseline);
+        assert_eq!(out[0].sym(S::WritingMode), Some(own));
+        assert_eq!(out[1].sym(S::WritingMode), None);
+    }
 }
 
 #[test]
@@ -1593,6 +1596,16 @@ fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
 
 /// [`export_html_in`], and the context that holds the styles it registered.
 fn export_html_with(body: &str, css: &str, wm: KfxSymbol) -> (Vec<Exported>, ExportContext) {
+    export_html_over(body, css, wm, KfxSymbol::HorizontalTb)
+}
+
+/// [`export_html_with`] from a source whose own writing mode is `baseline`.
+fn export_html_over(
+    body: &str,
+    css: &str,
+    wm: KfxSymbol,
+    baseline: KfxSymbol,
+) -> (Vec<Exported>, ExportContext) {
     fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
         if let Some(items) = value.as_list() {
             for item in items {
@@ -1626,6 +1639,7 @@ fn export_html_with(body: &str, css: &str, wm: KfxSymbol) -> (Vec<Exported>, Exp
         crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = wm;
+    ctx.style_writing_mode_baseline = baseline;
     ctx.html_source = true;
     for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
         ctx.image_dimensions.insert(href.to_string(), size);
@@ -1719,6 +1733,8 @@ fn cells_pad_and_centre_by_default_and_take_cellpadding_and_valign() {
         of_kind(&spaced, S::Table)[0].dim(S::BorderSpacingHorizontal),
         Some((1.8, S::Pt))
     );
+    let vertical = of_kind(&spaced, S::Table)[0].dim(S::BorderSpacingVertical);
+    assert_eq!(vertical, Some((1.8, S::Pt)));
     let stated = spaced.iter().filter(|e| e.dim(S::BorderSpacingHorizontal).is_some());
     assert_eq!(stated.count(), 1, "no row or cell repeats the table's spacing");
 }

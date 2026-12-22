@@ -2909,7 +2909,7 @@ mod tests {
     }
 
     /// Each CSS value survives the style it sets, the KFX that exports to and
-    /// the import of that; a property never stated exports nothing.
+    /// the style that imports as; a property never stated exports nothing.
     #[test]
     fn css_values_survive_the_trip_through_kfx() {
         for (key, values) in [
@@ -2941,6 +2941,9 @@ mod tests {
                 let raw = raw.unwrap_or_else(|| panic!("{key}: {css} is lost"));
                 let kfx = rule.transform.apply(&raw).expect(css).to_ion();
                 assert_eq!(rule.transform.inverse(&kfx).as_deref(), Some(css), "{key}");
+                let props = [(rule.kfx_symbol as u64, kfx)];
+                let back = import_kfx_style(StyleSchema::standard(), &props, WM);
+                assert_eq!(extract_ir_field(&back, field, WM).as_deref(), Some(css), "{key}");
             }
         }
     }
@@ -2955,6 +2958,7 @@ mod tests {
         ] {
             assert_eq!(parse_css_length(css), Some((value, unit.into())), "{css}");
         }
+        assert_eq!(parse_css_length("wide"), None);
         assert_eq!(convert_to_pixels(72.0, "pt", 16.0), 96.0);
         assert_eq!(convert_to_pixels(1.0, "in", 16.0), 96.0);
         assert_eq!(convert_to_pixels(100.0, "%", 16.0), 16.0);
@@ -2976,6 +2980,7 @@ mod tests {
         ] {
             assert_eq!(parse_css_color(css), Some(rgba), "{css}");
         }
+        assert_eq!(parse_css_color("#ggg"), None);
     }
 
     /// A colour packs as 0xAARRGGBB.
