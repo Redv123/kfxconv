@@ -237,7 +237,6 @@ impl<'a> TransformContext<'a> {
         let mut inline = Node::new(Role::Inline);
         inline.style = self.chapter.styles.intern(style);
         let inline = self.chapter.alloc_node(inline);
-        self.first_letters.insert(inline);
         let piece = |ctx: &mut Self, start: u32, len: u32| {
             let id = ctx.chapter.alloc_node(Node::text(TextRange::new(start, len)));
             if generated {
@@ -279,6 +278,7 @@ impl<'a> TransformContext<'a> {
                 self.chapter.append_child(block, child);
             }
         }
+        self.first_letters.extend([inline, holder]);
         self.chapter.append_child(holder, letter_text);
     }
 
@@ -1154,6 +1154,21 @@ mod tests {
         );
     }
 
+    /// The inner of two rules for one letter has it, a link or not.
+    #[test]
+    fn the_outer_of_two_first_letter_rules_leaves_a_linked_letter_alone() {
+        let css = ".n::first-letter { color: blue } .f::first-letter { color: red; float: left }";
+        for body in ["Link", r##"<a href="#z">Link</a>"##] {
+            let body = format!(r#"<div class="n"><p class="f">{body}</p></div>"#);
+            let chapter = compile_styled(css, &body);
+            let blue = Some(crate::style::Color::rgb(0, 0, 255));
+            let styled = chapter.iter_dfs().any(|id| {
+                chapter.styles.get(chapter.node(id).unwrap().style).unwrap().color == blue
+            });
+            assert!(!styled, "{body}");
+        }
+    }
+
     /// Each inline a `::first-letter` rule makes: its text, and the role of
     /// its parent.
     fn first_letters(css: &str, body: &str) -> Vec<(String, Role)> {
@@ -1211,6 +1226,10 @@ mod tests {
             (r##"<p class="f"><a href="#z">Link</a></p>"##, one("L", Role::Paragraph)),
             (r#"<div class="n"> <p>One</p><p>Two</p></div>"#, one("O", Role::Paragraph)),
             (r#"<div class="n"><p class="n">One</p></div>"#, one("O", Role::Paragraph)),
+            (
+                r##"<div class="n"><p class="f"><a href="#z">Link</a></p></div>"##,
+                one("L", Role::Paragraph),
+            ),
             (r#"<div class="n"><ul><li>One</li></ul></div>"#, one("O", Role::ListItem)),
             (r#"<p class="n"><ruby>漢<rt>x</rt></ruby></p>"#, one("漢", Role::Ruby)),
             (r#"<p class="f"><ruby>漢<rt>x</rt></ruby></p>"#, vec![]),
