@@ -49,6 +49,7 @@ impl Resolver {
         match value {
             Length::Auto => None,
             Length::Px(px) => Some(self.metrics.length(px)),
+            Length::Pt(pt) => Some(self.metrics.points(pt)),
             Length::Em(em) => Some(em * font_size),
             Length::Rem(rem) => Some(rem * self.root_font_size),
             Length::Percent(percent) => Some(available * percent / 100.0),
@@ -56,11 +57,12 @@ impl Resolver {
     }
 
     /// The em `declared` sets. `Length::Px` counts multiples of
-    /// `ROOT_FONT_SIZE_PX`, never dots.
+    /// `ROOT_FONT_SIZE_PX`, never dots, and `Length::Pt` is 4/3 of a px.
     pub fn font_size(&self, declared: Length, parent: f32) -> f32 {
         match declared {
             Length::Auto => parent,
             Length::Px(px) => px / ROOT_FONT_SIZE_PX * self.root_font_size,
+            Length::Pt(pt) => pt * 96.0 / 72.0 / ROOT_FONT_SIZE_PX * self.root_font_size,
             Length::Em(em) => em * parent,
             Length::Rem(rem) => rem * self.root_font_size,
             Length::Percent(percent) => parent * percent / 100.0,
@@ -68,7 +70,7 @@ impl Resolver {
     }
 
     /// The distance from one baseline to the next. `Em` and `Auto` scale by
-    /// `line_spacing`; `Percent` and `Px` do not.
+    /// `line_spacing`; `Percent`, `Px` and `Pt` do not.
     pub fn line_height(&self, declared: Length, font_size: f32) -> f32 {
         match declared {
             Length::Auto => font_size * NORMAL_LINE_HEIGHT * self.line_spacing,
@@ -76,6 +78,7 @@ impl Resolver {
             Length::Rem(factor) => factor * self.root_font_size * self.line_spacing,
             Length::Percent(percent) => font_size * percent / 100.0,
             Length::Px(px) => self.metrics.length(px),
+            Length::Pt(pt) => self.metrics.points(pt),
         }
     }
 
@@ -118,6 +121,13 @@ mod tests {
     #[test]
     fn an_absolute_length_is_a_point_at_the_panels_resolution() {
         assert_eq!(kindle().length(Length::Px(24.0), 0.0, 44.0), Some(45.0));
+    }
+
+    #[test]
+    fn a_length_in_points_is_physical_and_a_font_size_in_points_is_css() {
+        assert_eq!(kindle().length(Length::Pt(72.0), 0.0, 44.0), Some(300.0));
+        assert_eq!(kindle().line_height(Length::Pt(36.0), 44.0), 150.0);
+        assert_eq!(kindle().font_size(Length::Pt(12.0), 30.0), 44.0);
     }
 
     #[test]

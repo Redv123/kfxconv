@@ -925,8 +925,26 @@ fn marker_text(kind: ListStyleType, ordinal: impl Fn() -> u32) -> Option<String>
         ListStyleType::UpperAlpha => format!("{}. ", alphabetic(ordinal(), 'A')),
         ListStyleType::LowerRoman => format!("{}. ", roman(ordinal()).to_lowercase()),
         ListStyleType::UpperRoman => format!("{}. ", roman(ordinal())),
+        ListStyleType::DecimalLeadingZero => format!("{:02}. ", ordinal()),
+        ListStyleType::CjkIdeographic => format!("{}、", han(ordinal())),
+        ListStyleType::LowerGreek => format!("{}. ", lettered(ordinal(), LOWER_GREEK)),
+        ListStyleType::Katakana => format!("{}、", lettered(ordinal(), KATAKANA)),
+        ListStyleType::Armenian => format!("{}. ", additive(ordinal(), ARMENIAN)),
+        ListStyleType::Georgian => format!("{}. ", additive(ordinal(), GEORGIAN)),
     })
 }
+
+/// The letters `lower-greek` counts through, which leave out final sigma.
+const LOWER_GREEK: &str = "αβγδεζηθικλμνξοπρστυφχψω";
+
+/// The syllables `katakana` counts through, in dictionary order.
+const KATAKANA: &str = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン";
+
+/// Armenian numerals: nine letters to a decimal place, units first.
+const ARMENIAN: &str = "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔ";
+
+/// Georgian numerals, laid out as [`ARMENIAN`], then the letter for 10000.
+const GEORGIAN: &str = "აბგდევზჱთიკლმნჲოპჟრსტჳფქღყშჩცძწჭხჴჯჰჵ";
 
 /// Where a list item sits in its list, counting from the list's own start.
 fn ordinal(chapter: &Chapter, node: NodeId) -> u32 {
@@ -980,6 +998,73 @@ fn alphabetic(mut n: u32, first: char) -> String {
         n -= 1;
         out.insert(0, char::from(first as u8 + (n % 26) as u8));
         n /= 26;
+    }
+    out
+}
+
+/// [`alphabetic`] over any run of letters.
+fn lettered(mut n: u32, letters: &str) -> String {
+    let letters: Vec<char> = letters.chars().collect();
+    let base = letters.len() as u32;
+    let mut out = Vec::new();
+    n = n.max(1);
+    while n > 0 {
+        n -= 1;
+        out.push(letters[(n % base) as usize]);
+        n /= base;
+    }
+    out.iter().rev().collect()
+}
+
+/// A numeral with one letter for each nonzero digit, from `letters` holding
+/// nine to a decimal place. Plain digits where the letters do not reach.
+fn additive(n: u32, letters: &str) -> String {
+    let letters: Vec<char> = letters.chars().collect();
+    let mut out = Vec::new();
+    let (mut rest, mut place) = (n, 0);
+    while rest > 0 {
+        let digit = (rest % 10) as usize;
+        if digit > 0 {
+            let Some(letter) = letters.get(place * 9 + digit - 1) else {
+                return n.to_string();
+            };
+            out.push(*letter);
+        }
+        rest /= 10;
+        place += 1;
+    }
+    if out.is_empty() {
+        return n.to_string();
+    }
+    out.iter().rev().collect()
+}
+
+/// Han numerals: 十一, 二十, 一百零五. Plain digits past 9999.
+fn han(n: u32) -> String {
+    const DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    const PLACES: [(u32, &str); 4] = [(1000, "千"), (100, "百"), (10, "十"), (1, "")];
+    if n == 0 {
+        return DIGITS[0].to_string();
+    }
+    if n > 9999 {
+        return n.to_string();
+    }
+    let mut out = String::new();
+    let mut skipped = false;
+    for (value, unit) in PLACES {
+        let digit = n / value % 10;
+        if digit == 0 {
+            skipped = !out.is_empty();
+            continue;
+        }
+        if std::mem::take(&mut skipped) {
+            out.push(DIGITS[0]);
+        }
+        // Ten to nineteen open on 十, not 一十.
+        if !(value == 10 && digit == 1 && n < 20) {
+            out.push(DIGITS[digit as usize]);
+        }
+        out.push_str(unit);
     }
     out
 }
@@ -1282,6 +1367,32 @@ mod tests {
         let paragraph = chapter.children(chapter.root()).next().expect("added");
         chapter.node_mut(paragraph).expect("added").style = style;
         chapter
+    }
+
+    #[test]
+    fn a_numbered_marker_counts_in_its_own_script() {
+        let marker = |kind, n| marker_text(kind, || n).unwrap();
+        for (kind, n, expected) in [
+            (ListStyleType::DecimalLeadingZero, 7, "07. "),
+            (ListStyleType::DecimalLeadingZero, 12, "12. "),
+            (ListStyleType::CjkIdeographic, 3, "三、"),
+            (ListStyleType::CjkIdeographic, 10, "十、"),
+            (ListStyleType::CjkIdeographic, 21, "二十一、"),
+            (ListStyleType::CjkIdeographic, 105, "一百零五、"),
+            (ListStyleType::CjkIdeographic, 110, "一百一十、"),
+            (ListStyleType::CjkIdeographic, 2005, "二千零五、"),
+            (ListStyleType::LowerGreek, 18, "σ. "),
+            (ListStyleType::LowerGreek, 24, "ω. "),
+            (ListStyleType::LowerGreek, 25, "αα. "),
+            (ListStyleType::Katakana, 6, "カ、"),
+            (ListStyleType::Katakana, 48, "ン、"),
+            (ListStyleType::Armenian, 1996, "ՌՋՂԶ. "),
+            (ListStyleType::Georgian, 1996, "ჩშჟვ. "),
+            (ListStyleType::Georgian, 10000, "ჵ. "),
+            (ListStyleType::Georgian, 20000, "20000. "),
+        ] {
+            assert_eq!(marker(kind, n), expected, "{kind:?} {n}");
+        }
     }
 
     #[test]
