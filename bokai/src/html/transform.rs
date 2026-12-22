@@ -200,9 +200,11 @@ impl<'a> TransformContext<'a> {
 
     /// Set the first letter of the block `ir_id` in an inline of its own,
     /// styled by `dom_id`'s `::first-letter` over the run it opens. A floated
-    /// one moves to the front of its block, where a drop cap stands.
+    /// one moves to the front of its block, where a drop cap stands, and takes
+    /// the place of the white space there.
     fn style_first_letter(&mut self, dom_id: ArenaNodeId, ir_id: NodeId) {
-        let Some(text) = first_text(&self.chapter, ir_id) else {
+        let mut blanks = Vec::new();
+        let Some(text) = first_text(&self.chapter, ir_id, &mut blanks) else {
             return;
         };
         let Some(node) = self.chapter.node(text).cloned() else {
@@ -247,10 +249,10 @@ impl<'a> TransformContext<'a> {
         let start = node.text.start;
         let letter_text = piece(self, start + lead, letter);
         let mut parts = Vec::new();
-        if lead > 0 {
-            parts.push(piece(self, start, lead));
-        }
         if !floated {
+            if lead > 0 {
+                parts.push(piece(self, start, lead));
+            }
             parts.push(inline);
         }
         let rest = lead + letter;
@@ -269,6 +271,11 @@ impl<'a> TransformContext<'a> {
                 holder = self.chapter.alloc_node(link);
                 self.chapter.semantics.set_href(holder, &href);
                 self.chapter.append_child(inline, holder);
+            }
+            for blank in blanks {
+                if self.inlines_around(blank).0 == block {
+                    self.chapter.detach(blank);
+                }
             }
             let children: Vec<NodeId> = self.chapter.children(block).collect();
             for &child in &children {
@@ -644,21 +651,27 @@ impl<'a> TransformContext<'a> {
 }
 
 /// The text node the first letter of `block` is in: none where a picture, a
-/// line break or a table comes first.
-fn first_text(chapter: &Chapter, block: NodeId) -> Option<NodeId> {
+/// line break or a table comes first. The text before it, all white space,
+/// goes to `blanks`.
+fn first_text(chapter: &Chapter, block: NodeId, blanks: &mut Vec<NodeId>) -> Option<NodeId> {
     /// `Err` ends the search.
-    fn walk(chapter: &Chapter, id: NodeId) -> Result<Option<NodeId>, ()> {
+    fn walk(
+        chapter: &Chapter,
+        id: NodeId,
+        blanks: &mut Vec<NodeId>,
+    ) -> Result<Option<NodeId>, ()> {
         for child in chapter.children(id) {
             let Some(node) = chapter.node(child) else {
                 continue;
             };
             let found = match node.role {
-                Role::Text => chapter
-                    .text(node.text)
-                    .contains(|c| !is_html_whitespace(c))
-                    .then_some(child),
+                Role::Text if chapter.text(node.text).trim().is_empty() => {
+                    blanks.push(child);
+                    None
+                }
+                Role::Text => Some(child),
                 Role::Image | Role::Break | Role::Rule | Role::Table => return Err(()),
-                _ => walk(chapter, child)?,
+                _ => walk(chapter, child, blanks)?,
             };
             if found.is_some() {
                 return Ok(found);
@@ -666,7 +679,7 @@ fn first_text(chapter: &Chapter, block: NodeId) -> Option<NodeId> {
         }
         Ok(None)
     }
-    walk(chapter, block).ok().flatten()
+    walk(chapter, block, blanks).ok().flatten()
 }
 
 /// The byte lengths of the white space `text` opens with, and of its first
@@ -1266,6 +1279,33 @@ mod tests {
             .filter(|&id| linked.semantics.href(id) == Some("#z"))
             .count();
         assert_eq!(hrefs, 2, "the letter leads where the rest of the link does");
+    }
+
+    /// Previewer drops the U+3000 or no-break spaces before a drop cap, which
+    /// stands at the front of its block; any other letter keeps them.
+    #[test]
+    fn white_space_before_a_first_letter_never_lands_behind_it() {
+        let css = ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
+        let text = |body: &str| block_texts(&compile_styled(css, body)).join("|");
+        for (body, expected) in [
+            ("<p class='f'>\u{3000}漢字</p>", "漢字"),
+            ("<p class='f'>\u{A0}\u{A0}Word</p>", "Word"),
+            ("<p class='f'><b>\u{3000}</b>漢字</p>", "漢字"),
+            ("<p class='n'>\u{3000}漢字</p>", "\u{3000}漢字"),
+            ("<div class='f'><p>\u{3000}</p><p>漢字</p></div>", "\u{3000}漢字"),
+        ] {
+            assert_eq!(text(body), expected, "{body}");
+        }
+        for class in ["n", "f"] {
+            let body = format!("<p class='{class}'>\u{3000}</p>");
+            let chapter = compile_styled(css, &body);
+            let inlines = chapter
+                .iter_dfs()
+                .filter(|&id| chapter.node(id).unwrap().role == Role::Inline)
+                .count();
+            assert_eq!(inlines, 0, "no letter, no inline");
+            assert_eq!(block_texts(&chapter), ["\u{3000}"]);
+        }
     }
 
     /// The rule of a pseudo-element never styles the element, and leaves the
