@@ -2687,6 +2687,14 @@ fn parent_style_diff_emits_explicit_resets_and_omits_redundant_inheritance() {
     let mut v_ctx = ExportContext::new();
     v_ctx.document_writing_mode = KfxSymbol::VerticalRl;
     v_ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+    let run = |ctx: &mut ExportContext, style, parent, chapter: &Chapter| {
+        let run = RunStyle {
+            style,
+            parent,
+            ..Default::default()
+        };
+        ctx.register_run_style(run, &chapter.styles)
+    };
     let mut v_chap = Chapter::new();
     let mut h_parent = ComputedStyle::default();
     h_parent.writing_mode = WritingMode::HorizontalTb;
@@ -2696,13 +2704,8 @@ fn parent_style_diff_emits_explicit_resets_and_omits_redundant_inheritance() {
     h_child.writing_mode = WritingMode::HorizontalTb;
     h_child.font_style = FontStyle::Italic;
     let hc_sid = v_chap.styles.intern(h_child);
-    let p_sym = v_ctx.register_style_id_with_parent(
-        hp_sid,
-        crate::style::StyleId::DEFAULT,
-        &v_chap.styles,
-        None,
-    );
-    let c_sym = v_ctx.register_style_id_with_parent(hc_sid, hp_sid, &v_chap.styles, None);
+    let p_sym = run(&mut v_ctx, hp_sid, crate::style::StyleId::DEFAULT, &v_chap);
+    let c_sym = run(&mut v_ctx, hc_sid, hp_sid, &v_chap);
     assert_ne!(p_sym, v_ctx.default_style_symbol);
     assert_eq!(c_sym, v_ctx.default_style_symbol);
 
@@ -2715,7 +2718,7 @@ fn parent_style_diff_emits_explicit_resets_and_omits_redundant_inheritance() {
     f_child.font_size = crate::style::Length::Px(23.04); // 1.2em * 19.2px = 1.44rem
     let fc_sid = f_chap.styles.intern(f_child);
     let mut f_ctx = ExportContext::new();
-    let fc_sym = f_ctx.register_style_id_with_parent(fc_sid, fp_sid, &f_chap.styles, None);
+    let fc_sym = run(&mut f_ctx, fc_sid, fp_sid, &f_chap);
     let fc_kfx = f_ctx.style_registry.style_by_symbol(fc_sym).expect("font child");
     assert_eq!(
         fc_kfx.get(KfxSymbol::FontSize),

@@ -306,14 +306,14 @@ fn walk_node_for_export(
     // Lists shed the padding their items take as an indent, and table cells
     // shed authored widths (column_format carries them).
     let strip = match role {
-        Role::UnorderedList | Role::OrderedList => crate::formats::kfx::style_export::RoleStrip::ListIndent,
-        Role::ListItem => crate::formats::kfx::style_export::RoleStrip::ListMarker,
-        _ if markerless => crate::formats::kfx::style_export::RoleStrip::ListMarker,
-        Role::TableCell => crate::formats::kfx::style_export::RoleStrip::CellWidth,
+        Role::UnorderedList | Role::OrderedList => RoleStrip::ListIndent,
+        Role::ListItem => RoleStrip::ListMarker,
+        _ if markerless => RoleStrip::ListMarker,
+        Role::TableCell => RoleStrip::CellWidth,
         Role::TableRow | Role::TableHead | Role::TableBody | Role::TableFoot => {
-            crate::formats::kfx::style_export::RoleStrip::RowAlign
+            RoleStrip::RowAlign
         }
-        _ => crate::formats::kfx::style_export::RoleStrip::None,
+        _ => RoleStrip::None,
     };
     // A run spanning the whole block styles the block, as Send to Kindle
     // writes it: its properties join the block's style and it takes no
@@ -353,15 +353,17 @@ fn walk_node_for_export(
     let measured = sized.is_some();
     let mut image = sized.unwrap_or_default();
     spans.append(&mut image.set);
-    let style_symbol = ctx.register_style_id_with_options(
-        node.style,
-        parent_style,
+    let style_symbol = ctx.register_block_style(
+        BlockStyle {
+            style: node.style,
+            parent: parent_style,
+            class_hint,
+            strip,
+            drop: image.drop,
+            extras: spans,
+            adjust: node_adjust,
+        },
         &chapter.styles,
-        class_hint,
-        &spans,
-        strip,
-        &image.drop,
-        node_adjust,
     );
     elem.style_symbol = Some(style_symbol);
     // `render_inline` sets an image in a line, like a glyph: one that shares
@@ -1309,11 +1311,14 @@ fn emit_flattened_segments(
                         stream.push(KfxToken::Text(combined.to_string()));
                         continue;
                     }
-                    let style_symbol = ctx.register_style_id_with_parent(
-                        style_id,
-                        block_style,
+                    let style_symbol = ctx.register_run_style(
+                        RunStyle {
+                            style: style_id,
+                            parent: block_style,
+                            class_hint: state.class_hint.as_deref(),
+                            ..Default::default()
+                        },
                         &chapter.styles,
-                        state.class_hint.as_deref(),
                     );
                     stream.push(KfxToken::InlineElement(InlineElement {
                         text,
@@ -1352,19 +1357,22 @@ fn emit_flattened_segments(
                         0,
                     );
 
-                    // Register the innermost style under `state.class_hint`,
-                    // through `register_link_style_id_with_parent` inside a link.
-                    // A tate-chu-yoko run's span takes its link's own style.
+                    // Register the innermost style under `state.class_hint`, as a
+                    // link's inside a link. A tate-chu-yoko run's span takes its
+                    // link's own style.
                     if tcy_in_link.is_some() {
                         let link_style = state
                             .link_node
                             .and_then(|id| chapter.node(id))
                             .map_or(block_style, |n| n.style);
-                        span.style_symbol = Some(ctx.register_link_style_id_with_parent(
-                            link_style,
-                            block_style,
+                        span.style_symbol = Some(ctx.register_run_style(
+                            RunStyle {
+                                style: link_style,
+                                parent: block_style,
+                                is_link: true,
+                                ..Default::default()
+                            },
                             &chapter.styles,
-                            None,
                         ));
                     } else if let Some(style_id) = state.style
                         && let Some(raised) = state.raised.filter(|_| {
@@ -1379,45 +1387,44 @@ fn emit_flattened_segments(
                             vertical_align: raised,
                             ..Default::default()
                         };
-                        let extras: Vec<_> = ctx
+                        let extras = ctx
                             .kfx_properties(&raise)
                             .into_iter()
                             .filter(|(sym, _)| *sym == KfxSymbol::BaselineStyle)
                             .collect();
-                        span.style_symbol = Some(ctx.register_inline_style_with_extras(
-                            style_id,
-                            block_style,
+                        span.style_symbol = Some(ctx.register_run_style(
+                            RunStyle {
+                                style: style_id,
+                                parent: block_style,
+                                class_hint: state.class_hint.as_deref(),
+                                is_link: state.link_to.is_some(),
+                                extras,
+                            },
                             &chapter.styles,
-                            state.class_hint.as_deref(),
-                            state.link_to.is_some(),
-                            &extras,
                         ));
                     } else if let Some(style_id) = state.style {
-                        let style_symbol = if state.link_to.is_some() {
-                            Some(ctx.register_link_style_id_with_parent(
+                        let is_link = state.link_to.is_some();
+                        // A run styled as its block (a `koboSpan`, a bare
+                        // `<span id>`) takes no style_event, as in Kindle
+                        // Previewer's conversions.
+                        if is_link
+                            || !ctx.inline_style_adds_nothing(
                                 style_id,
                                 block_style,
                                 &chapter.styles,
-                                state.class_hint.as_deref(),
-                            ))
-                        } else if ctx.inline_style_adds_nothing(
-                            style_id,
-                            block_style,
-                            &chapter.styles,
-                        ) {
-                            // A run styled as its block (a `koboSpan`, a bare
-                            // `<span id>`) takes no style_event, as in Kindle
-                            // Previewer's conversions.
-                            None
-                        } else {
-                            Some(ctx.register_style_id_with_parent(
-                                style_id,
-                                block_style,
+                            )
+                        {
+                            span.style_symbol = Some(ctx.register_run_style(
+                                RunStyle {
+                                    style: style_id,
+                                    parent: block_style,
+                                    class_hint: state.class_hint.as_deref(),
+                                    is_link,
+                                    ..Default::default()
+                                },
                                 &chapter.styles,
-                                state.class_hint.as_deref(),
-                            ))
-                        };
-                        span.style_symbol = style_symbol;
+                            ));
+                        }
                     }
 
                     // Build KFX attributes
@@ -1460,11 +1467,14 @@ fn emit_flattened_segments(
                         {
                             stream.push(KfxToken::Text(combined.to_string()));
                         } else {
-                            let style_symbol = ctx.register_style_id_with_parent(
-                                tcy_style,
-                                block_style,
+                            let style_symbol = ctx.register_run_style(
+                                RunStyle {
+                                    style: tcy_style,
+                                    parent: block_style,
+                                    class_hint: state.class_hint.as_deref(),
+                                    ..Default::default()
+                                },
                                 &chapter.styles,
-                                state.class_hint.as_deref(),
                             );
                             stream.push(KfxToken::InlineElement(InlineElement {
                                 text,

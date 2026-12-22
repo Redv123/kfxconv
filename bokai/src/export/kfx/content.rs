@@ -184,7 +184,7 @@ pub(super) fn build_chapter_entities_grouped(
             page_style.get_or_insert_with(Default::default).writing_mode = axis;
         }
         if let Some(style) = page_style {
-            let symbol = ctx.register_ir_style_with_hint(&style, Some("page"));
+            let symbol = ctx.register_ir_style(&style, Some("page"));
             fields.push((KfxSymbol::Style as u64, IonValue::Symbol(symbol)));
         }
         IonValue::Struct(fields)
@@ -257,8 +257,8 @@ fn build_illustration_storyline(chapter: &Chapter, ctx: &mut ExportContext) -> I
             continue;
         };
         let resource_symbol = ctx.symbols.get_or_intern(&resource_name);
-        let wrapper_symbol = ctx.register_ir_style(&wrapper_style);
-        let image_symbol = ctx.register_ir_style(&image_style);
+        let wrapper_symbol = ctx.register_ir_style(&wrapper_style, None);
+        let image_symbol = ctx.register_ir_style(&image_style, None);
 
         let wrapper_id = ctx.fragment_ids.next_id();
         let image_id = ctx.fragment_ids.next_id();
@@ -323,10 +323,13 @@ fn build_cover_storyline(chapter: &Chapter, ctx: &mut ExportContext) -> IonValue
                 // Register style and get symbol. Cover image often has a
                 // distinctive source class like `p-cover` — passing it as a
                 // hint keeps that name in the KFX style symbol table.
-                let style_symbol = ctx.register_style_id_with_hint(
-                    node.style,
+                let style_symbol = ctx.register_block_style(
+                    BlockStyle {
+                        style: node.style,
+                        class_hint: chapter.semantics.class(node_id),
+                        ..Default::default()
+                    },
                     &chapter.styles,
-                    chapter.semantics.class(node_id),
                 );
 
                 // Generate unique container ID

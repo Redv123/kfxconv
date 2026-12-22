@@ -7,7 +7,9 @@
 //! and tate-chu-yoko. Their order matters: `inline_axis_box_to_percent` reads
 //! the margins the role strips then drop.
 
+use super::collapse::MarginAdjust;
 use super::context::ExportContext;
+use super::style_schema::KfxValue;
 use super::symbols::KfxSymbol;
 use crate::style::StyleId;
 
@@ -34,7 +36,7 @@ fn with_reader_font_first(stack: &str) -> String {
 }
 
 /// Role-driven property strip applied when converting an IR style for a
-/// specific element role (see [`ExportContext::register_style_id_with_options`]).
+/// specific element role (see [`ExportContext::register_block_style`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum RoleStrip {
     /// No role-specific stripping.
@@ -52,12 +54,49 @@ pub enum RoleStrip {
     RowAlign,
 }
 
-impl ExportContext {
-    /// Register an IR style and return its KFX style symbol.
-    pub fn register_ir_style(&mut self, ir_style: &crate::style::ComputedStyle) -> u64 {
-        self.register_ir_style_with_hint(ir_style, None)
-    }
+/// A property set on top of a converted style.
+pub type KfxProperty = (KfxSymbol, KfxValue);
 
+/// What a block's `$157 style` is made from.
+#[derive(Debug, Clone, Default)]
+pub struct BlockStyle<'a> {
+    pub style: StyleId,
+    /// The style it inherits from: only what differs is stated.
+    pub parent: StyleId,
+    /// The source's `class`, taken as the style's name where it can be.
+    pub class_hint: Option<&'a str>,
+    pub strip: RoleStrip,
+    /// Properties unset ahead of `extras`.
+    pub drop: Vec<KfxSymbol>,
+    pub extras: Vec<KfxProperty>,
+    pub adjust: MarginAdjust,
+}
+
+impl BlockStyle<'_> {
+    /// Nothing to change over the converted style.
+    fn is_plain(&self) -> bool {
+        self.strip == RoleStrip::None
+            && self.drop.is_empty()
+            && self.extras.is_empty()
+            && self.adjust.is_identity()
+    }
+}
+
+/// What an inline run's style is made from.
+#[derive(Debug, Clone, Default)]
+pub struct RunStyle<'a> {
+    pub style: StyleId,
+    /// The style of the block it sits in.
+    pub parent: StyleId,
+    pub class_hint: Option<&'a str>,
+    /// A link's colour goes into its link states.
+    pub is_link: bool,
+    /// Properties an outer inline applies to the run without the run's own
+    /// style inheriting them.
+    pub extras: Vec<KfxProperty>,
+}
+
+impl ExportContext {
     /// `self.style_writing_mode_baseline` as the IR `WritingMode` enum — the
     /// baseline a style's `writing_mode` override is compared against. Set by
     /// the export entry point ahead of any IR style registration.
@@ -150,10 +189,10 @@ impl ExportContext {
         }
     }
 
-    /// Register an IR style with an optional source-class hint — the
+    /// Register a style the export makes up, with an optional source-class hint — the
     /// originating element's `class`, taken as the KFX style symbol when it is a
     /// single valid unclaimed identifier. See `StyleRegistry::register_with_hint`.
-    pub fn register_ir_style_with_hint(
+    pub fn register_ir_style(
         &mut self,
         ir_style: &crate::style::ComputedStyle,
         class_hint: Option<&str>,
@@ -169,7 +208,7 @@ impl ExportContext {
     pub fn kfx_properties(
         &self,
         ir_style: &crate::style::ComputedStyle,
-    ) -> Vec<(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)> {
+    ) -> Vec<KfxProperty> {
         self.build_ir_style(ir_style).iter().cloned().collect()
     }
 
@@ -187,7 +226,6 @@ impl ExportContext {
         is_link: bool,
         inline: crate::formats::kfx::collapse::InlineBox,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
-        use crate::formats::kfx::style_schema::KfxValue;
         let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
         let mut builder = crate::formats::kfx::style_registry::StyleBuilder::new(schema);
         let ir_style = self.prepared_ir_style(ir_style);
@@ -251,7 +289,6 @@ impl ExportContext {
         parent: Option<&crate::style::ComputedStyle>,
     ) {
         use crate::formats::kfx::collapse::font_size_abs_em;
-        use crate::formats::kfx::style_schema::KfxValue;
         let scale = self.font_scale;
         let rem = |v: f64| KfxValue::Dimensioned {
             value: (v * 1e5).round() / 1e5,
@@ -291,7 +328,6 @@ impl ExportContext {
         ir_style: &crate::style::ComputedStyle,
         kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ) {
-        use crate::formats::kfx::style_schema::KfxValue;
         if let Some(src) = ir_style.background_image.as_deref()
             && let Some(name) = self.resource_registry.get_name(src)
             && let Some(symbol) = self.symbols.get(name)
@@ -300,49 +336,9 @@ impl ExportContext {
         }
     }
 
-    /// Register a Link-element style: `register_ir_style_with_hint` plus an
-    /// explicit `underline` (`solid` or `none`) where the cascade set none.
-    pub fn register_link_ir_style_with_hint(
-        &mut self,
-        ir_style: &crate::style::ComputedStyle,
-        class_hint: Option<&str>,
-    ) -> u64 {
-        let kfx_style = self.build_link_ir_style(ir_style);
-        self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
-    }
-
-    /// [`Self::build_ir_style`] for a Link-element IR style, with an explicit
-    /// `underline` field.
-    fn build_link_ir_style(
-        &self,
-        ir_style: &crate::style::ComputedStyle,
-    ) -> crate::formats::kfx::style_registry::ComputedStyle {
-        self.build_ir_style_inner(ir_style, None, true, Default::default())
-    }
-
-    /// Look up or build the memoized base KFX style for `(style_id, parent_id)`.
+    /// Look up or build the memoized base KFX style for `(style_id, parent_id)`,
+    /// a block's placed at `inline` across the page.
     fn build_memoized_ir_style(
-        &mut self,
-        style_id: StyleId,
-        parent_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-        is_link: bool,
-    ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
-        self.build_memoized_ir_style_in(
-            style_id,
-            parent_id,
-            style_pool,
-            class_hint,
-            is_link,
-            Default::default(),
-        )
-    }
-
-    /// [`Self::build_memoized_ir_style`] for a block placed at `inline`
-    /// across the page.
-    fn build_memoized_ir_style_in(
         &mut self,
         style_id: StyleId,
         parent_id: StyleId,
@@ -392,41 +388,30 @@ impl ExportContext {
         self.default_style_symbol
     }
 
-    /// Register an IR style by StyleId.
-    pub fn register_style_id(
+    /// Register an inline run's style, the properties it states over `parent`,
+    /// and return its symbol.
+    pub fn register_run_style(
         &mut self,
-        style_id: StyleId,
+        run: RunStyle<'_>,
         style_pool: &crate::style::StylePool,
     ) -> u64 {
-        self.register_style_id_with_hint(style_id, style_pool, None)
-    }
-
-    /// Register an IR style by StyleId with an optional source-class hint.
-    pub fn register_style_id_with_hint(
-        &mut self,
-        style_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-    ) -> u64 {
-        self.register_style_id_with_parent(style_id, StyleId::DEFAULT, style_pool, class_hint)
-    }
-
-    /// Register an IR style by StyleId, diffing inherited properties against
-    /// `parent_id`.
-    pub fn register_style_id_with_parent(
-        &mut self,
-        style_id: StyleId,
-        parent_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-    ) -> u64 {
-        let Some(kfx_style) =
-            self.build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, false)
-        else {
+        let built = self.build_memoized_ir_style(
+            run.style,
+            run.parent,
+            style_pool,
+            run.class_hint,
+            run.is_link,
+            Default::default(),
+        );
+        if built.is_none() && run.extras.is_empty() {
             return self.cite_default_style();
-        };
+        }
+        let mut kfx_style = built.unwrap_or_default();
+        for (symbol, value) in run.extras {
+            kfx_style.set(symbol, value);
+        }
         self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+            .register_with_hint(kfx_style, run.class_hint, &mut self.symbols)
     }
 
     /// Whether a run styled `style_id` inside a block styled `parent_id`
@@ -440,7 +425,7 @@ impl ExportContext {
     ) -> bool {
         style_id == parent_id
             || self
-                .build_memoized_ir_style(style_id, parent_id, style_pool, None, false)
+                .build_memoized_ir_style(style_id, parent_id, style_pool, None, false, Default::default())
                 .is_none_or(|s| s.is_empty())
     }
 
@@ -453,151 +438,61 @@ impl ExportContext {
         style_id: StyleId,
         parent_id: StyleId,
         style_pool: &crate::style::StylePool,
-    ) -> Option<Vec<(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)>> {
-        use crate::formats::kfx::style_schema::KfxValue;
-        let delta = self.build_memoized_ir_style(style_id, parent_id, style_pool, None, false)?;
+    ) -> Option<Vec<KfxProperty>> {
+        let delta = self.build_memoized_ir_style(style_id, parent_id, style_pool, None, false, Default::default())?;
         if delta.is_empty() || delta.iter().any(|(_, v)| matches!(v, KfxValue::Dimensioned { .. })) {
             return None;
         }
         Some(delta.iter().cloned().collect())
     }
 
-    /// Register an IR style with extra KFX properties, a cell's `table_column_span` /
-    /// `table_row_span`, as part of its identity.
-    pub fn register_style_id_with_extras(
+    /// Register a block's style and return its symbol. The order is fixed: the
+    /// base conversion, collapsed margins, the role's strip, `lh` units, then
+    /// `drop` and `extras`, which have the last word.
+    pub fn register_block_style(
         &mut self,
-        style_id: StyleId,
+        block: BlockStyle<'_>,
         style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-        extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
     ) -> u64 {
-        self.register_style_id_with_options(
-            style_id,
-            StyleId::DEFAULT,
-            style_pool,
-            class_hint,
-            extras,
-            RoleStrip::None,
-            &[],
-            crate::formats::kfx::collapse::MarginAdjust::default(),
-        )
-    }
-
-    /// Register an IR style with parent diffing, optional extra KFX properties,
-    /// optional role-driven property stripping, properties to `drop` before the
-    /// extras are set, and static block-margin overrides.
-    #[allow(clippy::too_many_arguments)]
-    pub fn register_style_id_with_options(
-        &mut self,
-        style_id: StyleId,
-        parent_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-        extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
-        strip: RoleStrip,
-        drop: &[KfxSymbol],
-        adjust: crate::formats::kfx::collapse::MarginAdjust,
-    ) -> u64 {
-        if extras.is_empty()
-            && strip == RoleStrip::None
-            && drop.is_empty()
-            && adjust.is_identity()
-        {
-            return self.register_style_id_with_parent(style_id, parent_id, style_pool, class_hint);
+        if block.is_plain() {
+            let run = RunStyle {
+                style: block.style,
+                parent: block.parent,
+                class_hint: block.class_hint,
+                ..Default::default()
+            };
+            return self.register_run_style(run, style_pool);
         }
         let mut kfx_style = self
-            .build_memoized_ir_style_in(
-                style_id,
-                parent_id,
+            .build_memoized_ir_style(
+                block.style,
+                block.parent,
                 style_pool,
-                class_hint,
+                block.class_hint,
                 false,
-                adjust.inline,
+                block.adjust.inline,
             )
             .unwrap_or_default();
-        let wm = style_pool
-            .get(style_id)
+        let ir_style = style_pool.get(block.style);
+        let wm = ir_style
             .map(|s| self.rendered_writing_mode(s.writing_mode))
             .unwrap_or_else(|| self.ir_style_baseline_writing_mode());
-        if !adjust.is_identity() {
-            let (start_sym, end_sym) = match wm {
-                crate::style::WritingMode::HorizontalTb => {
-                    (KfxSymbol::MarginTop, KfxSymbol::MarginBottom)
-                }
-                crate::style::WritingMode::VerticalRl => {
-                    (KfxSymbol::MarginRight, KfxSymbol::MarginLeft)
-                }
-                crate::style::WritingMode::VerticalLr => {
-                    (KfxSymbol::MarginLeft, KfxSymbol::MarginRight)
-                }
-            };
-            let abs_font = style_pool
-                .get(style_id)
-                .map(crate::formats::kfx::collapse::font_size_abs_em)
-                .unwrap_or(1.0);
-            for (sym, opt) in [
-                (start_sym, adjust.start_abs_em),
-                (end_sym, adjust.end_abs_em),
-            ] {
-                if let Some(v) = opt {
-                    if v == 0.0 {
-                        kfx_style.unset(sym);
-                    } else {
-                        let em = ((v / abs_font) as f64 * 1e5).round() / 1e5;
-                        kfx_style.set(
-                            sym,
-                            crate::formats::kfx::style_schema::KfxValue::Dimensioned {
-                                value: em,
-                                unit: KfxSymbol::Em,
-                            },
-                        );
-                    }
-                }
-            }
-            if adjust.start_extra_lh > 0.0 {
-                let own_lh_em = style_pool.get(style_id).map_or(1.2, |s| {
-                    crate::formats::kfx::collapse::line_height_em(s.line_height)
-                });
-                add_lh_to_margin(&mut kfx_style, start_sym, adjust.start_extra_lh, own_lh_em);
-            }
+        if !block.adjust.is_identity() {
+            set_collapsed_margins(&mut kfx_style, ir_style, wm, block.adjust);
         }
-        match strip {
-            RoleStrip::None => {}
-            RoleStrip::ListIndent => match wm {
-                crate::style::WritingMode::VerticalRl | crate::style::WritingMode::VerticalLr => {
-                    kfx_style.unset(KfxSymbol::MarginTop);
-                    kfx_style.unset(KfxSymbol::PaddingTop);
-                }
-                crate::style::WritingMode::HorizontalTb => {
-                    kfx_style.unset(KfxSymbol::MarginLeft);
-                    kfx_style.unset(KfxSymbol::PaddingLeft);
-                }
-            },
-            RoleStrip::ListMarker => {
-                kfx_style.unset(KfxSymbol::ListStyle);
-                kfx_style.unset(KfxSymbol::ListStylePosition);
-            }
-            RoleStrip::RowAlign => {
-                kfx_style.unset(KfxSymbol::BaselineStyle);
-            }
-            RoleStrip::CellWidth => {
-                kfx_style.unset(KfxSymbol::Width);
-                kfx_style.unset(KfxSymbol::MinWidth);
-                kfx_style.unset(KfxSymbol::MaxWidth);
-            }
-        }
-        // The margin adjust above writes em; restate the block axis in lh.
-        if let Some(ir_style) = style_pool.get(style_id) {
+        strip_for_role(&mut kfx_style, block.strip, wm);
+        // The collapsed margins are in em; restate the block axis in lh.
+        if let Some(ir_style) = ir_style {
             block_axis_box_to_lh(&mut kfx_style, ir_style, wm);
         }
-        for symbol in drop {
-            kfx_style.unset(*symbol);
+        for symbol in block.drop {
+            kfx_style.unset(symbol);
         }
-        for (symbol, value) in extras {
-            kfx_style.set(*symbol, value.clone());
+        for (symbol, value) in block.extras {
+            kfx_style.set(symbol, value);
         }
         self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+            .register_with_hint(kfx_style, block.class_hint, &mut self.symbols)
     }
 
     /// Register the bare tate-chu-yoko (縦中横) style and return its symbol. It
@@ -608,7 +503,7 @@ impl ExportContext {
             text_combine_upright: crate::style::TextCombineUpright::All,
             ..Default::default()
         };
-        self.register_ir_style_with_hint(&s, None)
+        self.register_ir_style(&s, None)
     }
 
     /// Register the bare `nobreak: true` (`white-space: nowrap`) style and
@@ -618,64 +513,92 @@ impl ExportContext {
         let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::new();
         kfx_style.set(
             KfxSymbol::Nobreak,
-            crate::formats::kfx::style_schema::KfxValue::Bool(true),
+            KfxValue::Bool(true),
         );
         self.style_registry
             .register_with_hint(kfx_style, None, &mut self.symbols)
     }
+}
 
-    /// Register a Link element's style by StyleId, diffing inherited properties
-    /// against `parent_id`.
-    pub fn register_link_style_id_with_parent(
-        &mut self,
-        style_id: StyleId,
-        parent_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-    ) -> u64 {
-        let Some(kfx_style) =
-            self.build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, true)
-        else {
-            return self.cite_default_style();
-        };
-        self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
-    }
-
-    /// Register an inline run's style (a link's when `is_link`) diffed against
-    /// `parent_id`, with `extras` set on top: properties an outer inline
-    /// applies to the run without the run's own style inheriting them.
-    pub fn register_inline_style_with_extras(
-        &mut self,
-        style_id: StyleId,
-        parent_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-        is_link: bool,
-        extras: &[(KfxSymbol, crate::formats::kfx::style_schema::KfxValue)],
-    ) -> u64 {
-        let mut kfx_style = self
-            .build_memoized_ir_style(style_id, parent_id, style_pool, class_hint, is_link)
-            .unwrap_or_default();
-        for (symbol, value) in extras {
-            kfx_style.set(*symbol, value.clone());
+/// Set the block-axis margins margin collapsing settled on.
+fn set_collapsed_margins(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    ir_style: Option<&crate::style::ComputedStyle>,
+    wm: crate::style::WritingMode,
+    adjust: MarginAdjust,
+) {
+    let (start_sym, end_sym) = match wm {
+        crate::style::WritingMode::HorizontalTb => {
+            (KfxSymbol::MarginTop, KfxSymbol::MarginBottom)
         }
-        self.style_registry
-            .register_with_hint(kfx_style, class_hint, &mut self.symbols)
+        crate::style::WritingMode::VerticalRl => {
+            (KfxSymbol::MarginRight, KfxSymbol::MarginLeft)
+        }
+        crate::style::WritingMode::VerticalLr => {
+            (KfxSymbol::MarginLeft, KfxSymbol::MarginRight)
+        }
+    };
+    let abs_font = ir_style
+        .map(crate::formats::kfx::collapse::font_size_abs_em)
+        .unwrap_or(1.0);
+    for (sym, opt) in [
+        (start_sym, adjust.start_abs_em),
+        (end_sym, adjust.end_abs_em),
+    ] {
+        if let Some(v) = opt {
+            if v == 0.0 {
+                kfx_style.unset(sym);
+            } else {
+                let em = ((v / abs_font) as f64 * 1e5).round() / 1e5;
+                kfx_style.set(
+                    sym,
+                    KfxValue::Dimensioned {
+                        value: em,
+                        unit: KfxSymbol::Em,
+                    },
+                );
+            }
+        }
     }
-
-    /// Register a Link element's style by StyleId, through
-    /// `register_link_ir_style_with_hint`.
-    pub fn register_link_style_id_with_hint(
-        &mut self,
-        style_id: StyleId,
-        style_pool: &crate::style::StylePool,
-        class_hint: Option<&str>,
-    ) -> u64 {
-        self.register_link_style_id_with_parent(style_id, StyleId::DEFAULT, style_pool, class_hint)
+    if adjust.start_extra_lh > 0.0 {
+        let own_lh_em = ir_style.map_or(1.2, |s| {
+            crate::formats::kfx::collapse::line_height_em(s.line_height)
+        });
+        add_lh_to_margin(kfx_style, start_sym, adjust.start_extra_lh, own_lh_em);
     }
+}
 
-    // Pass 1: Survey / Position Tracking
+/// Drop what an element's role has stated elsewhere.
+fn strip_for_role(
+    kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+    strip: RoleStrip,
+    wm: crate::style::WritingMode,
+) {
+    match strip {
+        RoleStrip::None => {}
+        RoleStrip::ListIndent => match wm {
+            crate::style::WritingMode::VerticalRl | crate::style::WritingMode::VerticalLr => {
+                kfx_style.unset(KfxSymbol::MarginTop);
+                kfx_style.unset(KfxSymbol::PaddingTop);
+            }
+            crate::style::WritingMode::HorizontalTb => {
+                kfx_style.unset(KfxSymbol::MarginLeft);
+                kfx_style.unset(KfxSymbol::PaddingLeft);
+            }
+        },
+        RoleStrip::ListMarker => {
+            kfx_style.unset(KfxSymbol::ListStyle);
+            kfx_style.unset(KfxSymbol::ListStylePosition);
+        }
+        RoleStrip::RowAlign => {
+            kfx_style.unset(KfxSymbol::BaselineStyle);
+        }
+        RoleStrip::CellWidth => {
+            kfx_style.unset(KfxSymbol::Width);
+            kfx_style.unset(KfxSymbol::MinWidth);
+            kfx_style.unset(KfxSymbol::MaxWidth);
+        }
+    }
 }
 
 /// A style's line height in its own em, CSS `normal` taken as 1.2.
@@ -700,7 +623,6 @@ fn line_height_to_lh(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     if kfx_style.get(KfxSymbol::LineHeight).is_none() {
         return;
     }
@@ -725,7 +647,6 @@ fn block_axis_box_to_lh(
     ir_style: &crate::style::ComputedStyle,
     wm: crate::style::WritingMode,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     use crate::style::WritingMode;
     let syms = match wm {
         WritingMode::HorizontalTb => [
@@ -784,7 +705,6 @@ fn inline_axis_box_to_percent(
     wm: crate::style::WritingMode,
     inline: crate::formats::kfx::collapse::InlineBox,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     if wm != crate::style::WritingMode::HorizontalTb {
         return;
     }
@@ -850,7 +770,6 @@ fn add_lh_to_margin(
     extra_lh: f32,
     own_lh_em: f32,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     let existing_lh = match kfx_style.get(sym) {
         None => 0.0,
         Some(KfxValue::Dimensioned { value, unit }) => match unit {
@@ -881,7 +800,6 @@ fn move_link_colour_into_states(
     ir_style: &crate::style::ComputedStyle,
     parent: &crate::style::ComputedStyle,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     let inherited = parent.color.unwrap_or(crate::style::Color::BLACK);
     let colour = kfx_style.get(KfxSymbol::TextColor).cloned();
     kfx_style.unset(KfxSymbol::TextColor);
@@ -910,7 +828,6 @@ fn resolve_logical_alignment(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     direction: KfxSymbol,
 ) {
-    use crate::formats::kfx::style_schema::KfxValue;
     let rtl = direction == KfxSymbol::Rtl;
     // A last line set to the start side is how a justified line ends anyway;
     // Kindle's own conversions drop it, keeping only a last line that moves.
@@ -993,7 +910,6 @@ fn merge_uniform_borders(kfx_style: &mut crate::formats::kfx::style_registry::Co
 /// Complete a tate-chu-yoko (縦中横) style: `text_combine: all` takes
 /// `writing_mode: horizontal_tb`, `character_width: auto` and no `language`.
 fn finalize_tatechuyoko(kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle) {
-    use crate::formats::kfx::style_schema::KfxValue;
     if matches!(
         kfx_style.get(KfxSymbol::TextCombine),
         Some(KfxValue::Symbol(KfxSymbol::All))
@@ -1087,7 +1003,6 @@ mod tests {
     /// unstyled 16px block states 16/13rem.
     #[test]
     fn the_dominant_font_size_becomes_1rem() {
-        use crate::formats::kfx::style_schema::KfxValue;
         use crate::style::{ComputedStyle as Ir, Length};
         let mut ctx = ExportContext::new();
         ctx.font_scale = 16.0 / 13.0;
@@ -1109,7 +1024,6 @@ mod tests {
     /// Kindle Previewer writes them; the inline axis keeps its unit.
     #[test]
     fn block_axis_margins_are_written_in_lh() {
-        use crate::formats::kfx::style_schema::KfxValue;
         use crate::style::{ComputedStyle as Ir, Length, WritingMode};
         let em = |v| KfxValue::Dimensioned {
             value: v,
@@ -1145,7 +1059,6 @@ mod tests {
     /// sides that differ stay per side.
     #[test]
     fn uniform_border_sides_merge_into_one_field() {
-        use crate::formats::kfx::style_schema::KfxValue;
         let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
         let solid = KfxValue::Symbol(KfxSymbol::Solid);
         let thin = KfxValue::Dimensioned {

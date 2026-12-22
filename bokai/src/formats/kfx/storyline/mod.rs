@@ -31,6 +31,7 @@ use crate::model::{Chapter, Node, NodeId, NoteRole, Role};
 use crate::style::CssDecl;
 use std::collections::HashMap;
 use crate::formats::kfx::context::ExportContext;
+use crate::formats::kfx::style_export::{BlockStyle, RoleStrip, RunStyle};
 use crate::style::{ComputedStyle, Length};
 
 /// Shorthand for getting a KfxSymbol as u64.

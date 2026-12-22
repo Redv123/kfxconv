@@ -46,6 +46,7 @@ use crate::formats::kfx::serialization::{
     SerializedEntity, create_entity_data, generate_container_id, serialize_annotated_ion,
     serialize_container,
 };
+use crate::formats::kfx::style_export::BlockStyle;
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::transforms::format_to_kfx_symbol;
 use crate::import::ChapterId;
