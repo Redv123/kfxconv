@@ -10,6 +10,9 @@ members = [
     "sidle/server",
     "sidle/desktop",
 ]
+# A bare `cargo build` or `cargo test` at the root covers bokai alone; the rest
+# take `-p <crate>` or `--workspace`.
+default-members = ["bokai"]
 # jxr/fuzz is its own nightly-only cargo-fuzz workspace.
 exclude = ["jxr/fuzz"]
 
