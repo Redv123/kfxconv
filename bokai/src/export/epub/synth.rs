@@ -422,6 +422,7 @@ fn role_to_tag(role: Role) -> (&'static str, bool, bool) {
         Role::ColumnGroup => ("colgroup", false, true),
         Role::TableHead => ("thead", false, true),
         Role::TableBody => ("tbody", false, true),
+        Role::TableFoot => ("tfoot", false, true),
         Role::TableRow => ("tr", false, true),
         Role::TableCell => ("td", false, true),
         Role::Figure => ("figure", false, true),

@@ -3030,3 +3030,229 @@ fn table_emits_viewer_features_heuristic_columns_and_container_cells() {
         Some(KfxSymbol::Text as u64)
     );
 }
+
+/// One exported storyline element: its own fields, and its style's properties.
+struct Exported {
+    kind: u64,
+    fields: Vec<(u64, IonValue)>,
+    style: crate::formats::kfx::style_registry::ComputedStyle,
+}
+
+impl Exported {
+    /// `width=30%`: a dimensioned style property as `(value, unit)`.
+    fn dim(&self, sym: KfxSymbol) -> Option<(f64, KfxSymbol)> {
+        match self.style.get(sym) {
+            Some(crate::formats::kfx::style_schema::KfxValue::Dimensioned { value, unit }) => {
+                Some(((value * 1e3).round() / 1e3, *unit))
+            }
+            _ => None,
+        }
+    }
+
+    /// A style property holding a symbol.
+    fn sym(&self, sym: KfxSymbol) -> Option<KfxSymbol> {
+        match self.style.get(sym) {
+            Some(crate::formats::kfx::style_schema::KfxValue::Symbol(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    fn field(&self, sym: KfxSymbol) -> Option<&IonValue> {
+        get_field(&self.fields, sym as u64)
+    }
+
+    /// The widths of a table's `column_format`, in percent.
+    fn column_widths(&self) -> Vec<Option<f64>> {
+        self.field(KfxSymbol::ColumnFormat)
+            .and_then(|v| v.as_list())
+            .unwrap_or_default()
+            .iter()
+            .map(|col| {
+                let width = get_field(col.as_struct()?, KfxSymbol::Width as u64)?;
+                let value = get_field(width.as_struct()?, KfxSymbol::Value as u64)?;
+                match value {
+                    IonValue::Decimal(d) => d.replace('d', "e").parse().ok(),
+                    IonValue::Float(f) => Some(*f),
+                    IonValue::Int(i) => Some(*i as f64),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+}
+
+/// Every element `body` exports to, in document order, under author `css`.
+fn export_html(body: &str, css: &str) -> Vec<Exported> {
+    fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
+        if let Some(items) = value.as_list() {
+            for item in items {
+                walk(item, ctx, out);
+            }
+            return;
+        }
+        let Some(fields) = value.unwrap_annotated().as_struct() else {
+            return;
+        };
+        let symbol = |s: KfxSymbol| get_field(fields, s as u64).and_then(|v| v.as_symbol());
+        if let Some(kind) = symbol(KfxSymbol::Type) {
+            out.push(Exported {
+                kind,
+                fields: fields.to_vec(),
+                style: symbol(KfxSymbol::Style)
+                    .and_then(|s| ctx.style_registry.style_by_symbol(s))
+                    .cloned()
+                    .unwrap_or_default(),
+            });
+        }
+        if let Some(children) = get_field(fields, KfxSymbol::ContentList as u64) {
+            walk(children, ctx, out);
+        }
+    }
+    let sheets = [(
+        crate::style::Stylesheet::parse(css),
+        crate::style::Origin::Author,
+    )];
+    let chapter =
+        crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
+    let mut ctx = ExportContext::new();
+    let ion = build_storyline_ion(&chapter, &mut ctx);
+    let mut out = Vec::new();
+    walk(&ion, &ctx, &mut out);
+    out
+}
+
+fn of_kind(elements: &[Exported], kind: KfxSymbol) -> Vec<&Exported> {
+    elements.iter().filter(|e| e.kind == kind as u64).collect()
+}
+
+const CELLS: &str = "<tr><td>a</td><td>b</td></tr>";
+
+/// `border="1"` draws the table `outset` and each cell `inset`.
+#[test]
+fn a_table_border_attribute_draws_the_table_and_its_cells() {
+    use KfxSymbol as S;
+    let out = export_html(&format!("<table border='2'>{CELLS}</table>"), "");
+    let table = of_kind(&out, S::Table)[0];
+    assert_eq!(table.sym(S::BorderStyle), Some(S::Outset));
+    assert_eq!(table.dim(S::BorderWeight), Some((0.9, S::Pt)));
+    let cells = of_kind(&out, S::Container);
+    assert_eq!(cells.len(), 2, "the bordered table keeps its own type");
+    for cell in cells {
+        assert_eq!(cell.sym(S::BorderStyle), Some(S::Inset));
+        assert_eq!(cell.dim(S::BorderWeight), Some((0.45, S::Pt)));
+    }
+
+    let none = export_html(&format!("<table border='0'>{CELLS}</table>"), "");
+    assert!(none.iter().all(|e| e.sym(S::BorderStyle).is_none()));
+    let author = export_html(
+        &format!("<table border='1'>{CELLS}</table>"),
+        "td { border: 2px solid }",
+    );
+    assert_eq!(
+        of_kind(&author, S::Container)[0].sym(S::BorderStyle),
+        Some(S::Solid),
+        "an author rule outranks the attribute"
+    );
+}
+
+#[test]
+fn cells_pad_and_centre_by_default_and_take_cellpadding_and_valign() {
+    use KfxSymbol as S;
+    let first_cell = |table: &str| of_kind(&export_html(table, ""), S::Container)[0].style.clone();
+    let probe = |table: &str| {
+        let cell = Exported {
+            kind: 0,
+            fields: Vec::new(),
+            style: first_cell(table),
+        };
+        (
+            cell.dim(S::PaddingTop),
+            cell.dim(S::PaddingLeft),
+            cell.sym(S::YjVerticalAlign),
+        )
+    };
+    assert_eq!(
+        probe(&format!("<table>{CELLS}</table>")),
+        (
+            Some((0.031, S::Lh)),
+            Some((0.117, S::Percent)),
+            Some(S::Center)
+        )
+    );
+    // The percentage is of the table inside its border.
+    assert_eq!(
+        probe(&format!(
+            "<table border='1' cellpadding='6' cellspacing='4'>{CELLS}</table>"
+        )),
+        (
+            Some((0.188, S::Lh)),
+            Some((0.705, S::Percent)),
+            Some(S::Center)
+        )
+    );
+    assert_eq!(
+        probe(&format!("<table style='width:50%'>{CELLS}</table>")).1,
+        Some((0.234, S::Percent))
+    );
+    assert_eq!(
+        probe("<table><tr valign='top'><td>a</td></tr></table>").2,
+        Some(S::Top)
+    );
+
+    let spaced = export_html(&format!("<table cellspacing='4'>{CELLS}</table>"), "");
+    assert_eq!(
+        of_kind(&spaced, S::Table)[0].dim(S::BorderSpacingHorizontal),
+        Some((1.8, S::Pt))
+    );
+}
+
+#[test]
+fn column_widths_come_from_the_cells_that_state_them() {
+    use KfxSymbol as S;
+    let widths = |rows: &str| {
+        let out = export_html(&format!("<table>{rows}</table>"), "");
+        for cell in of_kind(&out, S::Container) {
+            assert_eq!(cell.dim(S::Width), None, "the column carries the width");
+        }
+        of_kind(&out, S::Table)[0].column_widths()
+    };
+    assert_eq!(
+        widths("<tr><td style='width:30%'>a</td><td>b</td></tr>"),
+        [Some(30.0)]
+    );
+    assert_eq!(
+        widths("<tr><td colspan='2'>wide</td></tr><tr><td width='40%'>a</td><td width='60%'>b</td></tr>"),
+        [Some(40.0), Some(60.0)]
+    );
+    // A cell from the row above fills the first column.
+    assert_eq!(
+        widths("<tr><td rowspan='2'>a</td><td>b</td></tr><tr><td style='width:70%'>c</td></tr>"),
+        [None, Some(70.0)]
+    );
+    assert_eq!(
+        widths("<tr><td style='width:100px'>a</td><td style='width:5em'>b</td></tr>"),
+        [Some(52.632), Some(42.105)]
+    );
+    assert_eq!(
+        widths("<colgroup><col style='width:20%'/><col style='width:80%'/></colgroup><tr><td style='width:50%'>a</td><td>b</td></tr>"),
+        [Some(20.0), Some(80.0)]
+    );
+}
+
+#[test]
+fn a_table_foot_is_a_footer_behind_the_body() {
+    use KfxSymbol as S;
+    let out = export_html(
+        "<table><thead><tr><th>h</th></tr></thead><tfoot><tr><td>f</td></tr></tfoot><tbody><tr><td>b</td></tr></tbody></table>",
+        "",
+    );
+    let sections: Vec<u64> = out
+        .iter()
+        .map(|e| e.kind)
+        .filter(|k| [S::Header as u64, S::Body as u64, S::Footer as u64].contains(k))
+        .collect();
+    assert_eq!(
+        sections,
+        [S::Header as u64, S::Body as u64, S::Footer as u64]
+    );
+}

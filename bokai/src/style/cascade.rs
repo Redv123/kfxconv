@@ -8,7 +8,7 @@ use selectors::parser::{Component, Selector};
 
 use super::declaration::Declaration;
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
-use super::properties::{Display, Length, ROOT_FONT_SIZE_PX};
+use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign};
 use super::style_pool::StylePool;
 use super::types::ComputedStyle;
 use crate::html::element_ref::{BokoSelectors, ElementRef};
@@ -45,11 +45,47 @@ fn cascade_bucket(rule: &MatchedRule) -> u8 {
     }
 }
 
+/// The lowercase tag name of `elem`'s DOM parent.
+fn parent_name(elem: ElementRef<'_>) -> Option<String> {
+    let parent = elem.dom.get(elem.id)?.parent;
+    let name = elem.dom.element_name(parent)?;
+    Some(name.as_ref().to_ascii_lowercase())
+}
+
+/// An attribute of the `<table>` a cell belongs to.
+fn table_attr<'a>(cell: ElementRef<'a>, attr: &str) -> Option<&'a str> {
+    let mut id = cell.dom.get(cell.id)?.parent;
+    while let Some(name) = cell.dom.element_name(id) {
+        if name.as_ref().eq_ignore_ascii_case("table") {
+            return cell.dom.get_attr(id, attr);
+        }
+        id = cell.dom.get(id)?.parent;
+    }
+    None
+}
+
+/// The whole number an HTML attribute value opens with (`6`, `6px`, `10%`).
+fn leading_integer(value: &str) -> Option<u32> {
+    let value = value.trim_start();
+    let end = value
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(value.len());
+    value[..end].parse().ok()
+}
+
+/// A table's `border=` in px: a value with no number (`border`, empty) is 1.
+fn table_border_px(value: &str) -> u32 {
+    leading_integer(value).unwrap_or(1)
+}
+
 /// CSS synthesized from `elem`'s legacy presentational attributes: `align=`
-/// on blocks and table parts, `valign=` on table cells and rows. Older
+/// on blocks and table parts, `valign=` on table cells and rows, `width=` on
+/// tables, columns and cells, and a table's `border=`, `cellspacing=` and
+/// `cellpadding=`, the first and last of which also style its cells. Older
 /// EPUB/MOBI-derived books lay out with these, and Kindle Previewer honours
 /// them as CSS presentational hints.
 fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
+    use std::fmt::Write;
     let name = elem.dom.element_name(elem.id)?.as_ref();
     let aligned = matches!(
         name,
@@ -70,8 +106,10 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
             | "tfoot"
             | "center"
     );
-    let cellish = matches!(name, "td" | "th" | "tr" | "tbody" | "thead" | "tfoot");
-    if !aligned && !cellish {
+    let cell = matches!(name, "td" | "th");
+    let cellish = cell || matches!(name, "tr" | "tbody" | "thead" | "tfoot");
+    let sized = cell || matches!(name, "table" | "col");
+    if !aligned && !cellish && !sized {
         return None;
     }
     let mut css = String::new();
@@ -91,7 +129,67 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
             css.push(';');
         }
     }
+    if sized
+        && let Some(v) = elem.dom.get_attr(elem.id, "width")
+        && let Some(length) = dimension_attr_css(v)
+    {
+        let _ = write!(css, "width: {length};");
+    }
+    if name == "table" {
+        let border = elem.dom.get_attr(elem.id, "border").map(table_border_px);
+        if let Some(px) = border.filter(|px| *px > 0) {
+            let _ = write!(css, "border-style: outset; border-width: {px}px;");
+        }
+        let spacing = elem.dom.get_attr(elem.id, "cellspacing");
+        if let Some(px) = spacing.and_then(leading_integer) {
+            let _ = write!(css, "border-spacing: {px}px;");
+        }
+    }
+    if cell {
+        if table_attr(elem, "border").is_some_and(|v| table_border_px(v) > 0) {
+            css.push_str("border-style: inset; border-width: 1px;");
+        }
+        if let Some(px) = table_attr(elem, "cellpadding").and_then(leading_integer) {
+            let _ = write!(css, "padding: {px}px;");
+        }
+    }
     (!css.is_empty()).then_some(css)
+}
+
+/// An HTML dimension attribute (`200`, `200px`, `40%`) as a CSS length;
+/// `None` for a zero or a value that opens with no number.
+fn dimension_attr_css(value: &str) -> Option<String> {
+    let value = value.trim();
+    let end = value
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(value.len());
+    let number: f32 = value[..end].parse().ok().filter(|n| *n > 0.0)?;
+    let unit = if value[end..].trim_start().starts_with('%') {
+        "%"
+    } else {
+        "px"
+    };
+    Some(format!("{number}{unit}"))
+}
+
+/// The `vertical-align` a table part starts from. A cell takes its row's and
+/// a row its section's, which is `middle` until a rule says otherwise.
+/// `None` for an element that is no table part.
+fn table_part_vertical_align(
+    elem: ElementRef<'_>,
+    parent_style: Option<&ComputedStyle>,
+) -> Option<VerticalAlign> {
+    let holders: &[&str] = match elem.dom.element_name(elem.id)?.as_ref() {
+        "td" | "th" => &["tr"],
+        "tr" => &["tbody", "thead", "tfoot"],
+        "tbody" | "thead" | "tfoot" => &[],
+        _ => return None,
+    };
+    let inherited = parent_name(elem)
+        .filter(|p| holders.contains(&p.as_str()))
+        .and(parent_style)
+        .map(|s| s.vertical_align);
+    Some(inherited.unwrap_or(VerticalAlign::Middle))
 }
 
 /// Copy the CSS-inherited properties of `parent` onto `ComputedStyle::default()`:
@@ -386,6 +484,9 @@ pub fn compute_styles_indexed(
         ComputedStyle::default()
     };
     style.display = initial_display;
+    if let Some(align) = table_part_vertical_align(elem, parent_style) {
+        style.vertical_align = align;
+    }
 
     // `parent_font_px`, read ahead of the declarations, resolves relative font sizes.
     let parent_font_px = parent_style.map_or(ROOT_FONT_SIZE_PX, computed_font_px);

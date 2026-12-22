@@ -301,10 +301,13 @@ fn walk_node_for_export(
         spans.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
     }
     // Lists shed their authored start-edge indent, and table cells shed
-    // authored min/max-width (column_format carries widths).
+    // authored widths (column_format carries them).
     let strip = match node.role {
         Role::UnorderedList | Role::OrderedList => crate::formats::kfx::context::RoleStrip::ListIndent,
         Role::TableCell => crate::formats::kfx::context::RoleStrip::CellWidth,
+        Role::TableRow | Role::TableHead | Role::TableBody | Role::TableFoot => {
+            crate::formats::kfx::context::RoleStrip::RowAlign
+        }
         _ => crate::formats::kfx::context::RoleStrip::None,
     };
     // A run spanning the whole block styles the block, as Send to Kindle
@@ -338,8 +341,19 @@ fn walk_node_for_export(
             .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
 
     // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
-    // `Role::Image`, or `Role::TableCell` (which is already `type: container`).
-    elem.needs_container_wrapper = !matches!(node.role, Role::Rule | Role::Image | Role::TableCell)
+    // `Role::Image`, or a table or part of one, which keeps its own type and
+    // draws its border itself.
+    elem.needs_container_wrapper = !matches!(
+        node.role,
+        Role::Rule
+            | Role::Image
+            | Role::Table
+            | Role::TableHead
+            | Role::TableBody
+            | Role::TableFoot
+            | Role::TableRow
+            | Role::TableCell
+    )
         && chapter
             .styles
             .get(node.style)
@@ -427,8 +441,8 @@ fn walk_node_for_export(
     }
 
     // A `Role::Table` carries viewer features, border collapsing, and its
-    // `<colgroup>` as `column_format` (falling back to text-volume heuristic
-    // widths when no `<colgroup>` is authored).
+    // column widths as `column_format`: the `<col>`s', else its cells', else
+    // text-volume heuristic widths when none are authored.
     if node.role == Role::Table {
         ctx.has_tables = true;
         elem.table_features = true;
@@ -437,6 +451,28 @@ fn walk_node_for_export(
             .get(node.style)
             .is_some_and(|s| s.border_collapse == crate::style::BorderCollapse::Collapse);
         elem.column_format = collect_column_format(chapter, node_id, ctx);
+        if elem.column_format.iter().all(|c| c.fields.is_empty())
+            && let Some(widths) = cell_column_widths(chapter, node_id)
+        {
+            elem.column_format = widths
+                .into_iter()
+                .map(|w| ColumnFormat {
+                    fields: w
+                        .map(|w| {
+                            (
+                                KfxSymbol::Width as u64,
+                                crate::formats::kfx::style_schema::KfxValue::Dimensioned {
+                                    value: (w * 1e3).round() / 1e3,
+                                    unit: KfxSymbol::Percent,
+                                },
+                            )
+                        })
+                        .into_iter()
+                        .collect(),
+                    span: None,
+                })
+                .collect();
+        }
         if elem.column_format.is_empty() {
             elem.column_format = table_column_widths(chapter, node_id)
                 .into_iter()
@@ -608,7 +644,7 @@ fn table_column_widths(chapter: &Chapter, table_id: NodeId) -> Vec<f64> {
     for child in chapter.children(table_id) {
         match chapter.node(child).map(|n| n.role) {
             Some(Role::TableRow) => visit_row(chapter, child, &mut totals),
-            Some(Role::TableHead | Role::TableBody) => {
+            Some(Role::TableHead | Role::TableBody | Role::TableFoot) => {
                 for row in chapter.children(child) {
                     if chapter.node(row).map(|n| n.role) == Some(Role::TableRow) {
                         visit_row(chapter, row, &mut totals);
@@ -630,6 +666,132 @@ fn table_column_widths(chapter: &Chapter, table_id: NodeId) -> Vec<f64> {
         .iter()
         .map(|&t| (90.0 * t as f64 / sum as f64).max(8.0))
         .collect()
+}
+
+/// Every row of a table, in its sections or loose, in order.
+fn table_rows(chapter: &Chapter, table_id: NodeId) -> Vec<NodeId> {
+    let is = |id: NodeId, role: Role| chapter.node(id).is_some_and(|n| n.role == role);
+    let mut rows = Vec::new();
+    for child in chapter.children(table_id) {
+        if is(child, Role::TableRow) {
+            rows.push(child);
+        } else if is(child, Role::TableHead)
+            || is(child, Role::TableBody)
+            || is(child, Role::TableFoot)
+        {
+            rows.extend(chapter.children(child).filter(|r| is(*r, Role::TableRow)));
+        }
+    }
+    rows
+}
+
+/// Column widths in percent from the widths authored on a table's cells: each
+/// column takes the first one a cell spanning only it states, whichever row
+/// holds the cell. The list ends at the last column with a width. `None`
+/// when no cell states one.
+///
+/// Where every column states an absolute length, each is its share of the
+/// table those lengths make, spacing, padding and borders included (100px
+/// beside 5em is 52.632% and 42.105%), as Kindle Previewer writes them.
+fn cell_column_widths(chapter: &Chapter, table_id: NodeId) -> Option<Vec<Option<f64>>> {
+    use crate::formats::kfx::collapse::font_size_abs_em;
+    // CSS px, for a length that states its own size.
+    let px = |len: Length, style: &ComputedStyle| match len {
+        Length::Px(v) => Some(v),
+        Length::Pt(v) => Some(v * 4.0 / 3.0),
+        Length::Em(v) => Some(v * 16.0 * font_size_abs_em(style)),
+        Length::Rem(v) => Some(v * 16.0),
+        Length::Auto | Length::Percent(_) => None,
+    };
+    let mut columns: Vec<Option<&ComputedStyle>> = Vec::new();
+    // Rows a cell above still covers, per column.
+    let mut covered: Vec<u32> = Vec::new();
+    for row in table_rows(chapter, table_id) {
+        let mut col = 0usize;
+        let mut next = vec![0u32; covered.len()];
+        for (at, rows) in covered.iter().enumerate() {
+            next[at] = rows.saturating_sub(1);
+        }
+        for cell in chapter.children(row) {
+            let Some(node) = chapter.node(cell).filter(|n| n.role == Role::TableCell) else {
+                continue;
+            };
+            while covered.get(col).is_some_and(|rows| *rows > 0) {
+                col += 1;
+            }
+            // HTML caps a cell at 1000 columns.
+            let span = chapter.semantics.col_span(cell).unwrap_or(1).clamp(1, 1000) as usize;
+            let rows = chapter.semantics.row_span(cell).unwrap_or(1).max(1);
+            if columns.len() < col + span {
+                columns.resize(col + span, None);
+                next.resize(col + span, 0);
+            }
+            next[col..col + span].fill(rows - 1);
+            if span == 1
+                && columns[col].is_none()
+                && let Some(style) = chapter.styles.get(node.style)
+                && style.width != Length::Auto
+            {
+                columns[col] = Some(style);
+            }
+            col += span;
+        }
+        covered = next;
+    }
+    let last = columns.iter().rposition(|c| c.is_some())?;
+
+    let absolute: Option<Vec<f32>> = columns
+        .iter()
+        .map(|c| c.and_then(|s| px(s.width, s)))
+        .collect();
+    if let Some(widths) = absolute {
+        let edges: f32 = columns
+            .iter()
+            .flatten()
+            .map(|s| {
+                let border = |style: crate::style::BorderStyle, width| {
+                    if style.draws() { px(width, s) } else { None }
+                };
+                [
+                    px(s.padding_left, s),
+                    px(s.padding_right, s),
+                    border(s.border_style_left, s.border_width_left),
+                    border(s.border_style_right, s.border_width_right),
+                ]
+                .into_iter()
+                .flatten()
+                .sum::<f32>()
+            })
+            .sum();
+        let gaps = chapter
+            .node(table_id)
+            .and_then(|n| chapter.styles.get(n.style))
+            .filter(|s| s.border_collapse != crate::style::BorderCollapse::Collapse)
+            .and_then(|s| px(s.border_spacing, s))
+            .unwrap_or(0.0)
+            * (columns.len() + 1) as f32;
+        let total = widths.iter().sum::<f32>() + edges + gaps;
+        return Some(
+            widths
+                .iter()
+                .map(|w| Some(*w as f64 / total as f64 * 100.0))
+                .collect(),
+        );
+    }
+    columns.truncate(last + 1);
+    Some(
+        columns
+            .into_iter()
+            .map(|c| {
+                let style = c?;
+                match style.width {
+                    Length::Percent(p) => Some(p as f64),
+                    // Beside a percentage or an open column: of a 512px page.
+                    len => px(len, style).map(|v| (v as f64 / 5.12).min(100.0)),
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Read `$148 table_column_span` / `$149 table_row_span` out of a named
@@ -673,7 +835,7 @@ fn find_column_group(chapter: &Chapter, table: NodeId) -> Option<NodeId> {
         is_group(child).or_else(|| {
             matches!(
                 chapter.node(child).map(|n| n.role),
-                Some(Role::TableHead | Role::TableBody)
+                Some(Role::TableHead | Role::TableBody | Role::TableFoot)
             )
             .then(|| chapter.children(child).find_map(is_group))
             .flatten()

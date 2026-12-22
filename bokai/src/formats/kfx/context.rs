@@ -740,8 +740,10 @@ pub enum RoleStrip {
     /// Lists shed authored start-edge margin/padding (the renderer's native
     /// gutter replaces them).
     ListIndent,
-    /// Table cells shed authored min/max-width (column_format carries widths).
+    /// Table cells shed authored widths (column_format carries them).
     CellWidth,
+    /// Table rows and sections shed `vertical-align`, which their cells carry.
+    RowAlign,
 }
 
 /// Ruby annotation string → `(ruby_name, ruby_id)`. Annotations group into
@@ -1492,7 +1494,11 @@ impl ExportContext {
                     kfx_style.unset(KfxSymbol::PaddingLeft);
                 }
             },
+            RoleStrip::RowAlign => {
+                kfx_style.unset(KfxSymbol::BaselineStyle);
+            }
             RoleStrip::CellWidth => {
+                kfx_style.unset(KfxSymbol::Width);
                 kfx_style.unset(KfxSymbol::MinWidth);
                 kfx_style.unset(KfxSymbol::MaxWidth);
             }

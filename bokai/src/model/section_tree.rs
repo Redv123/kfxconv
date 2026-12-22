@@ -390,7 +390,7 @@ fn collect_table(chapter: &Chapter, table_id: NodeId) -> (Vec<String>, Vec<Vec<S
                     rows.push(cells);
                 }
             }
-            Role::TableHead | Role::TableBody => {
+            Role::TableHead | Role::TableBody | Role::TableFoot => {
                 for row_id in chapter.children(section_id) {
                     let Some(row) = chapter.node(row_id) else {
                         continue;

@@ -527,6 +527,7 @@ impl Builder<'_, '_> {
             Role::Column => "col",
             Role::TableHead => "thead",
             Role::TableBody => "tbody",
+            Role::TableFoot => "tfoot",
             Role::TableRow => "tr",
             // Calibre never emits `<th>` (it converts row
             // children to `<td>`).

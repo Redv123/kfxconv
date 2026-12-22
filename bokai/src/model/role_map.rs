@@ -55,6 +55,7 @@ pub fn element_to_role_known(local_name: &LocalName) -> Option<Role> {
         "col" => Role::Column,
         "thead" => Role::TableHead,
         "tbody" => Role::TableBody,
+        "tfoot" => Role::TableFoot,
         "tr" => Role::TableRow,
         "td" | "th" => Role::TableCell,
 

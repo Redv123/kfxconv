@@ -190,6 +190,37 @@ fn line_box_abs_em(style: Option<&ComputedStyle>) -> f32 {
     style.map_or(1.2, |s| font_size_abs_em(s) * line_height_em(s.line_height))
 }
 
+/// The share of the page outside a table's content box, for a table in a
+/// block that leaves `inset` outside its own: a percentage width, else its
+/// side margins and padding, and then its side borders.
+fn table_content_inset(style: &ComputedStyle, inset: f32) -> f32 {
+    let abs = font_size_abs_em(style);
+    let available = 1.0 - inset;
+    let share = |len: Length| match len {
+        Length::Percent(p) => available * p / 100.0,
+        other => inline_length_root_em(other, abs).map_or(0.0, |em| em / 32.0),
+    };
+    let mut width = match style.width {
+        Length::Percent(p) if p > 0.0 => available * p / 100.0,
+        _ => {
+            available
+                - share(style.margin_left)
+                - share(style.margin_right)
+                - share(style.padding_left)
+                - share(style.padding_right)
+        }
+    };
+    for (border, weight) in [
+        (style.border_style_left, style.border_width_left),
+        (style.border_style_right, style.border_width_right),
+    ] {
+        if border.draws() {
+            width -= share(weight);
+        }
+    }
+    (1.0 - width).clamp(0.0, 0.9)
+}
+
 impl<'a> Collapser<'a> {
     fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
         let node = self.chapter.node(id)?;
@@ -567,8 +598,9 @@ impl<'a> Collapser<'a> {
     }
 
     /// Record where each block below `id` sits across the page, given where
-    /// `id`'s own content box does. A table's cells take their widths from
-    /// its columns, so nothing passes into one.
+    /// `id`'s own content box does. A table's cells count against the table's
+    /// content box; their widths come from its columns, so nothing passes
+    /// into one.
     fn place_inline(&mut self, id: NodeId, inner: InlineBox) {
         let kids: Vec<NodeId> = self.chapter.children(id).collect();
         for child in kids {
@@ -589,7 +621,15 @@ impl<'a> Collapser<'a> {
             if inner != InlineBox::default() {
                 self.map.entry(child).or_default().inline = inner;
             }
-            if matches!(node.role, Role::Table | Role::Image | Role::Rule) {
+            if node.role == Role::Table {
+                let table = InlineBox {
+                    inset: table_content_inset(style, inner.inset),
+                    left_inset: false,
+                };
+                self.place_cells(child, table);
+                continue;
+            }
+            if matches!(node.role, Role::Image | Role::Rule) {
                 continue;
             }
             // A list's start-edge indent is not exported.
@@ -622,6 +662,19 @@ impl<'a> Collapser<'a> {
                     left_inset: left,
                 },
             );
+        }
+    }
+
+    /// Record `table`, the table's content box, on each cell below `id`.
+    fn place_cells(&mut self, id: NodeId, table: InlineBox) {
+        for child in self.chapter.children(id).collect::<Vec<_>>() {
+            match self.chapter.node(child).map(|n| n.role) {
+                Some(Role::TableCell) => self.map.entry(child).or_default().inline = table,
+                Some(Role::TableHead | Role::TableBody | Role::TableFoot | Role::TableRow) => {
+                    self.place_cells(child, table);
+                }
+                _ => {}
+            }
         }
     }
 

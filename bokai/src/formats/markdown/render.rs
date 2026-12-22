@@ -559,7 +559,7 @@ impl<'a> RenderContext<'a> {
                 self.end_block(role);
             }
 
-            Role::Root | Role::TableHead | Role::TableBody => {
+            Role::Root | Role::TableHead | Role::TableBody | Role::TableFoot => {
                 self.walk_children(id);
             }
 

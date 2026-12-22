@@ -1360,6 +1360,7 @@ fn locate_offset_in_ir(chapter: &mut Chapter, node: NodeId, mut offset: i64) -> 
         | Role::Table
         | Role::TableHead
         | Role::TableBody
+        | Role::TableFoot
         | Role::OrderedList
         | Role::UnorderedList => Located::Remaining(offset),
         // `_`: descend in document order.

@@ -21,6 +21,7 @@ pub fn normalize_table_structure(chapter: &mut Chapter) {
     for table_id in tables {
         hoist_column_group(chapter, table_id);
         normalize_single_table(chapter, table_id);
+        sink_table_foot(chapter, table_id);
     }
 }
 
@@ -58,6 +59,29 @@ fn hoist_column_group(chapter: &mut Chapter, table_id: NodeId) {
     }
 }
 
+/// Move a table's `<tfoot>` behind its other sections: HTML 4 has it written
+/// ahead of the `<tbody>`, and it renders last either way.
+fn sink_table_foot(chapter: &mut Chapter, table_id: NodeId) {
+    let sections: Vec<NodeId> = chapter.children(table_id).collect();
+    let Some(foot) = sections
+        .iter()
+        .copied()
+        .find(|s| chapter.node(*s).map(|n| n.role) == Some(Role::TableFoot))
+    else {
+        return;
+    };
+    let Some(&last) = sections.last().filter(|last| **last != foot) else {
+        return;
+    };
+    detach_child(chapter, table_id, foot);
+    if let Some(f) = chapter.node_mut(foot) {
+        f.next_sibling = None;
+    }
+    if let Some(l) = chapter.node_mut(last) {
+        l.next_sibling = Some(foot);
+    }
+}
+
 /// Unlink `child` from `parent`'s sibling chain, leaving the chain intact.
 fn detach_child(chapter: &mut Chapter, parent: NodeId, child: NodeId) {
     let next = chapter.node(child).and_then(|n| n.next_sibling);
@@ -85,7 +109,7 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
     let has_section_wrapper = chapter.children(table_id).any(|child_id| {
         chapter
             .node(child_id)
-            .map(|n| matches!(n.role, Role::TableHead | Role::TableBody))
+            .map(|n| matches!(n.role, Role::TableHead | Role::TableBody | Role::TableFoot))
             .unwrap_or(false)
     });
 
@@ -250,6 +274,26 @@ mod tests {
             Some(col),
             "the group keeps its columns"
         );
+    }
+
+    /// `<tfoot>` written ahead of `<tbody>` moves behind it.
+    #[test]
+    fn a_leading_table_foot_moves_behind_the_body() {
+        let mut chapter = Chapter::new();
+        let table = chapter.alloc_node(Node::new(Role::Table));
+        chapter.append_child(NodeId::ROOT, table);
+        for role in [Role::TableHead, Role::TableFoot, Role::TableBody] {
+            let section = chapter.alloc_node(Node::new(role));
+            chapter.append_child(table, section);
+        }
+
+        normalize_table_structure(&mut chapter);
+
+        let roles: Vec<Role> = chapter
+            .children(table)
+            .filter_map(|c| chapter.node(c).map(|n| n.role))
+            .collect();
+        assert_eq!(roles, [Role::TableHead, Role::TableBody, Role::TableFoot]);
     }
 
     /// A group in the right place is left alone.

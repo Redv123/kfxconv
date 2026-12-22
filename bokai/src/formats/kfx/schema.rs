@@ -387,6 +387,15 @@ impl KfxSchema {
             },
             vec![],
         );
+        // Table footer section (<tfoot>) → type: footer
+        self.register_element(
+            KfxSymbol::Footer,
+            Strategy::Structure {
+                role: Role::TableFoot,
+                kfx_type: KfxSymbol::Footer,
+            },
+            vec![],
+        );
         self.register_element(
             KfxSymbol::TableRow,
             Strategy::Structure {

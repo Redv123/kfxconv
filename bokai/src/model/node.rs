@@ -52,6 +52,8 @@ pub enum Role {
     TableHead,
     /// Table body section (`<tbody>`).
     TableBody,
+    /// Table footer section (`<tfoot>`).
+    TableFoot,
     /// Table rows.
     TableRow,
     /// Table cells (header vs data is tracked in SemanticMap::is_header_cell).

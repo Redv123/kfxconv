@@ -55,6 +55,7 @@ pub fn is_prunable_role(role: Role) -> bool {
             | Role::Table
             | Role::TableHead
             | Role::TableBody
+            | Role::TableFoot
             | Role::TableRow
     )
 }
