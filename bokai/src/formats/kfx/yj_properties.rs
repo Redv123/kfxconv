@@ -1628,6 +1628,19 @@ mod tests {
     /// Alpha `0x00` reads back as `transparent`, `0xff` as a colour name, and
     /// any other alpha as `rgba()`.
     #[test]
+    fn every_marker_export_writes_reads_back_as_itself() {
+        use crate::formats::kfx::{style_schema::list_marker_symbol, symbols::KfxSymbol};
+        for marker in crate::style::ListStyleType::ALL {
+            let field = (
+                KfxSymbol::ListStyle as u64,
+                IonValue::Symbol(list_marker_symbol(*marker) as u64),
+            );
+            let expected = [("list-style-type".to_string(), marker.as_str().to_string())];
+            assert_eq!(convert(&[field]).items, expected);
+        }
+    }
+
+    #[test]
     fn a_zero_alpha_colour_reads_back_as_transparent() {
         let colour = |property: &str, argb: i64| {
             (

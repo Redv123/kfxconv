@@ -27,6 +27,9 @@ macro_rules! enum_property {
         }
 
         impl $name {
+            /// Every value, in the order declared.
+            pub const ALL: &'static [$name] = &[$($name::$variant),*];
+
             /// Returns the CSS keyword for this value.
             #[inline]
             pub fn as_str(&self) -> &'static str {

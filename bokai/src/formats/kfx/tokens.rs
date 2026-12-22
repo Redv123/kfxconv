@@ -279,32 +279,11 @@ impl TokenStream {
         style_events: Vec<SpanStart>,
     ) {
         self.tokens.push(KfxToken::start_element(ElementStart {
-            role,
-            node_id: None,
             id,
             semantics,
             content_ref,
             style_events,
-            kfx_attrs: Vec::new(),
-            style_symbol: None,
-            style_name: None,
-            needs_container_wrapper: false,
-            has_block_children: false,
-            container_layout: None,
-            inline_style: Vec::new(),
-            render_inline: false,
-            is_image: false,
-            layout_hints: Vec::new(),
-            heading_level: None,
-            source_element: None,
-            word_boundaries: Vec::new(),
-            column_span: None,
-            row_span: None,
-            column_format: Vec::new(),
-            list_start: None,
-            table_features: false,
-            table_border_collapse: false,
-            list_format: ListFormat::default(),
+            ..ElementStart::new(role)
         }));
     }
 

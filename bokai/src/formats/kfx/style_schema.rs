@@ -1164,56 +1164,17 @@ impl StyleSchema {
             ir_key: "list-style-type",
             ir_field: Some(IrField::ListStyleType),
             kfx_symbol: KfxSymbol::ListStyle,
-            transform: ValueTransform::Map(vec![
-                ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
-                ("disc".into(), KfxValue::Symbol(KfxSymbol::Disc)),
-                ("circle".into(), KfxValue::Symbol(KfxSymbol::Circle)),
-                ("square".into(), KfxValue::Symbol(KfxSymbol::Square)),
-                ("decimal".into(), KfxValue::Symbol(KfxSymbol::Numeric)),
-                (
-                    "lower-roman".into(),
-                    KfxValue::Symbol(KfxSymbol::RomanLower),
-                ),
-                (
-                    "upper-roman".into(),
-                    KfxValue::Symbol(KfxSymbol::RomanUpper),
-                ),
-                (
-                    "lower-alpha".into(),
-                    KfxValue::Symbol(KfxSymbol::AlphaLower),
-                ),
-                (
-                    "upper-alpha".into(),
-                    KfxValue::Symbol(KfxSymbol::AlphaUpper),
-                ),
-                (
-                    "decimal-leading-zero".into(),
-                    KfxValue::Symbol(KfxSymbol::DecimalLeadingZero),
-                ),
-                (
-                    "cjk-ideographic".into(),
-                    KfxValue::Symbol(KfxSymbol::CjkIdeographic),
-                ),
-                (
-                    "lower-greek".into(),
-                    KfxValue::Symbol(KfxSymbol::LowerGreek),
-                ),
-                ("katakana".into(), KfxValue::Symbol(KfxSymbol::Katakana)),
-                (
-                    "armenian".into(),
-                    KfxValue::Symbol(KfxSymbol::UpperArmenian),
-                ),
-                ("georgian".into(), KfxValue::Symbol(KfxSymbol::Georgian)),
-                // CSS aliases
-                (
-                    "lower-latin".into(),
-                    KfxValue::Symbol(KfxSymbol::AlphaLower),
-                ),
-                (
-                    "upper-latin".into(),
-                    KfxValue::Symbol(KfxSymbol::AlphaUpper),
-                ),
-            ]),
+            transform: ValueTransform::Map(
+                ir_style::ListStyleType::ALL
+                    .iter()
+                    .map(|m| (m.as_str().into(), KfxValue::Symbol(list_marker_symbol(*m))))
+                    .chain([
+                        // CSS aliases
+                        ("lower-latin".into(), KfxValue::Symbol(KfxSymbol::AlphaLower)),
+                        ("upper-latin".into(), KfxValue::Symbol(KfxSymbol::AlphaUpper)),
+                    ])
+                    .collect(),
+            ),
             context: StyleContext::BlockOnly,
         });
 
@@ -1349,6 +1310,29 @@ impl StyleSchema {
         });
 
         schema
+    }
+}
+
+/// The `$100 list_style` symbol of a marker. `yj_properties` reads the same
+/// symbols back by name.
+pub(crate) fn list_marker_symbol(marker: ir_style::ListStyleType) -> KfxSymbol {
+    use ir_style::ListStyleType as M;
+    match marker {
+        M::None => KfxSymbol::None,
+        M::Disc => KfxSymbol::Disc,
+        M::Circle => KfxSymbol::Circle,
+        M::Square => KfxSymbol::Square,
+        M::Decimal => KfxSymbol::Numeric,
+        M::LowerAlpha => KfxSymbol::AlphaLower,
+        M::UpperAlpha => KfxSymbol::AlphaUpper,
+        M::LowerRoman => KfxSymbol::RomanLower,
+        M::UpperRoman => KfxSymbol::RomanUpper,
+        M::DecimalLeadingZero => KfxSymbol::DecimalLeadingZero,
+        M::CjkIdeographic => KfxSymbol::CjkIdeographic,
+        M::LowerGreek => KfxSymbol::LowerGreek,
+        M::Katakana => KfxSymbol::Katakana,
+        M::Armenian => KfxSymbol::UpperArmenian,
+        M::Georgian => KfxSymbol::Georgian,
     }
 }
 

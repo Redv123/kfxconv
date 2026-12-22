@@ -223,18 +223,11 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
 
     // Emit StartElement token
     stream.push(KfxToken::start_element(ElementStart {
-        role,
-        node_id: None, // Only used during export
         id,
         semantics,
         content_ref,
         style_events,
-        kfx_attrs: Vec::new(),
-        style_symbol: None,             // Symbol ID (for export)
-        style_name,                     // Style name (for import lookup)
-        needs_container_wrapper: false, // Only used during export
-        has_block_children: false,      // Only used during export
-        container_layout: None,
+        style_name, // Style name (for import lookup)
         inline_style,
         render_inline,
         is_image: kfx_type_id == KfxSymbol::Image as u32,
@@ -245,11 +238,8 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         word_boundaries,
         column_span,
         row_span,
-        column_format: Vec::new(),
         list_start,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(role)
     }));
 
     // `tokenize_column_format` emits a table's `<colgroup>` ahead of its rows.

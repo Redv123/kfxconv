@@ -4,6 +4,7 @@
 
 use super::collapse::{font_size_abs_em, inline_length_root_em};
 use super::*;
+use crate::formats::kfx::style_schema::list_marker_symbol;
 use crate::formats::kfx::tokens::ListFormat;
 use crate::style::{ListStylePosition, ListStyleType, WritingMode};
 
@@ -22,22 +23,8 @@ fn style_of(chapter: &Chapter, id: NodeId) -> Option<&ComputedStyle> {
 /// whose style names no marker, as one read from a KFX does, counts in decimal.
 fn marker(style: &ComputedStyle, ordered: bool) -> KfxSymbol {
     match style.list_style_type {
-        ListStyleType::None => KfxSymbol::None,
         ListStyleType::Disc if ordered => KfxSymbol::Numeric,
-        ListStyleType::Disc => KfxSymbol::Disc,
-        ListStyleType::Circle => KfxSymbol::Circle,
-        ListStyleType::Square => KfxSymbol::Square,
-        ListStyleType::Decimal => KfxSymbol::Numeric,
-        ListStyleType::LowerAlpha => KfxSymbol::AlphaLower,
-        ListStyleType::UpperAlpha => KfxSymbol::AlphaUpper,
-        ListStyleType::LowerRoman => KfxSymbol::RomanLower,
-        ListStyleType::UpperRoman => KfxSymbol::RomanUpper,
-        ListStyleType::DecimalLeadingZero => KfxSymbol::DecimalLeadingZero,
-        ListStyleType::CjkIdeographic => KfxSymbol::CjkIdeographic,
-        ListStyleType::LowerGreek => KfxSymbol::LowerGreek,
-        ListStyleType::Katakana => KfxSymbol::Katakana,
-        ListStyleType::Armenian => KfxSymbol::UpperArmenian,
-        ListStyleType::Georgian => KfxSymbol::Georgian,
+        marker => list_marker_symbol(marker),
     }
 }
 

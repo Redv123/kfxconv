@@ -466,32 +466,9 @@ fn test_build_ir_with_image() {
     semantics.insert(SemanticTarget::Src, "cover.jpg".to_string());
 
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Image,
-        node_id: None,
         id: Some(123),
         semantics,
-        content_ref: None,
-        style_events: Vec::new(),
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Image)
     }));
     stream.end_element();
 
@@ -509,35 +486,11 @@ fn test_build_ir_with_image() {
 fn test_build_ir_with_text_content() {
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
-        id: None,
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
         }),
-        style_events: Vec::new(),
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
 
@@ -561,37 +514,15 @@ fn test_build_ir_with_text_content() {
 fn test_build_ir_with_heading() {
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Heading(2),
-        node_id: None,
-        id: None,
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
         }),
-        style_events: Vec::new(),
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
         // A `$790` level alone never promotes; the "heading" hint
         // accompanies it.
         layout_hints: vec!["heading".to_string()],
         heading_level: Some("2".to_string()),
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Heading(2))
     }));
     stream.end_element();
 
@@ -611,10 +542,6 @@ fn test_build_ir_with_link_span() {
     span_semantics.insert(SemanticTarget::Href, "chapter2".to_string());
 
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
-        id: None,
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
@@ -630,26 +557,7 @@ fn test_build_ir_with_link_span() {
             ruby_pairs: Vec::new(),
             kfx_attrs: Vec::new(),
         }],
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
 
@@ -685,11 +593,7 @@ fn test_build_ir_with_link_span() {
 fn test_interleave_style_events_apply_to_runs() {
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
         id: Some(50),
-        semantics: HashMap::new(),
-        content_ref: None,
         // 「いや(3) + child(1) + 　お(2) → 互 sits at offset 6.
         style_events: vec![SpanStart {
             role: Role::Ruby,
@@ -702,60 +606,19 @@ fn test_interleave_style_events_apply_to_runs() {
             ruby_pairs: Vec::new(),
             kfx_attrs: Vec::new(),
         }],
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.push(KfxToken::Text("「いや".to_string()));
     // Nested tate-chu-yoko run: 2 characters of its own, one position
     // in the parent's event space.
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
         id: Some(51),
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
         }),
-        style_events: Vec::new(),
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
         render_inline: true,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
     stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -848,11 +711,7 @@ fn test_interleave_offset_anchor_stamps_in_event_space() {
 
     let mut stream = TokenStream::new();
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
         id: Some(50),
-        semantics: HashMap::new(),
-        content_ref: None,
         style_events: vec![SpanStart {
             role: Role::Ruby,
             node_id: None,
@@ -864,58 +723,17 @@ fn test_interleave_offset_anchor_stamps_in_event_space() {
             ruby_pairs: Vec::new(),
             kfx_attrs: Vec::new(),
         }],
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.push(KfxToken::Text("「いや".to_string()));
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
         id: Some(51),
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
         }),
-        style_events: Vec::new(),
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
         render_inline: true,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
     stream.push(KfxToken::Text("　お互いです".to_string()));
@@ -2305,10 +2123,6 @@ fn test_nested_spans_link_containing_inline() {
     // Link: offset 0, length 19 (entire text)
     // Inline: offset 0, length 2 ("1.")
     stream.push(KfxToken::start_element(ElementStart {
-        role: Role::Paragraph,
-        node_id: None,
-        id: None,
-        semantics: HashMap::new(),
         content_ref: Some(ContentRef {
             name: "content_1".to_string(),
             index: 0,
@@ -2337,26 +2151,7 @@ fn test_nested_spans_link_containing_inline() {
                 ruby_pairs: Vec::new(),
             },
         ],
-        kfx_attrs: Vec::new(),
-        style_symbol: None,
-        style_name: None,
-        needs_container_wrapper: false,
-        has_block_children: false,
-        container_layout: None,
-        inline_style: Vec::new(),
-        render_inline: false,
-        is_image: false,
-        layout_hints: Vec::new(),
-        heading_level: None,
-        source_element: None,
-        word_boundaries: Vec::new(),
-        column_span: None,
-        row_span: None,
-        column_format: Vec::new(),
-        list_start: None,
-        table_features: false,
-        table_border_collapse: false,
-        list_format: Default::default(),
+        ..ElementStart::new(Role::Paragraph)
     }));
     stream.end_element();
 
