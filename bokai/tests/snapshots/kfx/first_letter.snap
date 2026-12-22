@@ -1,0 +1,179 @@
+=== a letter in its line takes a style event
+text "Plain"
+  @0+1 "P" | text_color=#ffff0000
+
+=== a floated larger letter is a drop cap, its size on the block
+text "Plain" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "P" | text_color=#ffff0000
+
+=== a letter at 4em drops over four lines
+text "Plain" | dropcap_chars=1 dropcap_lines=4
+
+=== a floated span keeps its colour and weight as a drop cap
+text "Span" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "S" | font_weight=bold text_color=#ff00aa00
+
+=== a drop cap alone in its block does not enlarge the block
+text "T" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "T" | text_color=#ffff0000
+
+=== punctuation goes with a letter in its line
+text "“Quoted"
+  @0+2 "“Q" | text_color=#ffff0000
+text "“‘Two"
+  @0+3 "“‘T" | text_color=#ffff0000
+text "(Paren)"
+  @0+2 "(P" | text_color=#ffff0000
+text "A. dot"
+  @0+2 "A." | text_color=#ffff0000
+text "「漢字」"
+  @0+2 "「漢" | text_color=#ffff0000
+text "e\u{301}t"
+  @0+2 "e\u{301}" | text_color=#ffff0000
+
+=== a dash before a space is the letter
+text "— Dash"
+  @0+1 "—" | text_color=#ffff0000
+
+=== an opening quote or parenthesis goes with a drop cap
+text "“Quoted" | dropcap_chars=2 dropcap_lines=3
+  @0+2 "“Q" | text_color=#ffff0000
+text "“‘Two" | dropcap_chars=3 dropcap_lines=3
+  @0+3 "“‘T" | text_color=#ffff0000
+text "(Paren)" | dropcap_chars=2 dropcap_lines=3
+  @0+2 "(P" | text_color=#ffff0000
+
+=== a full stop goes with a drop cap
+text "A. dot" | dropcap_chars=2 dropcap_lines=3
+  @0+2 "A." | text_color=#ffff0000
+
+=== a CJK bracket goes with a drop cap
+text "「漢字」" | dropcap_chars=2 dropcap_lines=3
+  @0+2 "「漢" | text_color=#ffff0000
+
+=== a combining accent stays on its drop cap
+text "e\u{301}t" | dropcap_chars=2 dropcap_lines=3
+  @0+2 "e\u{301}" | text_color=#ffff0000
+
+=== a drop cap counts all the punctuation beside its letter
+text "……「漢字" | dropcap_chars=4 dropcap_lines=3
+  @0+4 "……「漢" | text_color=#ffff0000
+text "A... word" | dropcap_chars=4 dropcap_lines=3
+  @0+4 "A..." | text_color=#ffff0000
+text "A...... word" | dropcap_chars=7 dropcap_lines=3
+  @0+7 "A......" | text_color=#ffff0000
+
+=== a floated span of eight characters is a drop cap
+text "ABCDEFGH word" | dropcap_chars=8 dropcap_lines=3
+
+=== a floated sentence is no drop cap
+text "A whole sentence word"
+  @0+16 "A whole sentence" | float=left font_size=3rem
+
+=== a letter in its line is found in bold and keeps its weight
+text "Bold x"
+  @0+1 "B" | font_weight=bold text_color=#ffff0000
+  @1+3 "old" | font_weight=bold
+
+=== a drop cap is found in bold and keeps its weight
+text "Bold x" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "B" | font_weight=bold text_color=#ffff0000
+  @1+3 "old" | font_weight=bold
+
+=== a linked drop cap keeps its link
+text "Link" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "L" link_to=a0 | text_color=#ffff0000
+  @1+3 "ink" link_to=a0
+text "end"
+
+=== a rule on a div reaches its first paragraph only
+text
+  text "One"
+    @0+1 "O" | text_color=#ffff0000
+  text "Two"
+
+=== the inner of two rules has the letter whole
+text
+  text "Plain" | dropcap_chars=1 dropcap_lines=3
+    @0+1 "P" | text_color=#ffff0000
+text
+  text "Link" | dropcap_chars=1 dropcap_lines=3
+    @0+1 "L" link_to=a0 | text_color=#ffff0000
+    @1+3 "ink" link_to=a0
+text "end"
+
+=== a rule on a list reaches its first item
+list list_style=disc list_style_position=outside | margin_bottom=0.833lh margin_top=0.833lh
+  listitem "One"
+    @0+1 "O" | text_color=#ffff0000
+  listitem "Two"
+
+=== a rule on a list item applies
+list list_style=disc list_style_position=outside | margin_bottom=0.833lh margin_top=0.833lh
+  listitem "One"
+    @0+1 "O" | text_color=#ffff0000
+
+=== a rule on a table cell applies
+table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+  body
+    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "One"
+          @0+1 "O" | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt text_color=#ffff0000
+
+=== a rule on a table or a row is ignored
+table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+  body
+    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "One"
+
+=== a rule on a span is ignored
+text "One"
+
+=== a letter in ruby is styled in its line
+text "漢字"
+  @0+1 "漢" ruby_id=1 ruby_name=b_ruby_0 | text_color=#ffff0000
+
+=== a letter in ruby is never floated
+text "漢字"
+  @0+1 "漢" ruby_id=1 ruby_name=b_ruby_0
+
+=== an image before the text leaves no first letter
+text
+  image render=inline resource_name=e0 | height=1.875em width=2.5em
+  "One"
+
+=== white space before a drop cap is dropped
+text "漢字" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "漢" | text_color=#ffff0000
+text "Word" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "W" | text_color=#ffff0000
+
+=== white space in bold before a drop cap is dropped
+text "漢字" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "漢" | text_color=#ffff0000
+
+=== white space before a letter in its line stays
+text "\u{3000}漢字"
+  @1+1 "漢" | text_color=#ffff0000
+
+=== a block of white space has no first letter
+text "end" | margin_top=1.188lh
+
+=== a rule on a div passes over a paragraph of white space
+text
+  text "漢字" | dropcap_chars=1 dropcap_lines=3 margin_top=0.594lh
+    @0+1 "漢" | text_color=#ffff0000
+
+=== generated text opens on its first letter, without a U+200B before it
+text "NOTE \u{200b}body"
+  @0+1 "N" | text_color=#ffff0000
+text "NOTE \u{200b}body" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "N" | text_color=#ffff0000
+
+=== a drop cap generated in a link
+text "Qlink" | dropcap_chars=1 dropcap_lines=3
+  @0+1 "Q" link_to=a0 | text_color=#ffff0000
+  @1+4 "link" link_to=a0
+text "end"

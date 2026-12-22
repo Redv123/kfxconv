@@ -1,0 +1,98 @@
+=== generated text stands between two U+200B
+text "\u{200b}ONE \u{200b}body"
+text "\u{200b}“\u{200b}body\u{200b}”\u{200b}"
+
+=== generated text takes the style of its rule
+text "\u{200b}RED \u{200b}body"
+  @0+6 "\u{200b}RED \u{200b}" | font_weight=bold text_color=#ff00aa00
+
+=== attr() gives the attribute's text
+text "\u{200b}ABTT\u{200b}body"
+
+=== an escaped line break collapses unless white-space keeps it
+text "\u{200b}a b\u{200b}body"
+text "\u{200b}a\nb\u{200b}body"
+
+=== generated text on an inline stays on its line
+text "in \u{200b}S\u{200b}span x"
+text "in \u{200b}S\u{200b}link x"
+  @3+3 "\u{200b}S\u{200b}" link_to=a0
+  @6+4 "link" link_to=a0
+text "end"
+
+=== q takes its quotation marks
+text "a \u{200b}\"\u{200b}b\u{200b}\"\u{200b} c"
+
+=== a floated larger ::before is a drop cap
+text "Drop cap" | dropcap_chars=1 dropcap_lines=3
+
+=== display block or table makes a block of generated text
+text
+  text "\u{200b}B\u{200b}" | text_alignment=right
+  text "body"
+text
+  text "\u{200b}T\u{200b}"
+  text "body"
+
+=== content none or normal and display none generate nothing
+text "body"
+text "body"
+text "body"
+
+=== a rule without content generates nothing
+text "body"
+
+=== hidden text is not generated
+text "body"
+text "body"
+
+=== empty content generates nothing
+text "body"
+
+=== counter() and url() generate nothing
+text "body"
+text "body"
+
+=== a clearfix leaves no box
+text
+  text "a"
+text "b"
+
+=== a clearfix leaves no box where white space is kept
+text
+  text "a"
+text "b"
+
+=== blank text before a floated span leaves it the drop cap
+text "Blank" | dropcap_chars=1 dropcap_lines=3
+
+=== blank generated text leaves no box
+text "body"
+text "body"
+
+=== images, breaks, lists and tables generate nothing
+text
+  "a\nb"
+  image render=inline resource_name=e0 | height=1.875em width=2.5em
+list list_style=disc list_style_position=outside | margin_top=0.833lh
+  listitem "c"
+table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt margin_top=0.833lh
+  body
+    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "d"
+
+=== list items and cells take generated text
+list list_style=disc list_style_position=outside | margin_top=0.833lh
+  listitem "\u{200b}W \u{200b}item"
+table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt margin_top=0.833lh
+  body
+    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "\u{200b}W \u{200b}cell"
+          @0+4 "\u{200b}W \u{200b}" | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+
+=== a div's generated text is a block before its paragraphs
+text
+  text "\u{200b}W\u{200b}"
+  text "para"
