@@ -414,6 +414,39 @@ impl ExportContext {
             .register_with_hint(kfx_style, run.class_hint, &mut self.symbols)
     }
 
+    /// The style of a drop cap's letter: its face and colour. The block's
+    /// `dropcap_*` states its size and place. `None` where it looks as the
+    /// block does.
+    pub fn register_drop_cap_style(
+        &mut self,
+        style_id: StyleId,
+        parent_id: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) -> Option<u64> {
+        let look = [
+            KfxSymbol::FontFamily,
+            KfxSymbol::FontWeight,
+            KfxSymbol::FontStyle,
+            KfxSymbol::TextColor,
+        ];
+        let built = self.build_memoized_ir_style(
+            style_id,
+            parent_id,
+            style_pool,
+            None,
+            false,
+            Default::default(),
+        )?;
+        let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::default();
+        for (symbol, value) in built.iter().filter(|(symbol, _)| look.contains(symbol)) {
+            kfx_style.set(*symbol, value.clone());
+        }
+        (!kfx_style.is_empty()).then(|| {
+            self.style_registry
+                .register_with_hint(kfx_style, None, &mut self.symbols)
+        })
+    }
+
     /// Whether a run styled `style_id` inside a block styled `parent_id`
     /// states nothing its block does not, so a style_event for it would change
     /// nothing.

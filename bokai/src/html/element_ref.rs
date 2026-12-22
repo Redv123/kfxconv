@@ -122,6 +122,7 @@ impl<'a> From<&'a str> for CssNamespace {
 pub enum PseudoElement {
     Before,
     After,
+    FirstLetter,
 }
 
 impl cssparser::ToCss for PseudoElement {
@@ -129,6 +130,7 @@ impl cssparser::ToCss for PseudoElement {
         dest.write_str(match self {
             Self::Before => "::before",
             Self::After => "::after",
+            Self::FirstLetter => "::first-letter",
         })
     }
 }
@@ -208,6 +210,7 @@ impl<'i> selectors::parser::Parser<'i> for BokoSelectors {
         cssparser::match_ignore_ascii_case! { &name,
             "before" => Ok(PseudoElement::Before),
             "after" => Ok(PseudoElement::After),
+            "first-letter" => Ok(PseudoElement::FirstLetter),
             _ => Err(location.new_custom_error(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
             )),

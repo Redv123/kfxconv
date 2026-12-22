@@ -51,7 +51,8 @@ pub use parse::{CssRule, Origin, Specificity, Stylesheet, TextDecorationValue};
 
 // Re-export cascade function
 pub use cascade::{
-    CascadeIndex, CascadeScratch, compute_generated_text, compute_styles, compute_styles_indexed,
+    CascadeIndex, CascadeScratch, compute_first_letter_style, compute_generated_text,
+    compute_styles, compute_styles_indexed,
 };
 
 // Re-export macro for internal use

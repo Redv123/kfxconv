@@ -526,6 +526,18 @@ pub fn compute_generated_text(
     (!text.is_empty()).then_some((style, text))
 }
 
+/// The style of `elem`'s `::first-letter`, set inside `parent_style`; `None`
+/// where no rule states one.
+pub fn compute_first_letter_style(
+    elem: ElementRef<'_>,
+    index: &CascadeIndex<'_>,
+    parent_style: &ComputedStyle,
+    scratch: &mut CascadeScratch,
+) -> Option<ComputedStyle> {
+    compute_pseudo_style(elem, PseudoElement::FirstLetter, index, parent_style, scratch)
+        .map(|(style, _)| style)
+}
+
 /// The style and `content` the rules for `elem`'s `pseudo` compute to; `None`
 /// where there are none.
 fn compute_pseudo_style<'a>(

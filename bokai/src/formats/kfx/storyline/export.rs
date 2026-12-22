@@ -821,6 +821,8 @@ pub(super) struct InlineState {
     /// `vertical-align` is not inherited, but text nested in a raised inline
     /// is raised with it: `<sup><a>1</a></sup>` keeps the link superscript.
     raised: Option<crate::style::VerticalAlign>,
+    /// Inside a drop cap's span, whose size and place its block states.
+    drop_cap: bool,
 }
 
 /// True when `state` names a `noteref` `epub:type` or a `NoteRole::Reference`.
@@ -973,11 +975,9 @@ pub(super) fn flatten_inline_content(
         } else {
             state.link_node
         },
-        // Styles: innermost wins (child overrides parent). A drop cap's span
-        // gives its look to the block's `dropcap_*` and keeps no style.
-        style: if (node.role == Role::Inline || node.role == Role::Link)
-            && !is_drop_cap_span(chapter, node_id)
-        {
+        drop_cap: state.drop_cap || is_drop_cap_span(chapter, node_id),
+        // Styles: innermost wins (child overrides parent).
+        style: if node.role == Role::Inline || node.role == Role::Link {
             Some(node.style)
         } else {
             state.style
@@ -1244,7 +1244,11 @@ fn emit_flattened_segments(
                     // Register the innermost style under `state.class_hint`, as a
                     // link's inside a link. A tate-chu-yoko run's span takes its
                     // link's own style.
-                    if tcy_in_link.is_some() {
+                    if state.drop_cap {
+                        span.style_symbol = state.style.and_then(|style| {
+                            ctx.register_drop_cap_style(style, block_style, &chapter.styles)
+                        });
+                    } else if tcy_in_link.is_some() {
                         let link_style = state
                             .link_node
                             .and_then(|id| chapter.node(id))

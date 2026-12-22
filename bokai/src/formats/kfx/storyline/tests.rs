@@ -2100,6 +2100,40 @@ fn a_floated_initial_becomes_a_native_drop_cap() {
     assert_eq!(drop_cap_of(&chapter, p), Some((1, 3)));
 }
 
+/// A drop cap, from a floated `<span>` or a `::first-letter` rule, keeps its
+/// colour and weight in a style_event; its size and float are the block's to
+/// state.
+#[test]
+fn a_drop_cap_keeps_its_colour_and_leaves_its_size_to_the_block() {
+    use KfxSymbol as S;
+    use crate::formats::kfx::style_schema::KfxValue;
+    let look = "float: left; font-size: 3em; color: #00aa00; font-weight: bold";
+    let span = format!("<p><span style='{look}'>T</span>he rest</p>");
+    let rule = format!("p::first-letter {{ {look} }}");
+    for (body, css) in [(span.as_str(), ""), ("<p>The rest</p>", rule.as_str())] {
+        let (out, ctx) = export_html_with(body, css, S::HorizontalTb);
+        let block = of_kind(&out, S::Text)[0];
+        assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
+        assert_eq!(block.style.get(S::DropcapLines), Some(&KfxValue::Integer(3)));
+        let events = block.field(S::StyleEvents).and_then(|e| e.as_list()).unwrap();
+        assert_eq!(events.len(), 1);
+        let style = get_field(events[0].as_struct().unwrap(), S::Style as u64)
+            .and_then(|s| s.as_symbol())
+            .and_then(|s| ctx.style_registry.style_by_symbol(s))
+            .unwrap();
+        let mut set: Vec<S> = style.iter().map(|(s, _)| *s).collect();
+        set.sort_by_key(|s| *s as u64);
+        assert_eq!(set, [S::FontWeight, S::TextColor]);
+    }
+
+    // A paragraph of one letter does not take the letter's size on itself.
+    let out = export_html("<p>T</p>", "p::first-letter { float: left; font-size: 3em }");
+    let block = of_kind(&out, S::Text)[0];
+    assert_eq!(block.style.get(S::DropcapChars), Some(&KfxValue::Integer(1)));
+    assert!(block.style.get(S::FontSize).is_none());
+    assert!(block.field(S::StyleEvents).is_none());
+}
+
 /// An opaque background takes the wrapper Kindle Previewer paints a
 /// block's `fill_color` on; a transparent one does not.
 #[test]
@@ -2896,6 +2930,11 @@ fn export_html(body: &str, css: &str) -> Vec<Exported> {
 
 /// [`export_html`] in a document of writing mode `wm`.
 fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
+    export_html_with(body, css, wm).0
+}
+
+/// [`export_html_in`], and the context that holds the styles it registered.
+fn export_html_with(body: &str, css: &str, wm: KfxSymbol) -> (Vec<Exported>, ExportContext) {
     fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
         if let Some(items) = value.as_list() {
             for item in items {
@@ -2936,7 +2975,7 @@ fn export_html_in(body: &str, css: &str, wm: KfxSymbol) -> Vec<Exported> {
     let ion = build_storyline_ion(&chapter, &mut ctx);
     let mut out = Vec::new();
     walk(&ion, &ctx, &mut out);
-    out
+    (out, ctx)
 }
 
 fn of_kind(elements: &[Exported], kind: KfxSymbol) -> Vec<&Exported> {

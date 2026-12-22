@@ -1,15 +1,17 @@
 //! Transform ArenaDom to Chapter.
 
 use html5ever::ns;
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
 use super::element_ref::{ElementRef, PseudoElement};
 use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
-use crate::model::{Chapter, Node, NodeId, Role};
+use crate::model::{Chapter, Node, NodeId, Role, TextRange};
 use crate::style::{
-    CascadeIndex, CascadeScratch, ComputedStyle, Display, Length, Origin, Stylesheet, WhiteSpace,
-    compute_generated_text, compute_styles_indexed, dimension_attr,
+    CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet, WhiteSpace,
+    compute_first_letter_style, compute_generated_text, compute_styles_indexed, dimension_attr,
 };
 
 /// User agent stylesheet.
@@ -52,6 +54,8 @@ struct TransformContext<'a> {
     /// Map from ArenaNodeId to Chapter NodeId
     node_map: std::collections::HashMap<ArenaNodeId, NodeId>,
     run: InlineRun,
+    /// The inlines `::first-letter` rules made, which take no second one.
+    first_letters: std::collections::HashSet<NodeId>,
 }
 
 impl<'a> TransformContext<'a> {
@@ -63,6 +67,7 @@ impl<'a> TransformContext<'a> {
             chapter: Chapter::new(),
             node_map: std::collections::HashMap::new(),
             run: InlineRun::default(),
+            first_letters: std::collections::HashSet::new(),
         }
     }
 
@@ -141,6 +146,7 @@ impl<'a> TransformContext<'a> {
         // Process body's children as children of IR root, inheriting body's style
         self.process_contents(body, NodeId::ROOT, &body_style);
         self.break_line();
+        self.style_first_letter(body, NodeId::ROOT);
 
         self.chapter
     }
@@ -189,6 +195,107 @@ impl<'a> TransformContext<'a> {
         if block {
             self.break_line();
         }
+    }
+
+    /// Set the first letter of the block `ir_id` in an inline of its own,
+    /// styled by `dom_id`'s `::first-letter` over the run it opens. A floated
+    /// one moves to the front of its block, where a drop cap stands.
+    fn style_first_letter(&mut self, dom_id: ArenaNodeId, ir_id: NodeId) {
+        let Some(text) = first_text(&self.chapter, ir_id) else {
+            return;
+        };
+        let Some(node) = self.chapter.node(text).cloned() else {
+            return;
+        };
+        let Some(parent) = node.parent.filter(|p| !self.first_letters.contains(p)) else {
+            return;
+        };
+        let parent_style = self
+            .chapter
+            .node(parent)
+            .and_then(|p| self.chapter.styles.get(p.style))
+            .cloned()
+            .unwrap_or_default();
+        let Some(style) = compute_first_letter_style(
+            ElementRef::new(self.dom, dom_id),
+            &self.cascade_index,
+            &parent_style,
+            &mut self.cascade_scratch,
+        ) else {
+            return;
+        };
+        let (block, link, in_ruby) = self.inlines_around(text);
+        let floated = style.float != Float::None;
+        // Lifted out of its ruby, a letter would lose its reading.
+        if floated && in_ruby {
+            return;
+        }
+
+        let (lead, letter) = first_letter_len(self.chapter.text(node.text));
+        let generated = self.chapter.semantics.is_generated(text);
+        let mut inline = Node::new(Role::Inline);
+        inline.style = self.chapter.styles.intern(style);
+        let inline = self.chapter.alloc_node(inline);
+        self.first_letters.insert(inline);
+        let piece = |ctx: &mut Self, start: u32, len: u32| {
+            let id = ctx.chapter.alloc_node(Node::text(TextRange::new(start, len)));
+            if generated {
+                ctx.chapter.semantics.set_generated(id);
+            }
+            id
+        };
+        let start = node.text.start;
+        let letter_text = piece(self, start + lead, letter);
+        let mut parts = Vec::new();
+        if lead > 0 {
+            parts.push(piece(self, start, lead));
+        }
+        if !floated {
+            parts.push(inline);
+        }
+        let rest = lead + letter;
+        if rest < node.text.len {
+            parts.push(piece(self, start + rest, node.text.len - rest));
+        }
+        self.chapter.replace_with(text, &parts);
+
+        let mut holder = inline;
+        if floated {
+            // The letter leaves its link behind, but not where it leads.
+            if let Some(href) = link.and_then(|l| self.chapter.semantics.href(l)) {
+                let href = href.to_string();
+                let mut link = Node::new(Role::Link);
+                link.style = self.chapter.node(inline).map(|n| n.style).unwrap_or_default();
+                holder = self.chapter.alloc_node(link);
+                self.chapter.semantics.set_href(holder, &href);
+                self.chapter.append_child(inline, holder);
+            }
+            let children: Vec<NodeId> = self.chapter.children(block).collect();
+            for &child in &children {
+                self.chapter.detach(child);
+            }
+            for child in std::iter::once(inline).chain(children) {
+                self.chapter.append_child(block, child);
+            }
+        }
+        self.chapter.append_child(holder, letter_text);
+    }
+
+    /// The block `text` is set in, the link around it, and whether a ruby is.
+    fn inlines_around(&self, text: NodeId) -> (NodeId, Option<NodeId>, bool) {
+        let mut link = None;
+        let mut in_ruby = false;
+        let mut current = text;
+        while let Some(parent) = self.chapter.node(current).and_then(|n| n.parent) {
+            current = parent;
+            match self.chapter.node(parent).map(|n| n.role) {
+                Some(Role::Link) => link = Some(parent),
+                Some(Role::Ruby) => in_ruby = true,
+                Some(Role::Inline) => {}
+                _ => break,
+            }
+        }
+        (current, link, in_ruby)
     }
 
     /// Process children of a DOM node.
@@ -400,6 +507,7 @@ impl<'a> TransformContext<'a> {
                 }
                 if line_edge {
                     self.break_line();
+                    self.style_first_letter(dom_id, ir_id);
                 } else if atomic {
                     self.run.last = Some(OBJECT);
                 }
@@ -526,6 +634,49 @@ impl<'a> TransformContext<'a> {
             self.chapter.detach(node);
         }
     }
+}
+
+/// The text node the first letter of `block` is in: none where a picture, a
+/// line break or a table comes first.
+fn first_text(chapter: &Chapter, block: NodeId) -> Option<NodeId> {
+    /// `Err` ends the search.
+    fn walk(chapter: &Chapter, id: NodeId) -> Result<Option<NodeId>, ()> {
+        for child in chapter.children(id) {
+            let Some(node) = chapter.node(child) else {
+                continue;
+            };
+            let found = match node.role {
+                Role::Text => chapter
+                    .text(node.text)
+                    .contains(|c| !is_html_whitespace(c))
+                    .then_some(child),
+                Role::Image | Role::Break | Role::Rule | Role::Table => return Err(()),
+                _ => walk(chapter, child)?,
+            };
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
+    }
+    walk(chapter, block).ok().flatten()
+}
+
+/// The byte lengths of the white space `text` opens with, and of its first
+/// letter with the punctuation on either side of it.
+fn first_letter_len(text: &str) -> (u32, u32) {
+    let punctuation =
+        |c: char| c.general_category_group() == GeneralCategoryGroup::Punctuation;
+    let trimmed = text.trim_start();
+    let after_opening = trimmed.trim_start_matches(punctuation);
+    let after_letter = match after_opening.graphemes(true).next() {
+        Some(letter) if !letter.starts_with(char::is_whitespace) => {
+            after_opening[letter.len()..].trim_start_matches(punctuation)
+        }
+        _ => after_opening,
+    };
+    let lead = text.len() - trimmed.len();
+    (lead as u32, (trimmed.len() - after_letter.len()) as u32)
 }
 
 /// Whether an element of this role takes `::before` and `::after` text: not
@@ -941,6 +1092,99 @@ mod tests {
             align(chapter.node(p).unwrap().style),
             crate::style::TextAlign::Right
         );
+    }
+
+    /// Each inline a `::first-letter` rule makes: its text, and the role of
+    /// its parent.
+    fn first_letters(css: &str, body: &str) -> Vec<(String, Role)> {
+        let css = format!("{css} .n::first-letter {{ color: red }} .f::first-letter {{ color: red; float: left; font-size: 3em }}");
+        let chapter = compile_styled(&css, body);
+        let red = Some(crate::style::Color::rgb(255, 0, 0));
+        let mut out = Vec::new();
+        for id in chapter.iter_dfs() {
+            let node = chapter.node(id).unwrap();
+            if node.role == Role::Inline && chapter.styles.get(node.style).unwrap().color == red {
+                let mut text = String::new();
+                let mut at = id;
+                while let Some(child) = chapter.children(at).next() {
+                    at = child;
+                    text.push_str(chapter.text(chapter.node(at).unwrap().text));
+                }
+                out.push((text, chapter.node(node.parent.unwrap()).unwrap().role));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn first_letter_takes_the_punctuation_beside_it() {
+        for (body, letter) in [
+            ("Plain", "P"),
+            ("“Quoted", "“Q"),
+            ("“‘Two", "“‘T"),
+            ("(Paren)", "(P"),
+            ("A. dot", "A."),
+            ("— Dash", "—"),
+            ("漢字", "漢"),
+            ("「漢字」", "「漢"),
+            ("e\u{301}t", "e\u{301}"),
+            ("  spaced", "s"),
+            ("A", "A"),
+        ] {
+            for class in ["n", "f"] {
+                let body = format!(r#"<p class="{class}">{body}</p>"#);
+                assert_eq!(
+                    first_letters("", &body),
+                    [(letter.to_string(), Role::Paragraph)],
+                    "{body}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn first_letter_is_found_through_inlines_and_blocks() {
+        let one = |letter: &str, role| vec![(letter.to_string(), role)];
+        for (body, expected) in [
+            (r#"<p class="n"><b>Bold</b> x</p>"#, one("B", Role::Inline)),
+            (r#"<p class="f"><b>Bold</b> x</p>"#, one("B", Role::Paragraph)),
+            (r##"<p class="f"><a href="#z">Link</a></p>"##, one("L", Role::Paragraph)),
+            (r#"<div class="n"> <p>One</p><p>Two</p></div>"#, one("O", Role::Paragraph)),
+            (r#"<div class="n"><p class="n">One</p></div>"#, one("O", Role::Paragraph)),
+            (r#"<div class="n"><ul><li>One</li></ul></div>"#, one("O", Role::ListItem)),
+            (r#"<p class="n"><ruby>漢<rt>x</rt></ruby></p>"#, one("漢", Role::Ruby)),
+            (r#"<p class="f"><ruby>漢<rt>x</rt></ruby></p>"#, vec![]),
+            (r#"<p class="n"><img src="a.png"/>One</p>"#, vec![]),
+            (r#"<p><span class="n">One</span></p>"#, vec![]),
+            (r#"<p class="n"></p>"#, vec![]),
+        ] {
+            assert_eq!(first_letters("", body), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn first_letter_leaves_the_text_as_it_was() {
+        for body in [
+            r#"<p class="f"><b>Bold</b> start</p>"#,
+            r##"<p class="f"><a href="#z">L</a>ink</p>"##,
+            r#"<div class="n"><p class="f">“Both rules</p></div>"#,
+        ] {
+            let css = ".n::first-letter { color: red } .f::first-letter { float: left; font-size: 3em }";
+            assert_eq!(
+                block_texts(&compile_styled(css, body)),
+                block_texts(&compile(body)),
+                "{body}"
+            );
+        }
+        let linked = compile_styled(
+            "p::first-letter { float: left; font-size: 3em }",
+            r##"<p><a href="#z">Link</a></p>"##,
+        );
+        let hrefs = linked
+            .iter_dfs()
+            .filter(|&id| linked.semantics.href(id) == Some("#z"))
+            .count();
+        assert_eq!(hrefs, 2, "the letter leads where the rest of the link does");
     }
 
     /// The rule of a pseudo-element never styles the element, and leaves the
