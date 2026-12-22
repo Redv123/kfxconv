@@ -1,203 +1,203 @@
 === cells pad and centre by default
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === border=N draws the table outset at N and its cells inset at 1
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=outset border_weight=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.118percent padding_right=0.118percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.118percent padding_right=0.118percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === border=0 draws nothing
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === an author border outranks the attribute
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff333333 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=solid border_weight=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.118percent padding_right=0.118percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.118percent padding_right=0.118percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=outset border_weight=0.45pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=none border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | border_style=none border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === a collapsed table says so
 table border_spacing_horizontal=0pt border_spacing_vertical=0pt table_border_collapse=true yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=outset border_weight=0.45pt table_border_collapse=true
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt table_border_collapse=true
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_border_collapse=true yj.vertical_align=center
+    table_row
+      container layout=vertical | border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === the table's border model stays out of what its cells hold
 table border_spacing_horizontal=0pt border_spacing_vertical=0pt column_format=[{width=54percent} {width=36percent}] table_border_collapse=true yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt table_border_collapse=true
   body
-    table_row | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt table_border_collapse=true
-      container layout=vertical | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_border_collapse=true yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a bold"
-          @2+4 "bold" | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt font_weight=bold table_border_collapse=true
-      container layout=vertical | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_border_collapse=true yj.vertical_align=center
-        text "p1" | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt table_border_collapse=true
-        text "p2" | border_spacing_horizontal=2.25pt border_spacing_vertical=2.25pt table_border_collapse=true
+          @2+4 "bold" | font_weight=bold
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "p1"
+        text "p2"
 
 === cellpadding and cellspacing, of the table inside its border
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=1.8pt border_spacing_vertical=1.8pt border_style=outset border_weight=0.45pt
   body
-    table_row | border_spacing_horizontal=1.8pt border_spacing_vertical=1.8pt
-      container layout=vertical | border_spacing_horizontal=1.8pt border_spacing_vertical=1.8pt border_style=inset border_weight=0.45pt padding_bottom=0.188lh padding_left=0.705percent padding_right=0.705percent padding_top=0.188lh yj.vertical_align=center
+    table_row
+      container layout=vertical | border_style=inset border_weight=0.45pt padding_bottom=0.188lh padding_left=0.705percent padding_right=0.705percent padding_top=0.188lh yj.vertical_align=center
         text "a"
 
 === cell padding is a share of a narrower table
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt sizing_bounds=content_bounds width=50percent
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.234percent padding_right=0.234percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.234percent padding_right=0.234percent padding_top=0.031lh yj.vertical_align=center
         text "a"
 
 === cells align as their row or section does
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=top
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=top
         text "a"
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=bottom
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=bottom
         text "a"
 table column_format=[{width=45percent} {width=45percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-  body | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=top
+  body
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=top
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh
         text "b"
 
 === a cell's width is its column's
 table column_format=[{width=30percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "b"
 
 === any row may state a column's width
 table column_format=[{width=20percent} {width=30percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "b"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "c"
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "d"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "e"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "f"
 
 === a cell across columns leaves their widths to other rows
 table column_format=[{width=40percent} {width=60percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_column_span=2 yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_column_span=2 yj.vertical_align=center
         text "wide"
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "b"
 
 === a cell from the row above fills its column
 table column_format=[{is_empty=false} {width=70percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_row_span=2 yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_row_span=2 yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "b"
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "c"
 
 === lengths become shares of the table
 table column_format=[{width=52.632percent} {width=42.105percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "b"
 
 === col outranks a cell's width
 table column_format=[{sizing_bounds=content_bounds width=20percent} {sizing_bounds=content_bounds width=80percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh sizing_bounds=content_bounds yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "b"
 
 === without a width, columns share by their text
 table column_format=[{width=8percent} {width=83.571percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "A"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "Longer header"
 
 === a foot is a footer behind the body
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-  header | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt font_weight=bold padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh text_alignment=center yj.vertical_align=center
+  header
+    table_row
+      container layout=vertical | font_weight=bold padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh text_alignment=center yj.vertical_align=center
         text "h"
-  body | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+  body
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "b"
-  footer | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+  footer
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "f"
 
 === cells span rows and columns
 table column_format=[{width=60percent} {width=30percent}] yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_row_span=2 yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_row_span=2 yj.vertical_align=center
         text "a"
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "b"
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "c"
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_column_span=2 yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh table_column_span=2 yj.vertical_align=center
         text "d"
 
 === a nested table stays nested
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=outset border_weight=0.45pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
-        text "a" | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
+    table_row
+      container layout=vertical | border_style=inset border_weight=0.45pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+        text "a"
         table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
           body
-            table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-              container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+            table_row
+              container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
                 text "inner"

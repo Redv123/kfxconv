@@ -116,7 +116,7 @@ css: .w::before { content: "W" }
 <table class="w"><tr class="w"><td>d</td></tr></table>
 
 === list items and cells take generated text
-previewer: differs: no style event over the text in the cell
+previewer: same
 css: .w::before { content: "W " }
 <ul><li class="w">item</li></ul>
 <table><tr><td class="w">cell</td></tr></table>

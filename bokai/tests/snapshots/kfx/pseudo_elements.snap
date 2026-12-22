@@ -78,8 +78,8 @@ list list_style=disc list_style_position=outside | margin_top=0.833lh
   listitem "c"
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt margin_top=0.833lh
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "d"
 
 === list items and cells take generated text
@@ -87,10 +87,9 @@ list list_style=disc list_style_position=outside | margin_top=0.833lh
   listitem "\u{200b}W \u{200b}item"
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt margin_top=0.833lh
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "\u{200b}W \u{200b}cell"
-          @0+4 "\u{200b}W \u{200b}" | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
 
 === a div's generated text is a block before its paragraphs
 text

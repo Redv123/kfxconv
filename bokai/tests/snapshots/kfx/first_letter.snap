@@ -116,16 +116,16 @@ list list_style=disc list_style_position=outside | margin_bottom=0.833lh margin_
 === a rule on a table cell applies
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "One"
-          @0+1 "O" | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt text_color=#ffff0000
+          @0+1 "O" | text_color=#ffff0000
 
 === a rule on a table or a row is ignored
 table yj.table_features=[pan_zoom scale_fit] yj.table_selection_mode=yj.regional | border_color=#ff808080 border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
   body
-    table_row | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt
-      container layout=vertical | border_spacing_horizontal=0.9pt border_spacing_vertical=0.9pt padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
+    table_row
+      container layout=vertical | padding_bottom=0.031lh padding_left=0.117percent padding_right=0.117percent padding_top=0.031lh yj.vertical_align=center
         text "One"
 
 === a rule on a span is ignored

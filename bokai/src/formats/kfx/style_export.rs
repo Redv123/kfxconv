@@ -57,6 +57,14 @@ pub enum RoleStrip {
 /// A property set on top of a converted style.
 pub type KfxProperty = (KfxSymbol, KfxValue);
 
+/// How a table draws the borders between its cells. CSS inherits them, so
+/// every element in a table has them; KFX states them on the table alone.
+const TABLE_BORDERS: [KfxSymbol; 3] = [
+    KfxSymbol::TableBorderCollapse,
+    KfxSymbol::BorderSpacingVertical,
+    KfxSymbol::BorderSpacingHorizontal,
+];
+
 /// What a block's `$157 style` is made from.
 #[derive(Debug, Clone, Default)]
 pub struct BlockStyle<'a> {
@@ -257,6 +265,9 @@ impl ExportContext {
         } else {
             kfx_style.unset(KfxSymbol::TextBackgroundColor);
         }
+        for symbol in TABLE_BORDERS {
+            kfx_style.unset(symbol);
+        }
         merge_uniform_borders(&mut kfx_style);
         self.scale_font_size(&mut kfx_style, &ir_style, parent_prepared.as_deref());
         line_height_to_lh(&mut kfx_style, &ir_style);
@@ -275,6 +286,23 @@ impl ExportContext {
         resolve_logical_alignment(&mut kfx_style, self.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
         kfx_style
+    }
+
+    /// The [`TABLE_BORDERS`] of a table styled `ir_style`, which its converted
+    /// style leaves out.
+    pub fn table_borders(&self, ir_style: &crate::style::ComputedStyle) -> Vec<KfxProperty> {
+        let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
+        let mut builder = crate::formats::kfx::style_registry::StyleBuilder::new(schema);
+        builder.ingest_ir_style_with_parent(
+            ir_style,
+            &crate::style::ComputedStyle::default(),
+            ir_style.writing_mode,
+        );
+        let style = builder.build();
+        TABLE_BORDERS
+            .into_iter()
+            .filter_map(|symbol| Some((symbol, style.get(symbol)?.clone())))
+            .collect()
     }
 
     /// Scale an absolute `rem` font size by [`Self::font_scale`]. A block

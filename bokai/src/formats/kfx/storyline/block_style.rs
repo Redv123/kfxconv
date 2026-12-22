@@ -40,6 +40,11 @@ pub(super) fn style_block(
     };
     // Later properties win over earlier ones.
     let mut extras = cell_span_properties(chapter, id);
+    if node.role == Role::Table
+        && let Some(style) = chapter.styles.get(node.style)
+    {
+        extras.extend(ctx.table_borders(style));
+    }
     if let Some((chars, lines)) = drop_cap_of(chapter, id) {
         extras.push((KfxSymbol::DropcapChars, KfxValue::Integer(chars)));
         extras.push((KfxSymbol::DropcapLines, KfxValue::Integer(lines)));
