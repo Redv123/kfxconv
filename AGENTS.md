@@ -5,6 +5,7 @@ Build and test with `--profile fast` from the workspace root; `--release` links 
 ```sh
 cargo test --profile fast -p bokai --lib <filter>   # while iterating
 cargo test --profile fast -p bokai                  # once, before committing
+cargo build --profile fast -p bokai --features nbk --bin bokai --bin kfx-compare   # to compare KFX output; → target/fast/
 ```
 
 Cover a change with a row or assertion in an existing test. Add a test function only for an invariant, data corruption or a cross-format contract that no test holds.
