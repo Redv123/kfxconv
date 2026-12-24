@@ -68,17 +68,27 @@ pub fn compile_html(html: &str, author_stylesheets: &[(Stylesheet, Origin)]) -> 
 
 /// Compile a parsed DOM to IR.
 pub(crate) fn compile_dom(dom: &ArenaDom, author_stylesheets: &[(Stylesheet, Origin)]) -> Chapter {
-    let ua = transform::user_agent_stylesheet();
-    let mut all_stylesheets: Vec<(Stylesheet, Origin)> = vec![(ua, Origin::UserAgent)];
-    for (sheet, origin) in author_stylesheets {
-        all_stylesheets.push((sheet.clone(), *origin));
-    }
-
-    let mut chapter = transform::transform(dom, &all_stylesheets);
+    let mut chapter = transform::transform(dom, &with_user_agent(author_stylesheets));
 
     optimize::optimize(&mut chapter);
 
     chapter
+}
+
+/// The outermost elements of the body that compiling `dom` drops as
+/// `display: none`.
+pub(crate) fn hidden_elements(
+    dom: &ArenaDom,
+    author_stylesheets: &[(Stylesheet, Origin)],
+) -> Vec<ArenaNodeId> {
+    transform::hidden_elements(dom, &with_user_agent(author_stylesheets))
+}
+
+/// `author_stylesheets` behind the user agent's.
+fn with_user_agent(author_stylesheets: &[(Stylesheet, Origin)]) -> Vec<(Stylesheet, Origin)> {
+    let mut all = vec![(transform::user_agent_stylesheet(), Origin::UserAgent)];
+    all.extend_from_slice(author_stylesheets);
+    all
 }
 
 /// Compile HTML bytes to IR.

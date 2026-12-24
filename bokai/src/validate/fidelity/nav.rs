@@ -348,6 +348,7 @@ fn extract_epub_nav(epub_bytes: &[u8]) -> Result<EpubNav, String> {
         };
         let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
         let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
+        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
         count_headings(&xhtml, &mut headings_by_level);
     }
 

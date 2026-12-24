@@ -57,6 +57,8 @@ struct TransformContext<'a> {
     run: InlineRun,
     /// The inlines `::first-letter` rules made, which take no second one.
     first_letters: std::collections::HashSet<NodeId>,
+    /// The outermost elements `display: none` drops.
+    hidden: Vec<ArenaNodeId>,
 }
 
 impl<'a> TransformContext<'a> {
@@ -69,11 +71,12 @@ impl<'a> TransformContext<'a> {
             node_map: std::collections::HashMap::new(),
             run: InlineRun::default(),
             first_letters: std::collections::HashSet::new(),
+            hidden: Vec::new(),
         }
     }
 
-    /// Transform the DOM to IR.
-    fn transform(mut self) -> Chapter {
+    /// Transform the DOM to IR, and list the elements left out as hidden.
+    fn transform(mut self) -> (Chapter, Vec<ArenaNodeId>) {
         // Find the body element, or use document root
         let body = self.dom.find_by_tag("body").unwrap_or(self.dom.document());
 
@@ -149,7 +152,7 @@ impl<'a> TransformContext<'a> {
         self.break_line();
         self.style_first_letter(body, NodeId::ROOT);
 
-        self.chapter
+        (self.chapter, self.hidden)
     }
 
     /// Process children of a DOM element, between the text its `::before` and
@@ -389,6 +392,7 @@ impl<'a> TransformContext<'a> {
 
                 // `display: none` drops an element, `Role::Break` excepted.
                 if computed.display == Display::None && role != Role::Break {
+                    self.hidden.push(dom_id);
                     return;
                 }
 
@@ -749,8 +753,12 @@ fn svg_box(dom: &ArenaDom, image: ArenaNodeId) -> (Length, Length) {
 }
 
 pub fn transform(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Chapter {
-    let ctx = TransformContext::new(dom, stylesheets);
-    ctx.transform()
+    TransformContext::new(dom, stylesheets).transform().0
+}
+
+/// The outermost elements of the body [`transform`] drops as `display: none`.
+pub fn hidden_elements(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Vec<ArenaNodeId> {
+    TransformContext::new(dom, stylesheets).transform().1
 }
 
 /// Whether a segment break between `before` and `after` is removed: beside

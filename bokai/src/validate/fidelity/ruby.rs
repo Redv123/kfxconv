@@ -212,6 +212,7 @@ pub fn extract_pairs_from_epub(epub_bytes: &[u8]) -> Result<Vec<RubyPair>, Strin
         };
         let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
         let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
+        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
         extract_pairs_from_xhtml(&xhtml, &mut pairs);
     }
     Ok(pairs)

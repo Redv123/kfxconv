@@ -439,7 +439,10 @@ pub fn extract_hrefs_and_ids_from_epub(
         };
         let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
         let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        extract_from_xhtml(&xhtml, &full_path, &mut hrefs, &mut ids);
+        // A link may lead to a hidden element, so ids come from the whole file.
+        extract_from_xhtml(&xhtml, &full_path, &mut Vec::new(), &mut ids);
+        let visible = super::visible_xhtml(&mut archive, &full_path, &xhtml);
+        extract_from_xhtml(&visible, &full_path, &mut hrefs, &mut HashSet::new());
     }
     Ok((hrefs, ids))
 }

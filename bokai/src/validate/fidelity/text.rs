@@ -223,6 +223,7 @@ pub fn extract_text_from_epub(epub_bytes: &[u8]) -> Result<String, String> {
         };
         let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
         let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
+        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
         extract_text_from_xhtml(&xhtml, &mut out);
     }
     Ok(out)
