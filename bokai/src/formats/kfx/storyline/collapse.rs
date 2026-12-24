@@ -81,6 +81,10 @@ fn spacer_line_abs_em(style: Option<&ComputedStyle>) -> f32 {
     (px + 1e-3).floor() * 1.2 / 32.0
 }
 
+/// What a spacer's px weigh against another block's: Kindle Previewer counts
+/// them over 32 where a line of `normal` text is 19.2px.
+const SPACER_PX_SCALE: f32 = 19.2 / 32.0;
+
 /// Whether `s` is only whitespace CSS collapses away: an ideographic space
 /// or a no-break space renders, so a paragraph of them has a line.
 fn css_collapsible_blank(s: &str) -> bool {
@@ -244,20 +248,24 @@ impl<'a> Collapser<'a> {
         self.done.contains(&(id, side as u8))
     }
 
-    /// The resolvable absolute margin (root-em) on the node's block-axis `side`,
-    /// `None` when the margin is `auto` or the style is missing.
-    fn abs_margin(&self, id: NodeId, side: Side) -> Option<f32> {
-        let style = self.style(id)?;
-        let len = match (style.writing_mode, side) {
+    /// The authored margin on the block-axis `side` of `style`.
+    fn margin_length(style: &ComputedStyle, side: Side) -> Length {
+        match (style.writing_mode, side) {
             (WritingMode::HorizontalTb, Side::Start) => style.margin_top,
             (WritingMode::HorizontalTb, Side::End) => style.margin_bottom,
             (WritingMode::VerticalRl, Side::Start) => style.margin_right,
             (WritingMode::VerticalRl, Side::End) => style.margin_left,
             (WritingMode::VerticalLr, Side::Start) => style.margin_left,
             (WritingMode::VerticalLr, Side::End) => style.margin_right,
-        };
+        }
+    }
+
+    /// The resolvable absolute margin (root-em) on the node's block-axis `side`,
+    /// `None` when the margin is `auto` or the style is missing.
+    fn abs_margin(&self, id: NodeId, side: Side) -> Option<f32> {
+        let style = self.style(id)?;
         let abs = font_size_abs_em(style);
-        match len {
+        match Self::margin_length(style, side) {
             Length::Auto => None,
             Length::Em(x) => Some(x * abs),
             Length::Rem(x) => Some(x),
@@ -542,11 +550,21 @@ impl<'a> Collapser<'a> {
     }
 
     /// CSS adjoining-margin value: largest positive plus smallest negative.
+    /// A dropped spacer's own margin counts its px over 32, as its lines do
+    /// (see [`spacer_line_abs_em`]) and as Kindle Previewer writes it: 3em of
+    /// a 2em spacer comes to 3lh, not 5lh. Its percentages keep their size.
     fn collapse_value(&self, set: &[(NodeId, Side)]) -> f32 {
         let mut max_pos = 0.0f32;
         let mut min_neg = 0.0f32;
         for &(id, side) in set {
-            if let Some(v) = self.abs_margin(id, side) {
+            if let Some(mut v) = self.abs_margin(id, side) {
+                if self.map.get(&id).is_some_and(|a| a.dropped)
+                    && !self
+                        .style(id)
+                        .is_some_and(|s| matches!(Self::margin_length(s, side), Length::Percent(_)))
+                {
+                    v *= SPACER_PX_SCALE;
+                }
                 if v > max_pos {
                     max_pos = v;
                 }
@@ -736,6 +754,7 @@ impl<'a> Collapser<'a> {
                 {
                     // Its start margin collapses with what came before; its
                     // end margin waits for the next block's start.
+                    self.map.entry(child).or_default().dropped = true;
                     let mut set = std::mem::take(&mut pending);
                     set.push((child, Side::Start));
                     carry_em += self.collapse_value(&set);
@@ -744,7 +763,6 @@ impl<'a> Collapser<'a> {
                     }
                     // Made relative to the next block's line when it takes them.
                     carry_line_em += lines as f32 * spacer_line_abs_em(self.style(child));
-                    self.map.entry(child).or_default().dropped = true;
                     pending = vec![(child, Side::End)];
                     pending_wm = Some(self.rendered_wm(child));
                     first_at_level = false;
@@ -997,6 +1015,46 @@ mod tests {
                 spacer.line_height,
                 next.font_size,
                 next.line_height
+            );
+        }
+
+        // The spacer's own margins count px over 32 too, before they collapse
+        // with the margins around it, which keep their size. Probed as
+        // (spacer font size, its margins, end margin before, start margin
+        // after, the lh Previewer writes less the 19/32 line).
+        let em = Length::Em;
+        let cases = [
+            (2.0, em(3.0), em(2.5), 0.0, 0.0, 5.5),
+            (1.0, em(3.0), em(2.5), 0.0, 0.0, 2.75),
+            (0.5, em(3.0), em(2.0), 0.0, 0.0, 1.25),
+            (2.0, Length::Px(24.0), Length::Px(36.0), 0.0, 0.0, 1.875),
+            (2.0, em(3.0), em(2.5), 0.0, 4.0, 3.0 + 4.0 / 1.2),
+            (2.0, em(1.0), em(2.0), 3.0, 0.0, 2.5 + 2.0),
+            (1.0, em(2.0), em(-1.0), 0.0, 0.0, 0.5),
+        ];
+        for (size, start, end, before, after, want) in cases {
+            let mut chapter = Chapter::new();
+            let root = chapter.root();
+            let mut prev = ComputedStyle::default();
+            prev.margin_bottom = em(before);
+            let mut spacer = ComputedStyle::default();
+            spacer.font_size = em(size);
+            spacer.margin_top = start;
+            spacer.margin_bottom = end;
+            let mut next = ComputedStyle::default();
+            next.margin_top = em(after);
+            add_para(&mut chapter, root, prev, "一");
+            add_spacer(&mut chapter, root, spacer);
+            let p = add_para(&mut chapter, root, next, "二");
+            let map = compute_margin_collapse(
+                &chapter,
+                WritingMode::HorizontalTb,
+                WritingMode::HorizontalTb,
+            );
+            let got = map[&p].start_abs_em.unwrap_or(after) / 1.2;
+            assert!(
+                (got - want).abs() < 1e-4,
+                "spacer {size}em {start:?}/{end:?}, around {before}/{after}: {got} != {want}"
             );
         }
     }
