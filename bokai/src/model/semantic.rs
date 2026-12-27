@@ -52,6 +52,8 @@ pub struct SemanticMap {
     /// KFX `render: inline` — an element demoted to inline flow at import because
     /// every descendant is inline-only. The epub→kfx direction re-emits it.
     render_inline: HashMap<NodeId, bool>,
+    /// Images a KFX holds to the page they stand on (`fit_width`).
+    fit_width: std::collections::HashSet<NodeId>,
     /// The `width` and `height` of the `<svg>` an SVG `<image>` fills, the box
     /// it is scaled to fit.
     svg_box: HashMap<NodeId, (Length, Length)>,
@@ -348,6 +350,18 @@ impl SemanticMap {
         self.render_inline.get(&node).copied().unwrap_or(false)
     }
 
+    // --- fit_width ---
+
+    /// Mark an image a KFX holds to the page it stands on.
+    pub fn set_fit_width(&mut self, node: NodeId) {
+        self.fit_width.insert(node);
+    }
+
+    /// Whether a KFX holds the image to its page.
+    pub fn fit_width(&self, node: NodeId) -> bool {
+        self.fit_width.contains(&node)
+    }
+
     // --- svg_box ---
 
     /// Record the size of the `<svg>` an SVG `<image>` is drawn in.
@@ -484,6 +498,7 @@ impl SemanticMap {
             + self.col_span.len()
             + self.is_header_cell.len()
             + self.render_inline.len()
+            + self.fit_width.len()
             + self.svg_box.len()
             + self.language.len()
             + self.class.len()

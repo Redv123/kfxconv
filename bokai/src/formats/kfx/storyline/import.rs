@@ -394,96 +394,122 @@ fn extract_all_element_attrs(
 fn parse_style_events(events: &[IonValue], ctx: &TokenizeContext) -> Vec<SpanStart> {
     events
         .iter()
-        .filter_map(|event| {
-            let fields = event.as_struct()?;
-            let offset = get_field(fields, sym!(Offset))
-                .and_then(|v| v.as_int())
-                .map(|n| n as usize)?;
-            let length = get_field(fields, sym!(Length))
-                .and_then(|v| v.as_int())
-                .map(|n| n as usize)?;
+        .flat_map(|event| style_event_spans(event, ctx))
+        .collect()
+}
 
-            // Get style symbol ID for later lookup
-            let style_symbol = get_field(fields, sym!(Style)).and_then(|v| v.as_symbol());
+/// The spans one style event makes: one, or for a ruby inside a link the link
+/// around the ruby.
+fn style_event_spans(event: &IonValue, ctx: &TokenizeContext) -> Vec<SpanStart> {
+    let spans = || {
+        let fields = event.as_struct()?;
+        let offset = get_field(fields, sym!(Offset))
+            .and_then(|v| v.as_int())
+            .map(|n| n as usize)?;
+        let length = get_field(fields, sym!(Length))
+            .and_then(|v| v.as_int())
+            .map(|n| n as usize)?;
 
-            // Ruby span: `ruby_name` names a `ruby_content` entry, resolved here
-            // to the annotation `build_ir_from_tokens` attaches as an `<rt>`.
-            if let Some(ruby_name) = get_field(fields, sym!(RubyName))
-                .and_then(|v| resolve_symbol_or_string(v, ctx.symbols))
-            {
-                let ruby_id_1 = get_field(fields, sym!(RubyId))
-                    .and_then(|v| v.as_int())
-                    .map(|n| n as usize)
-                    .unwrap_or(0);
-                // `annotation_for` returns "" on a miss, which builds an empty `<rt>`.
-                let annotation_for = |id_1: usize| -> String {
-                    ctx.ruby_index
-                        .and_then(|idx| idx.get(&ruby_name))
-                        .and_then(|annotations| annotations.get(id_1.saturating_sub(1)))
-                        .cloned()
-                        .unwrap_or_default()
+        // Get style symbol ID for later lookup
+        let style_symbol = get_field(fields, sym!(Style)).and_then(|v| v.as_symbol());
+
+        // Ruby span: `ruby_name` names a `ruby_content` entry, resolved here
+        // to the annotation `build_ir_from_tokens` attaches as an `<rt>`.
+        if let Some(ruby_name) =
+            get_field(fields, sym!(RubyName)).and_then(|v| resolve_symbol_or_string(v, ctx.symbols))
+        {
+            let ruby_id_1 = get_field(fields, sym!(RubyId))
+                .and_then(|v| v.as_int())
+                .map(|n| n as usize)
+                .unwrap_or(0);
+            // `annotation_for` returns "" on a miss, which builds an empty `<rt>`.
+            let annotation_for = |id_1: usize| -> String {
+                ctx.ruby_index
+                    .and_then(|idx| idx.get(&ruby_name))
+                    .and_then(|annotations| annotations.get(id_1.saturating_sub(1)))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            // `ruby_id_list`: per-sub-run pairs (grouped ruby covering
+            // several base segments, each with its own annotation).
+            let ruby_pairs: Vec<(usize, usize, String)> =
+                match get_field(fields, sym!(RubyIdList)).and_then(|v| v.as_list()) {
+                    Some(list) => list
+                        .iter()
+                        .filter_map(|entry| {
+                            let f = entry.unwrap_annotated().as_struct()?;
+                            let o = get_field(f, sym!(Offset))?.as_int()? as usize;
+                            let l = get_field(f, sym!(Length))?.as_int()? as usize;
+                            let id_1 = get_field(f, sym!(RubyId))?.as_int()? as usize;
+                            Some((o, l, annotation_for(id_1)))
+                        })
+                        .collect(),
+                    None => Vec::new(),
                 };
-                // `ruby_id_list`: per-sub-run pairs (grouped ruby covering
-                // several base segments, each with its own annotation).
-                let ruby_pairs: Vec<(usize, usize, String)> =
-                    match get_field(fields, sym!(RubyIdList)).and_then(|v| v.as_list()) {
-                        Some(list) => list
-                            .iter()
-                            .filter_map(|entry| {
-                                let f = entry.unwrap_annotated().as_struct()?;
-                                let o = get_field(f, sym!(Offset))?.as_int()? as usize;
-                                let l = get_field(f, sym!(Length))?.as_int()? as usize;
-                                let id_1 = get_field(f, sym!(RubyId))?.as_int()? as usize;
-                                Some((o, l, annotation_for(id_1)))
-                            })
-                            .collect(),
-                        None => Vec::new(),
-                    };
-                let ruby_annotation = ruby_pairs.is_empty().then(|| annotation_for(ruby_id_1));
-                return Some(SpanStart {
-                    role: Role::Ruby,
-                    node_id: None,
-                    semantics: HashMap::new(),
-                    offset,
-                    length,
-                    style_symbol,
-                    kfx_attrs: Vec::new(),
-                    ruby_annotation,
-                    ruby_pairs,
-                });
-            }
-
-            // Create closure to check which fields are present
-            let has_field = |symbol: KfxSymbol| get_field(fields, symbol as u64).is_some();
-
-            // Use schema to determine role
-            let role = schema().resolve_span_role(has_field);
-
-            // Extract every semantic attribute through the schema's rules.
-            let mut semantics = extract_all_span_attrs(fields, has_field, ctx);
-
-            // `yj.display: yj.note` marks a note reference.
-            if get_field(fields, sym!(YjDisplay)).and_then(|v| v.as_symbol())
-                == Some(KfxSymbol::YjNote as u64)
-            {
-                semantics
-                    .entry(SemanticTarget::EpubType)
-                    .or_insert_with(|| NoteRole::Reference.epub_type().to_string());
-            }
-
-            Some(SpanStart {
-                role,
-                node_id: None, // Only used during export
-                semantics,
+            let ruby_annotation = ruby_pairs.is_empty().then(|| annotation_for(ruby_id_1));
+            let link = span_of_event(fields, offset, length, None, ctx);
+            let ruby = SpanStart {
+                role: Role::Ruby,
+                node_id: None,
+                semantics: HashMap::new(),
                 offset,
                 length,
                 style_symbol,
                 kfx_attrs: Vec::new(),
-                ruby_annotation: None,
-                ruby_pairs: Vec::new(),
-            })
-        })
-        .collect()
+                ruby_annotation,
+                ruby_pairs,
+            };
+            let link = Some(link).filter(|l| l.role == Role::Link);
+            return Some(link.into_iter().chain([ruby]).collect());
+        }
+
+        Some(vec![span_of_event(
+            fields,
+            offset,
+            length,
+            style_symbol,
+            ctx,
+        )])
+    };
+    spans().unwrap_or_default()
+}
+
+/// The link, note reference or plain run a style event states, its ruby aside.
+fn span_of_event(
+    fields: &[(u64, IonValue)],
+    offset: usize,
+    length: usize,
+    style_symbol: Option<u64>,
+    ctx: &TokenizeContext,
+) -> SpanStart {
+    let has_field = |symbol: KfxSymbol| get_field(fields, symbol as u64).is_some();
+
+    // Use schema to determine role
+    let role = schema().resolve_span_role(has_field);
+
+    // Extract every semantic attribute through the schema's rules.
+    let mut semantics = extract_all_span_attrs(fields, has_field, ctx);
+
+    // `yj.display: yj.note` marks a note reference.
+    if get_field(fields, sym!(YjDisplay)).and_then(|v| v.as_symbol())
+        == Some(KfxSymbol::YjNote as u64)
+    {
+        semantics
+            .entry(SemanticTarget::EpubType)
+            .or_insert_with(|| NoteRole::Reference.epub_type().to_string());
+    }
+
+    SpanStart {
+        role,
+        node_id: None, // Only used during export
+        semantics,
+        offset,
+        length,
+        style_symbol,
+        kfx_attrs: Vec::new(),
+        ruby_annotation: None,
+        ruby_pairs: Vec::new(),
+    }
 }
 
 /// Extract every semantic attribute of a span through the schema's rules.
@@ -601,6 +627,35 @@ fn wrap_in_spans(
     host
 }
 
+/// Append a `<rt>` child holding the annotation.
+fn append_ruby_text(chapter: &mut Chapter, ruby_node: NodeId, annotation: &str) {
+    let range = chapter.append_text(annotation);
+    let text_node = chapter.alloc_node(Node::text(range));
+    let rt_node = chapter.alloc_node(Node::new(Role::RubyText));
+    chapter.append_child(rt_node, text_node);
+    chapter.append_child(ruby_node, rt_node);
+}
+
+/// The reading `events` give the one position `at`, with the event stating it.
+/// A reading over more than that position belongs to no single child.
+fn ruby_over(events: &[SpanStart], at: usize) -> Option<(&SpanStart, &str)> {
+    events
+        .iter()
+        .filter(|e| e.role == Role::Ruby)
+        .find_map(|e| {
+            let whole = (e.offset == at && e.length == 1)
+                .then_some(e.ruby_annotation.as_deref())
+                .flatten();
+            let part = || {
+                let mut pairs = e.ruby_pairs.iter();
+                pairs.find(|(off, len, _)| e.offset + off == at && *len == 1)
+            };
+            whole
+                .or_else(|| part().map(|(_, _, text)| text.as_str()))
+                .map(|text| (e, text))
+        })
+}
+
 /// Build an IR chapter from a token stream over a stack of open elements,
 /// applying each token's semantics map. `styles` looks a style definition up
 /// by name and `symbols` resolves a style symbol id to one.
@@ -649,9 +704,12 @@ where
                 // its length; `covering` holds the events over a `render: inline`
                 // child's position.
                 let mut covering: Vec<SpanStart> = Vec::new();
+                let mut reading: Option<(SpanStart, String)> = None;
                 if let Some((_, _, Some(iv))) = stack.last_mut() {
                     if elem.render_inline {
                         covering = clamp_events_to_run(&iv.events, iv.cursor, iv.cursor + 1);
+                        reading = ruby_over(&iv.events, iv.cursor)
+                            .map(|(event, text)| (event.clone(), text.to_string()));
                     }
                     iv.cursor += 1;
                 }
@@ -659,7 +717,12 @@ where
                     .last()
                     .map(|(n, _, _)| *n)
                     .unwrap_or_else(|| chapter.root());
-                let host = wrap_in_spans(&mut chapter, parent, &covering, symbols);
+                let mut host = wrap_in_spans(&mut chapter, parent, &covering, symbols);
+                if let Some((event, _)) = &reading {
+                    let ruby = span_node(&mut chapter, event, symbols);
+                    chapter.append_child(host, ruby);
+                    host = ruby;
+                }
 
                 // Create the node: `Role::Image` for `elem.is_image`, whatever
                 // role override (`link_to`, a figure hint) the element carries.
@@ -718,6 +781,7 @@ where
                         merged.set(k.clone(), v.clone());
                     }
                     if elem.fit_width {
+                        chapter.semantics.set_fit_width(node_id);
                         fit_to_page(&mut merged, styles.writing_mode);
                         // Its class would state both sides again.
                         wrap = partition_image_style(merged.clone())
@@ -762,6 +826,10 @@ where
                         chapter.semantics.set_style(node_id, &decl.to_inline());
                     }
                     anchor_node = node_id;
+                }
+
+                if let Some((_, text)) = &reading {
+                    append_ruby_text(&mut chapter, host, text);
                 }
 
                 // Apply `elem.semantics`, less the href a linked image's `<a>`
@@ -1669,7 +1737,8 @@ fn build_text_with_spans(
             !ruby_bounds.iter().any(|&(ro, rl)| {
                 let interior = s.offset >= ro && s.offset < ro + rl;
                 let is_self = s.role == Role::Ruby && s.offset == ro && s.length == rl;
-                let contains_ruby = s.offset == ro && s.length > rl;
+                let contains_ruby =
+                    s.offset == ro && (s.length > rl || s.role == Role::Link && s.length == rl);
                 interior && !is_self && !contains_ruby
             })
         })
@@ -1693,15 +1762,6 @@ fn build_text_with_spans(
     // span, a `Role::Ruby` span's annotation becoming an `<rt>` when it closes.
     let mut span_stack: Vec<(NodeId, usize, Option<String>)> = vec![(parent, usize::MAX, None)];
     let mut char_pos: usize = 0; // Current position in char offsets
-
-    // Append a `<rt>` child holding the annotation, as a Ruby span pops.
-    fn append_ruby_text(chapter: &mut Chapter, ruby_node: NodeId, annotation: &str) {
-        let range = chapter.append_text(annotation);
-        let text_node = chapter.alloc_node(Node::text(range));
-        let rt_node = chapter.alloc_node(Node::new(Role::RubyText));
-        chapter.append_child(rt_node, text_node);
-        chapter.append_child(ruby_node, rt_node);
-    }
 
     for span in sorted_spans {
         let span_start = span.offset;

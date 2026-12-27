@@ -77,8 +77,7 @@ pub struct ElementStart {
     /// an inline-flow replaced element (glyph image). Populated during
     /// import; inline images never get a block wrapper.
     pub render_inline: bool,
-    /// `fit_width: true`: an image held to the page it stands on. Populated
-    /// during import.
+    /// `fit_width: true`: an image held to the page it stands on.
     pub fit_width: bool,
     /// Whether the KFX content type is `$271 image`.
     pub is_image: bool,

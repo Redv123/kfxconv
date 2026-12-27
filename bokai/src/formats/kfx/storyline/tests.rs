@@ -36,7 +36,12 @@ fn a_digit_run_inside_a_vertical_line_becomes_its_own_element() {
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
-    emit_text_with_tatechuyoko("平成30年に、10人が来た。", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko(
+        "平成30年に、10人が来た。",
+        (None, None),
+        &mut ctx,
+        &mut stream,
+    );
 
     let shape: Vec<&str> = stream
         .iter()
@@ -94,8 +99,8 @@ fn digits_touching_latin_text_stay_in_the_line() {
     ctx.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
     let url = "https://x.com/a/status/1?s=46&t=EO-Z25mFRRkE1REg";
-    emit_text_with_tatechuyoko(url, &mut ctx, &mut stream);
-    emit_text_with_tatechuyoko("v1.2と1/2", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko(url, (None, None), &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko("v1.2と1/2", (None, None), &mut ctx, &mut stream);
     assert!(
         !stream
             .iter()
@@ -104,7 +109,7 @@ fn digits_touching_latin_text_stay_in_the_line() {
     );
 
     let mut stream = TokenStream::new();
-    emit_text_with_tatechuyoko("第12話「3」", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko("第12話「3」", (None, None), &mut ctx, &mut stream);
     let combined: Vec<&str> = stream
         .iter()
         .filter_map(|t| match t {
@@ -123,7 +128,12 @@ fn short_alphanumerics_with_a_digit_combine_whole() {
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
-    emit_text_with_tatechuyoko("A1とB1、4K、OK、A10、B1F", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko(
+        "A1とB1、4K、OK、A10、B1F",
+        (None, None),
+        &mut ctx,
+        &mut stream,
+    );
     let combined: Vec<&str> = stream
         .iter()
         .filter_map(|t| match t {
@@ -139,7 +149,7 @@ fn a_run_too_long_to_combine_stays_in_the_line() {
     let mut ctx = ExportContext::new();
     ctx.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
-    emit_text_with_tatechuyoko("平成100年", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko("平成100年", (None, None), &mut ctx, &mut stream);
 
     assert_eq!(stream.len(), 1);
     assert!(matches!(stream.iter().next(), Some(KfxToken::Text(t)) if t == "平成100年"));
@@ -302,7 +312,12 @@ fn zh_tw_vertical_ellipsis_wraps_prev_char_and_ellipsis_in_nobreak_span() {
     ctx.document_writing_mode = KfxSymbol::VerticalRl;
     ctx.content_language = "zh-tw".to_string();
     let mut stream = TokenStream::new();
-    emit_text_with_tatechuyoko("　　「……所以說，沒事了……」", &mut ctx, &mut stream);
+    emit_text_with_tatechuyoko(
+        "　　「……所以說，沒事了……」",
+        (None, None),
+        &mut ctx,
+        &mut stream,
+    );
 
     let mut parts = Vec::new();
     let mut in_nobreak = false;
@@ -582,7 +597,9 @@ fn a_link_over_an_inline_child_element_wraps_it() {
     marker.set_semantic(SemanticTarget::EpubType, "noteref".to_string());
     marker.set_semantic(SemanticTarget::Alt, "note 1".to_string());
     let mut para = ElementStart::new(Role::Paragraph);
-    para.style_events = vec![marker];
+    let mut reading = SpanStart::new(Role::Ruby, 3, 1);
+    reading.ruby_annotation = Some("いち".to_string());
+    para.style_events = vec![marker, reading];
     let mut tcy = ElementStart::new(Role::Paragraph);
     tcy.render_inline = true;
     tcy.content_ref = Some(ContentRef {
@@ -613,10 +630,14 @@ fn a_link_over_an_inline_child_element_wraps_it() {
     assert_eq!(chapter.semantics.href(link), Some("#n1"));
     assert_eq!(chapter.semantics.epub_type(link), Some("noteref"));
     assert_eq!(chapter.semantics.alt(link), Some("note 1"));
-    let inner = chapter.children(link).next().unwrap();
-    assert_eq!(chapter.node(inner).unwrap().role, Role::Inline);
-    let digit = chapter.children(inner).next().unwrap();
+    // The reading goes around the child, inside the link.
+    let ruby = chapter.children(link).next().unwrap();
+    assert_eq!(chapter.node(ruby).unwrap().role, Role::Ruby);
+    let parts: Vec<_> = chapter.children(ruby).collect();
+    assert_eq!(chapter.node(parts[0]).unwrap().role, Role::Inline);
+    let digit = chapter.children(parts[0]).next().unwrap();
     assert_eq!(chapter.text(chapter.node(digit).unwrap().text), "1");
+    assert_eq!(chapter.node(parts[1]).unwrap().role, Role::RubyText);
 }
 
 /// `stamp_offset_anchors` resolves an offset into an interleave element in
@@ -849,6 +870,44 @@ fn a_centred_page_keeps_its_strut_and_content_in_line() {
             layouts(body, strut, S::VerticalRl).is_empty(),
             "{body} {strut}"
         );
+    }
+}
+
+/// A reading over a picture or a run set as one glyph covers its place in the
+/// line, whatever else is on it.
+#[test]
+fn a_ruby_event_covers_an_inline_element() {
+    let combined = "<span class='t'>!!</span>";
+    for (base, body, offset) in [
+        (
+            "l.png",
+            "<p>白く<ruby><img src='l.png'><rt>ラン</rt></ruby>形</p>",
+            2,
+        ),
+        (
+            "l.png",
+            "<p><img src='l.png'><ruby><img src='l.png'><rt>ラン</rt></ruby>形</p>",
+            1,
+        ),
+        (
+            "!!",
+            &format!("<p>白く<ruby>{combined}<rt>ラン</rt></ruby>形</p>"),
+            2,
+        ),
+    ] {
+        let css = "p { writing-mode: vertical-rl } .t { text-combine-upright: all }";
+        let (out, _) = export_html_over(body, css, KfxSymbol::VerticalRl, KfxSymbol::VerticalRl);
+        let events = out[0]
+            .field(KfxSymbol::StyleEvents)
+            .and_then(|e| e.as_list());
+        let ruby = events
+            .unwrap_or_default()
+            .iter()
+            .find(|e| struct_field(e, KfxSymbol::RubyName).is_some())
+            .unwrap_or_else(|| panic!("no reading over {base} in {body}"));
+        let int = |s| struct_field(ruby, s).and_then(|v| v.as_int());
+        let place = (int(KfxSymbol::Offset), int(KfxSymbol::Length));
+        assert_eq!(place, (Some(offset), Some(1)), "{body}");
     }
 }
 
@@ -1390,7 +1449,9 @@ fn a_linked_image_with_an_id_follows_its_anchor_marker() {
 
         let mut segments = Vec::new();
         flatten_inline_content(&chapter, link, InlineState::default(), &mut segments);
-        assert!(matches!(segments.pop(), Some(FlatSegment::Image { node_id }) if node_id == img));
+        assert!(
+            matches!(segments.pop(), Some(FlatSegment::Image { node_id, .. }) if node_id == img)
+        );
         let marker = segments.pop().map(|segment| match segment {
             FlatSegment::Marker { state } => (state.element_id, state.node_id),
             _ => panic!("only a marker precedes the image"),
@@ -1612,6 +1673,12 @@ fn an_element_states_css_of_its_own() {
             .iter_dfs()
             .find_map(|id| chapter.semantics.style(id));
         assert_eq!(stated, css, "{kind:?} {writing_mode:?}");
+
+        // A picture held to its page is written back as one.
+        let mut ctx = ExportContext::new();
+        let written = format!("{:?}", build_storyline_ion(&chapter, &mut ctx));
+        let field = format!("({}, Bool(true))", sym!(FitWidth));
+        assert_eq!(written.contains(&field), kind == KfxSymbol::Image);
     }
 }
 
@@ -2351,5 +2418,54 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
             WritingMode::HorizontalTb,
             Length::Percent(50.0)
         ),
+    );
+}
+
+/// A digit touching Latin text in the next element is part of that text, as
+/// inside one: only the last subscript here stands by itself.
+#[test]
+fn a_digit_run_reads_across_the_elements_it_touches() {
+    let vertical = KfxSymbol::VerticalRl;
+    let body = "<p>式T<sub>1</sub>cosα<sub>1</sub>=T<b><sub>2</sub></b>cosα<sub>3</sub>……</p>";
+    let (out, _) = export_html_over(body, "p { writing-mode: vertical-rl }", vertical, vertical);
+    let runs = out
+        .iter()
+        .filter(|e| e.field(KfxSymbol::Render).is_some())
+        .count();
+    assert_eq!(runs, 1);
+}
+
+/// One KFX event may state both a link and a reading: the link holds the ruby.
+#[test]
+fn an_event_that_links_and_reads_makes_both() {
+    let symbols = shared_symbols();
+    let event = IonValue::Struct(vec![
+        (sym!(Offset), IonValue::Int(1)),
+        (sym!(Length), IonValue::Int(1)),
+        (sym!(LinkTo), IonValue::String("a1".to_string())),
+        (sym!(RubyName), IonValue::String("r".to_string())),
+        (sym!(RubyId), IonValue::Int(1)),
+    ]);
+    let paragraph = IonValue::Struct(vec![
+        (sym!(Type), IonValue::Symbol(KfxSymbol::Text as u64)),
+        (sym!(StyleEvents), IonValue::List(vec![event])),
+        (
+            sym!(ContentList),
+            IonValue::List(vec![IonValue::String("話宦官".to_string())]),
+        ),
+    ]);
+    let storyline = IonValue::Struct(vec![(sym!(ContentList), IonValue::List(vec![paragraph]))]);
+    let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
+    let chapter = build_ir_from_tokens(&stream, &symbols, Styles::default(), |_, _| None);
+    let child = |id, role| {
+        chapter
+            .children(id)
+            .find(|&c| chapter.node(c).is_some_and(|n| n.role == role))
+            .unwrap_or_else(|| panic!("no {role:?}"))
+    };
+    let paragraph = chapter.children(chapter.root()).next().unwrap();
+    child(
+        child(child(paragraph, Role::Link), Role::Ruby),
+        Role::RubyText,
     );
 }

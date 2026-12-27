@@ -433,6 +433,9 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     }
 
                     push_structural_fields(&mut fields, elem);
+                    if elem.fit_width {
+                        fields.push((sym!(FitWidth), IonValue::Bool(true)));
+                    }
 
                     let mut builder = IonBuilder::with_fields(fields, container_id);
                     builder.is_image = elem.role == Role::Image;
@@ -448,7 +451,8 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     let in_line = completed.render_inline;
                     if let Some(parent) = stack.last_mut() {
                         let built = completed.build(ctx);
-                        if inline_image && parent.has_real_text_so_far() {
+                        let under_ruby = span_stack.last().is_some_and(|(_, s)| has_ruby(s));
+                        if inline_image && (under_ruby || parent.has_real_text_so_far()) {
                             // `absorb_inline_image` for an image closing inside a
                             // text-bearing element (`（河出<img/>文庫）`), at its
                             // own position in the parent's `content_list`.
@@ -480,6 +484,11 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
             }
             KfxToken::StartSpan(span) => {
                 // Push the span onto the stack with current text offset
+                if has_ruby(span)
+                    && let Some(current) = stack.last_mut()
+                {
+                    current.inline_leading_images();
+                }
                 let current_offset = stack.last().map(|b| b.text_len()).unwrap_or(0);
 
                 // Create anchor for inline elements with IDs or that are link/TOC targets
@@ -559,6 +568,11 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
     } else {
         IonValue::List(vec![])
     }
+}
+
+/// Whether a span gives its run a reading, which takes a place in the line.
+fn has_ruby(span: &SpanStart) -> bool {
+    span.kfx_attrs.iter().any(|(id, _)| *id == sym!(RubyName))
 }
 
 /// True when `value`, a built `content_list` child, is an image element

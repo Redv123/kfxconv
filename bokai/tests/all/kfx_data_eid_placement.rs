@@ -94,7 +94,7 @@ fn reflowable_kfx_stamp_placement_is_pinned() {
     };
     let (sections, stamped, digest) = placements(&kfx);
     assert_eq!((sections, stamped), (22, 1918), "stamp shape");
-    assert_eq!(digest, 0x9106_9e05_f7da_8f7c, "stamp placement moved");
+    assert_eq!(digest, 0xe315_bb37_8b07_2e3d, "stamp placement moved");
 }
 
 #[test]

@@ -183,11 +183,82 @@ fn emit_vertical_plain_slice(text: &str, ctx: &mut ExportContext, stream: &mut T
     }
 }
 
+/// The characters set on the line right before and after the text of `leaf`,
+/// whatever inline elements they are in. An image is no character, nor is a
+/// run set as one glyph.
+fn text_beside(chapter: &Chapter, leaf: NodeId) -> (Option<char>, Option<char>) {
+    /// The character at one end of `id`; the outer `None` where it sets nothing.
+    fn edge(chapter: &Chapter, id: NodeId, last: bool) -> Option<Option<char>> {
+        let node = chapter.node(id)?;
+        match node.role {
+            Role::RubyText => return None,
+            Role::Break => return Some(None),
+            role if !is_inline_like_role(role) => return Some(None),
+            _ => {}
+        }
+        let one_glyph = chapter
+            .styles
+            .get(node.style)
+            .is_some_and(|s| s.text_combine_upright == crate::style::TextCombineUpright::All);
+        if one_glyph {
+            return Some(None);
+        }
+        if node.role == Role::Text {
+            let mut chars = chapter.text(node.text).chars();
+            let c = if last {
+                chars.next_back()
+            } else {
+                chars.next()
+            };
+            return c.map(Some);
+        }
+        let mut kids: Vec<NodeId> = chapter.children(id).collect();
+        if last {
+            kids.reverse();
+        }
+        kids.into_iter().find_map(|k| edge(chapter, k, last))
+    }
+    let beside = |before: bool| {
+        let mut at = leaf;
+        loop {
+            let parent = chapter.node(at)?.parent?;
+            let mut kids: Vec<NodeId> = chapter.children(parent).collect();
+            if before {
+                kids.reverse();
+            }
+            let found = kids
+                .into_iter()
+                .skip_while(|&k| k != at)
+                .skip(1)
+                .find_map(|k| edge(chapter, k, before));
+            if let Some(c) = found {
+                return c;
+            }
+            if !is_inline_like_role(chapter.node(parent)?.role) {
+                return None;
+            }
+            at = parent;
+        }
+    };
+    let text = chapter.node(leaf).map_or("", |n| chapter.text(n.text));
+    // Only a run at an end of the text can touch what is beside it.
+    let at_end = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    (
+        at_end(text.chars().next()).then(|| beside(true)).flatten(),
+        at_end(text.chars().next_back())
+            .then(|| beside(false))
+            .flatten(),
+    )
+}
+
 /// Emit a vertically set text run, each tate-chu-yoko (縦中横) candidate inside it
 /// as its own inline element carrying the combine style
 /// [`ExportContext::register_tatechuyoko_style`] registers.
+///
+/// `beside` holds the characters set before and after `text`.
 pub(super) fn emit_text_with_tatechuyoko(
     text: &str,
+    beside: (Option<char>, Option<char>),
     ctx: &mut ExportContext,
     stream: &mut TokenStream,
 ) {
@@ -205,9 +276,10 @@ pub(super) fn emit_text_with_tatechuyoko(
         }
         // A run touching other ASCII text (`?s=46`, `v1.2`, `1/2`) belongs to
         // that Latin run, which the line lays sideways as a whole.
-        let touches_latin = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_graphic());
-        let isolated = !touches_latin(at.checked_sub(1).and_then(|i| bytes.get(i)))
-            && !touches_latin(bytes.get(end));
+        let touches_latin = |c: Option<char>| c.is_some_and(|c| c.is_ascii_graphic());
+        let before = text[..at].chars().next_back().or(beside.0);
+        let after = text[end..].chars().next().or(beside.1);
+        let isolated = !touches_latin(before) && !touches_latin(after);
         if isolated && is_tatechuyoko_run(&text[at..end]) {
             if plain_from < at {
                 emit_vertical_plain_slice(&text[plain_from..at], ctx, stream);
@@ -328,7 +400,7 @@ fn walk_node_for_export(
                     .and_then(|p| chapter.node(p))
                     .map_or(crate::style::StyleId::DEFAULT, |p| p.style);
                 if sets_vertically(chapter, style, ctx) {
-                    emit_text_with_tatechuyoko(text, ctx, stream);
+                    emit_text_with_tatechuyoko(text, text_beside(chapter, node_id), ctx, stream);
                 } else {
                     stream.push(KfxToken::Text(text.to_string()));
                 }
@@ -379,6 +451,7 @@ fn walk_node_for_export(
         block_style::style_block(chapter, node_id, markerless, parent_style, node_adjust, ctx);
     elem.style_symbol = styled.symbol;
     elem.render_inline = styled.render_inline;
+    elem.fit_width = chapter.semantics.fit_width(node_id);
 
     // `needs_container_wrapper`: a bordered element other than `Role::Rule`,
     // `Role::Image`, or a table or part of one, which keeps its own type and
@@ -954,18 +1027,19 @@ pub(super) enum FlatSegment {
     Text {
         text: String,
         state: InlineState,
+        /// The node the text is from.
+        leaf: NodeId,
     },
-    // `Image` carries only `node_id`, `walk_node_for_export` reading its src,
-    // alt and style; no ruby, `link_to` or inline style reaches it.
+    // `walk_node_for_export` reads the image's src, alt and style; of the
+    // state around it only a reading applies.
     Image {
         node_id: NodeId,
+        ruby_annotation: Option<String>,
     },
     /// An id with no text of its own (an empty `<a id=…>`, an id on an inline
     /// element around only an image), emitted as a zero-length span at its
     /// offset.
-    Marker {
-        state: InlineState,
-    },
+    Marker { state: InlineState },
 }
 
 /// The most characters taken for a drop cap: as many as Kindle Previewer was
@@ -1163,6 +1237,7 @@ pub(super) fn flatten_inline_content(
                     segments.push(FlatSegment::Text {
                         text: text.into_owned(),
                         state: effective_state,
+                        leaf: node_id,
                     });
                 }
             }
@@ -1172,6 +1247,7 @@ pub(super) fn flatten_inline_content(
             segments.push(FlatSegment::Text {
                 text: "\n".to_string(),
                 state: effective_state,
+                leaf: node_id,
             });
         }
         // A leaf image, emitted as an `Image` segment.
@@ -1183,7 +1259,10 @@ pub(super) fn flatten_inline_content(
                     state: effective_state.clone(),
                 });
             }
-            segments.push(FlatSegment::Image { node_id });
+            segments.push(FlatSegment::Image {
+                node_id,
+                ruby_annotation: effective_state.ruby_annotation,
+            });
         }
         // `Role::RubyText`: read by the `Role::Ruby` arm as the annotation;
         // outside a `<ruby>`, dropped.
@@ -1274,6 +1353,16 @@ fn combined_punctuation_char(text: &str) -> Option<&'static str> {
     }
 }
 
+/// The fields giving a run its reading: `ruby_name`, the `ruby_content`
+/// fragment that holds the annotation, and `ruby_id`, its 1-based entry there.
+fn ruby_attrs(annotation: &str, ctx: &mut ExportContext) -> [(u64, String); 2] {
+    let (fragment, id) = ctx.ruby_registry.register(annotation);
+    [
+        (sym!(RubyName), format!("b_ruby_{fragment}")),
+        (sym!(RubyId), id.to_string()),
+    ]
+}
+
 /// Convert flattened segments into `KfxToken`s: the text, and a `SpanStart`
 /// per styled run for its style_event.
 fn emit_flattened_segments(
@@ -1300,14 +1389,26 @@ fn emit_flattened_segments(
             _ => false,
         };
         match segment {
-            FlatSegment::Image { node_id } => {
+            FlatSegment::Image {
+                node_id,
+                ruby_annotation,
+            } => {
                 // Inline image leaf (e.g. gaiji inside `<ruby>`):
                 // `walk_node_for_export` registers its src, alt, style and
                 // resource as for a block image.
+                let spanned = ruby_annotation.is_some();
+                if let Some(annotation) = ruby_annotation {
+                    let mut span = SpanStart::new(Role::Inline, 0, 0);
+                    span.kfx_attrs = ruby_attrs(&annotation, ctx).into();
+                    stream.push(KfxToken::StartSpan(span));
+                }
                 walk_node_for_export(chapter, node_id, block_style, adjust, sch, ctx, stream);
+                if spanned {
+                    stream.push(KfxToken::EndSpan);
+                }
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
-            FlatSegment::Text { text, state } => {
+            FlatSegment::Text { text, state, leaf } => {
                 // A vertical run whose style is `TextCombineUpright::All`
                 // (tate-chu-yoko): an element in the parent's flow.
                 if state.link_to.is_none()
@@ -1343,13 +1444,13 @@ fn emit_flattened_segments(
                     continue;
                 }
 
-                // A tate-chu-yoko run inside a link: Kindle's own conversions
-                // keep it a `render: inline` element and lay the link's
-                // style_event over it, styled as the link itself.
-                let tcy_in_link = state
+                // A tate-chu-yoko run inside a link or under a reading: Kindle's
+                // own conversions keep it a `render: inline` element and lay
+                // the style_event over it, a link's styled as the link itself.
+                let spanned_tcy = state
                     .style
                     .filter(|_| {
-                        state.link_to.is_some() && state.ruby_annotation.is_none() && vertical
+                        (state.link_to.is_some() || state.ruby_annotation.is_some()) && vertical
                     })
                     .filter(|&id| {
                         chapter.styles.get(id).is_some_and(|s| {
@@ -1380,7 +1481,9 @@ fn emit_flattened_segments(
                         span.style_symbol = state.style.and_then(|style| {
                             ctx.register_drop_cap_style(style, block_style, &chapter.styles)
                         });
-                    } else if tcy_in_link.is_some() {
+                    } else if spanned_tcy.is_some() && state.link_to.is_none() {
+                        span.style_symbol = None;
+                    } else if spanned_tcy.is_some() {
                         let link_style = state
                             .link_node
                             .and_then(|id| chapter.node(id))
@@ -1462,14 +1565,8 @@ fn emit_flattened_segments(
                         kfx_attrs.push((sym!(YjDisplay), (KfxSymbol::YjNote as u64).to_string()));
                     }
 
-                    // Add ruby_name + ruby_id if this segment is base text under a <ruby>.
-                    // ruby_name resolves to the kfx_id of the ruby_content fragment that
-                    // holds the annotation; ruby_id is the 1-indexed entry within it.
                     if let Some(ref annotation) = state.ruby_annotation {
-                        let (frag_idx, ruby_id) = ctx.ruby_registry.register(annotation);
-                        let ruby_name = format!("b_ruby_{}", frag_idx);
-                        kfx_attrs.push((sym!(RubyName), ruby_name));
-                        kfx_attrs.push((sym!(RubyId), ruby_id.to_string()));
+                        kfx_attrs.extend(ruby_attrs(annotation, ctx));
                     }
 
                     span.kfx_attrs = kfx_attrs;
@@ -1481,7 +1578,7 @@ fn emit_flattened_segments(
                     span.node_id = state.node_id;
 
                     stream.push(KfxToken::StartSpan(span));
-                    if let Some(tcy_style) = tcy_in_link {
+                    if let Some(tcy_style) = spanned_tcy {
                         if ctx.content_language == "zh-tw"
                             && let Some(combined) = combined_punctuation_char(&text)
                         {
@@ -1502,13 +1599,13 @@ fn emit_flattened_segments(
                             }));
                         }
                     } else if vertical {
-                        emit_text_with_tatechuyoko(&text, ctx, stream);
+                        emit_text_with_tatechuyoko(&text, text_beside(chapter, leaf), ctx, stream);
                     } else {
                         stream.push(KfxToken::Text(text));
                     }
                     stream.push(KfxToken::EndSpan);
                 } else if vertical {
-                    emit_text_with_tatechuyoko(&text, ctx, stream);
+                    emit_text_with_tatechuyoko(&text, text_beside(chapter, leaf), ctx, stream);
                 } else {
                     // Plain text.
                     stream.push(KfxToken::Text(text));

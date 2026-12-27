@@ -422,11 +422,14 @@ impl<'a> Collapser<'a> {
 
     /// The blank lines a spacer paragraph holds: a paragraph or plain
     /// container whose only content is line breaks (`<p><br/></p>`), with no
-    /// id, border or background. `None` for any other node.
+    /// id, border or background. `None` for any other node, and for one read
+    /// from a KFX: there the encoder has folded its spacers already, and what
+    /// is left is a line of its own.
     fn spacer_lines(&self, id: NodeId) -> Option<usize> {
         let node = self.chapter.node(id)?;
         if !matches!(node.role, Role::Paragraph | Role::Container)
             || self.chapter.semantics.id(id).is_some()
+            || self.chapter.semantics.source_element(id).is_some()
             || !self.chapter.text(node.text).trim().is_empty()
         {
             return None;
@@ -1096,6 +1099,14 @@ mod tests {
         };
         assert_eq!(lines_of(&|c, p| text(c, p, "\u{3000}")), (true, 1));
         assert_eq!(lines_of(&|c, p| text(c, p, "\u{a0}")), (true, 1));
+        // One a KFX still has is a line its encoder kept.
+        assert_eq!(
+            lines_of(&|c, p| {
+                text(c, p, "\u{3000}");
+                c.semantics.set_source_element(p, 9);
+            }),
+            (false, 0)
+        );
         assert_eq!(lines_of(&|c, p| text(c, p, "\u{3000}\u{3000}")), (true, 1));
         assert_eq!(
             lines_of(&|c, p| {
