@@ -158,6 +158,8 @@ pub enum MetadataField {
     Asin,
     /// content_id - the same value as `Asin`.
     ContentId,
+    /// `cde_content_type`: `EBOK` for a store book, else `PDOC`.
+    ContentType,
     /// dcterms:modified timestamp
     ModifiedDate,
     /// First contributor with role="trl" (translator)
@@ -223,6 +225,7 @@ impl MetadataField {
             | MetadataField::BookId
             | MetadataField::Asin
             | MetadataField::ContentId
+            | MetadataField::ContentType
             | MetadataField::PublisherFonts
             | MetadataField::SeriesPosition => None,
         }
@@ -289,13 +292,14 @@ pub fn metadata_schema() -> Vec<MetadataRule> {
             category: MetadataCategory::KindleTitle,
             source: MetadataSource::Dynamic(MetadataField::ContentId),
         },
-        // Always PDOC — `cde_content_type` states provenance, not genre, and
-        // this writer produces personal documents. A store type (EBOK, MAGZ, …)
-        // triggers an ASIN-catalogue lookup that fails for a sideload.
+        // `cde_content_type` states provenance, not genre: PDOC, a personal
+        // document, unless the file keeps a store book's ASIN. EBOK has the
+        // Kindle look the ASIN up in the catalogue, cover included, which
+        // fails for any other key.
         MetadataRule {
             key: "cde_content_type",
             category: MetadataCategory::KindleTitle,
-            source: MetadataSource::Static("PDOC"),
+            source: MetadataSource::Dynamic(MetadataField::ContentType),
         },
         MetadataRule {
             key: "is_sample",
@@ -379,6 +383,8 @@ pub struct MetadataContext<'a> {
 
     /// `content_id`, keying the book's `.sdr` directory; a PDOC's exit menu needs it set.
     pub content_id: Option<String>,
+    /// Whether `asin` is the store's own for this book.
+    pub is_store_book: bool,
 }
 
 /// Generate a book ID from a publication identifier: 23-character URL-safe
@@ -459,9 +465,16 @@ pub fn looks_like_real_amazon_asin(s: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// Whether `s` is the ASIN of a book sold for Kindle, which starts with `B`; a
+/// printed book's is its ISBN.
+pub fn is_kindle_store_asin(s: &str) -> bool {
+    looks_like_real_amazon_asin(s) && s.starts_with('B')
+}
+
 /// The key a produced file carries as `ASIN` and `content_id`, synthesized from
 /// [`Metadata::identity`]. `meta.asin` never passes through, keeping a conversion
-/// and its source two library entries.
+/// and its source two library entries, unless the caller asks for the store's
+/// identity ([`crate::Book::set_keep_store_identity`]).
 pub fn resolve_export_asin(meta: &Metadata) -> String {
     generate_content_id(&meta.identity())
 }
@@ -505,6 +518,10 @@ pub fn build_category_entries(
                     MetadataField::Asin => {
                         // Passed through, never fabricated.
                         ctx.asin.clone().map(MetadataValue::Text)
+                    }
+                    MetadataField::ContentType => {
+                        let ty = if ctx.is_store_book { "EBOK" } else { "PDOC" };
+                        Some(MetadataValue::Text(ty.to_string()))
                     }
                     MetadataField::PublisherFonts => {
                         Some(MetadataValue::Bool(ctx.has_publisher_fonts))

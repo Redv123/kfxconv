@@ -482,6 +482,8 @@ pub struct Book {
     meta_override: Option<Metadata>,
     /// How raster images encode into a KFX export; see [`Book::set_image_color_mode`].
     image_color_mode: crate::jxr::ColorMode,
+    /// See [`Book::set_keep_store_identity`].
+    keep_store_identity: bool,
     /// Worker-thread cap for parallel stages; `0` = the platform's parallelism.
     max_workers: usize,
     /// Pictures standing in for grapheme clusters ([`Book::set_glyph_pictures`]).
@@ -794,6 +796,7 @@ impl Book {
             ir_cache: Arc::new(RwLock::new(HashMap::new())),
             meta_override: None,
             image_color_mode: crate::jxr::ColorMode::Color,
+            keep_store_identity: false,
             max_workers: 0,
             glyph_pictures: None,
         }
@@ -817,6 +820,31 @@ impl Book {
     /// How raster images are encoded into a KFX export (default `Color`).
     pub fn image_color_mode(&self) -> crate::jxr::ColorMode {
         self.image_color_mode
+    }
+
+    /// Whether a Kindle export of a store book stays that book: its own ASIN and,
+    /// in KFX, the type `EBOK`, by which a Kindle finds the cover online. Off by
+    /// default, an export being a personal document with a key of its own.
+    pub fn set_keep_store_identity(&mut self, keep: bool) {
+        self.keep_store_identity = keep;
+    }
+
+    /// The store's ASIN an export carries, if it is to keep one.
+    pub(crate) fn kept_store_asin(&self) -> Option<&str> {
+        let meta = self.metadata();
+        meta.asin.as_deref().filter(|a| {
+            self.keep_store_identity
+                && meta.periodical.is_none()
+                && crate::formats::kfx::metadata::is_kindle_store_asin(a)
+        })
+    }
+
+    /// The `ASIN` an export of this book carries.
+    pub(crate) fn export_asin(&self) -> String {
+        self.kept_store_asin().map_or_else(
+            || crate::formats::kfx::metadata::resolve_export_asin(self.metadata()),
+            str::to_string,
+        )
     }
 
     /// Cap the worker threads one parallel import or export stage runs at once, and with

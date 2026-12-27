@@ -3,8 +3,9 @@
 use super::node::IonNode;
 
 /// Rewrite a `$490` book_metadata `cde_content_type` to `"PDOC"`, so the device
-/// reads the embedded cover instead of probing the ASIN catalog. `true` if changed.
-pub fn rewrite_cde_content_type_pdoc(value: &mut IonNode) -> bool {
+/// reads the embedded cover instead of probing the ASIN catalog; `keep_ebook`
+/// leaves a store book's `"EBOK"`. `true` if changed.
+pub fn rewrite_cde_content_type_pdoc(value: &mut IonNode, keep_ebook: bool) -> bool {
     let Some(top) = value.as_struct_mut() else {
         return false;
     };
@@ -55,6 +56,7 @@ pub fn rewrite_cde_content_type_pdoc(value: &mut IonNode) -> bool {
                 }
                 if let IonNode::String(s) = v
                     && s != "PDOC"
+                    && !(keep_ebook && s == "EBOK")
                 {
                     *s = "PDOC".to_string();
                     changed = true;
@@ -132,22 +134,24 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_ebok_to_pdoc() {
+    fn rewrites_ebok_to_pdoc_unless_it_is_kept() {
         let mut v = make_metadata("EBOK");
-        assert!(rewrite_cde_content_type_pdoc(&mut v));
+        assert!(!rewrite_cde_content_type_pdoc(&mut v, true));
+        assert_eq!(get_cde_content_type(&v).as_deref(), Some("EBOK"));
+        assert!(rewrite_cde_content_type_pdoc(&mut v, false));
         assert_eq!(get_cde_content_type(&v).as_deref(), Some("PDOC"));
     }
 
     #[test]
     fn leaves_pdoc_alone_and_reports_unchanged() {
         let mut v = make_metadata("PDOC");
-        assert!(!rewrite_cde_content_type_pdoc(&mut v));
+        assert!(!rewrite_cde_content_type_pdoc(&mut v, false));
         assert_eq!(get_cde_content_type(&v).as_deref(), Some("PDOC"));
     }
 
     #[test]
     fn returns_false_when_metadata_struct_lacks_categories() {
         let mut v = IonNode::Struct(vec![]);
-        assert!(!rewrite_cde_content_type_pdoc(&mut v));
+        assert!(!rewrite_cde_content_type_pdoc(&mut v, false));
     }
 }

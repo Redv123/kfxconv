@@ -11,14 +11,14 @@ use super::structure::{finalize, rebuild_fragments_and_container_map, rebuild_sy
 use super::symtab::LocalSymbolTable;
 use crate::trace::Trace;
 
-pub fn merge_kfx_zip(path: &Path) -> io::Result<Vec<u8>> {
-    merge_kfx_zip_reader(std::fs::File::open(path)?)
+pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
+    merge_kfx_zip_reader(std::fs::File::open(path)?, keep_ebook)
 }
 
 /// Same as [`merge_kfx_zip`] but reads the `.kfx-zip` from any `Read + Seek`
 /// source instead of a path — merges in-memory bytes (`Cursor<&[u8]>`) with no
 /// filesystem, and is thread-free.
-pub fn merge_kfx_zip_reader<R: Read + Seek>(reader: R) -> io::Result<Vec<u8>> {
+pub fn merge_kfx_zip_reader<R: Read + Seek>(reader: R, keep_ebook: bool) -> io::Result<Vec<u8>> {
     let trace = Trace::new("merge-mechanical", "BOKO_MERGE_TRACE");
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
@@ -66,7 +66,7 @@ pub fn merge_kfx_zip_reader<R: Read + Seek>(reader: R) -> io::Result<Vec<u8>> {
 
     for f in fragments.iter_mut() {
         if f.ftype == "$490" {
-            super::common::rewrite_cde_content_type_pdoc(&mut f.value);
+            super::common::rewrite_cde_content_type_pdoc(&mut f.value, keep_ebook);
         }
     }
     trace.mark("rewrite cde_content_type → PDOC");

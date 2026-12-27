@@ -38,7 +38,7 @@ struct RawEntityRow {
     body_length: usize,
 }
 
-pub fn merge_kfx_zip(path: &Path) -> io::Result<Vec<u8>> {
+pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
     let trace = Trace::new("merge-fast", "BOKO_MERGE_TRACE");
 
     // ---- 1. Read zip + sort entries.
@@ -92,7 +92,7 @@ pub fn merge_kfx_zip(path: &Path) -> io::Result<Vec<u8>> {
             }
             Ok(hasher.digest().bytes())
         });
-        finish_merge(scope, &raws_refs, synth_tx, sha1_handle, trace)
+        finish_merge(scope, &raws_refs, synth_tx, sha1_handle, trace, keep_ebook)
     })?;
     Ok(bytes)
 }
@@ -165,6 +165,7 @@ fn finish_merge<'a>(
     synth_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     sha1_handle: std::thread::ScopedJoinHandle<'a, io::Result<[u8; 20]>>,
     trace: Trace,
+    keep_ebook: bool,
 ) -> io::Result<Vec<u8>> {
     let mut symtab = LocalSymbolTable::new();
     let mut doc_symbols_bytes_owned: Option<Vec<u8>> = None;
@@ -215,7 +216,7 @@ fn finish_merge<'a>(
             if row.type_idnum == SYM_DOLLAR_490 {
                 // The merged `$490` is synthesized, never copied: an EBOK-flagged
                 // Amazon bundle sideloads as a personal document, which
-                // `cde_content_type` states as "PDOC".
+                // `cde_content_type` states as "PDOC", unless `keep_ebook`.
                 let body = extract_entity_body(&r.data, row.body_offset, row.body_length)?;
                 let mut node = parse_single_value(body, &symtab)?;
                 if let IonNode::Annotated(_, inner) = node {
@@ -248,7 +249,7 @@ fn finish_merge<'a>(
     let _ = synth_tx.send(new_419_entity.clone());
 
     let new_490_entity: Option<(Vec<u8>, u32)> = existing_490.map(|(mut node, id_idnum)| {
-        super::common::rewrite_cde_content_type_pdoc(&mut node);
+        super::common::rewrite_cde_content_type_pdoc(&mut node, keep_ebook);
         let ion_bytes = serialize_single_value(&node, &symtab);
         let entity = wrap_entity_body(&ion_bytes, &symtab);
         let _ = synth_tx.send(entity.clone());

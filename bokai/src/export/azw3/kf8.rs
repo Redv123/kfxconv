@@ -755,9 +755,8 @@ impl Kf8Builder {
             records.push((508, title_sort.as_bytes().to_vec()));
         }
 
-        // ASIN (113): the same synthesized key a KFX export stamps.
-        let asin = crate::formats::kfx::metadata::resolve_export_asin(&self.ctx.metadata);
-        records.push((113, asin.into_bytes()));
+        // ASIN (113): the same key a KFX export stamps.
+        records.push((113, self.ctx.asin.as_bytes().to_vec()));
 
         // Document type (501)
         records.push((501, b"EBOK".to_vec()));

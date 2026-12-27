@@ -2335,9 +2335,12 @@ fn convert(
                 ));
             }
         };
-        let bytes =
-            bokai::formats::kfx::merge::merge_kfx_zip_with_mode(std::path::Path::new(input), mode)
-                .map_err(|e| format!("Conversion failed: {e}"))?;
+        let bytes = bokai::formats::kfx::merge::merge_kfx_zip_with_mode(
+            std::path::Path::new(input),
+            mode,
+            true,
+        )
+        .map_err(|e| format!("Conversion failed: {e}"))?;
         if to_stdout {
             use std::io::Write;
             std::io::stdout()
@@ -2376,7 +2379,7 @@ fn convert(
     };
 
     // KFX -> KFX with nothing to change is the source itself: the IR holds less
-    // than a store book's layout, and a rebuild mints a new book id.
+    // than a store book's layout.
     if output_format == Format::Kfx
         && input_format.or_else(|| Format::from_path(input)) == Some(Format::Kfx)
         && !grayscale
@@ -2414,6 +2417,7 @@ fn convert(
         }
     };
     book.set_max_workers(max_workers);
+    book.set_keep_store_identity(true);
     if grayscale {
         book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
     }

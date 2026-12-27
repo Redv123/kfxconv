@@ -148,7 +148,7 @@ pub(super) fn build_book_metadata_fragment(
     };
 
     // `content_id` mirrors the ASIN, the device `.sdr` state key.
-    let asin = crate::formats::kfx::metadata::resolve_export_asin(meta);
+    let asin = book.export_asin();
 
     let meta_ctx = MetadataContext {
         version: Some(env!("CARGO_PKG_VERSION")),
@@ -157,6 +157,7 @@ pub(super) fn build_book_metadata_fragment(
         book_id: Some(book_id),
         asin: Some(asin.clone()),
         content_id: Some(asin),
+        is_store_book: book.kept_store_asin().is_some(),
         has_publisher_fonts: ctx.has_publisher_fonts,
     };
 

@@ -522,16 +522,24 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                         "identifier" => {
                             // `is_asin` (scheme `ASIN` / `MOBI-ASIN`, or id `asin`) routes
                             // to `metadata.asin`; `metadata.identifier` takes the first other.
-                            let is_asin = current_identifier_scheme.as_deref().is_some_and(|s| {
-                                s.eq_ignore_ascii_case("ASIN")
-                                    || s.eq_ignore_ascii_case("MOBI-ASIN")
-                            }) || current_element_id
-                                .as_deref()
-                                .is_some_and(|id| id.eq_ignore_ascii_case("asin"));
+                            // calibre writes the scheme into an EPUB 3 value.
+                            let prefixed = text
+                                .split_once(':')
+                                .filter(|(s, _)| s.eq_ignore_ascii_case("mobi-asin"))
+                                .map(|(_, asin)| asin.to_string());
+                            let is_asin = prefixed.is_some()
+                                || current_identifier_scheme.as_deref().is_some_and(|s| {
+                                    s.eq_ignore_ascii_case("ASIN")
+                                        || s.eq_ignore_ascii_case("MOBI-ASIN")
+                                })
+                                || current_element_id
+                                    .as_deref()
+                                    .is_some_and(|id| id.eq_ignore_ascii_case("asin"));
                             if let Some(ref id) = current_element_id {
                                 identifiers_by_id.insert(id.clone(), text.clone());
                             }
                             if is_asin {
+                                let text = prefixed.unwrap_or(text);
                                 if metadata.asin.is_none() && !text.is_empty() {
                                     metadata.asin = Some(text);
                                 }
@@ -1589,6 +1597,14 @@ mod tests {
         .metadata;
         assert_eq!(by_scheme.identifier, "B000000001");
         assert_eq!(by_scheme.asin.as_deref(), Some("B000000001"));
+
+        let by_prefix = parse_opf(&opf(
+            r#"<dc:identifier>mobi-asin:B000000002</dc:identifier>"#,
+        ))
+        .unwrap()
+        .metadata;
+        assert_eq!(by_prefix.identifier, "B000000002");
+        assert_eq!(by_prefix.asin.as_deref(), Some("B000000002"));
 
         let with_other = parse_opf(&opf(
             r#"<dc:identifier id="ASIN">B00EXAMPL3</dc:identifier><dc:identifier>urn:uuid:5e2a</dc:identifier>"#,

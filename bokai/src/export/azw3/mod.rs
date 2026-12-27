@@ -88,6 +88,8 @@ struct BookContext {
     toc: Vec<TocEntry>,
     /// Metadata
     metadata: crate::model::Metadata,
+    /// The `ASIN` the file carries.
+    asin: String,
     /// Landmarks (used to build the K8 guide index).
     landmarks: Vec<crate::model::Landmark>,
 }
@@ -120,6 +122,7 @@ impl BookContext {
         // Collect metadata, TOC, landmarks up front (immutable borrows, cloned)
         // so the mutable `load_raw`/`load_asset` calls below don't conflict.
         let metadata = book.metadata().clone();
+        let asin = book.export_asin();
         let toc = book.toc().to_vec();
         let landmarks = book.landmarks().to_vec();
         // Snapshot the spine ids: `spine()` borrows the book immutably, but
@@ -166,6 +169,7 @@ impl BookContext {
             spine,
             toc,
             metadata,
+            asin,
             landmarks,
         })
     }
@@ -177,6 +181,7 @@ impl BookContext {
         // Immutable reads first (cloned), then the exclusive `normalize_book`
         // and `load_asset` mutable borrows.
         let metadata = book.metadata().clone();
+        let asin = book.export_asin();
         let mut toc = book.toc().to_vec();
         let mut landmarks = book.landmarks().to_vec();
 
@@ -260,6 +265,7 @@ impl BookContext {
             spine,
             toc,
             metadata,
+            asin,
             landmarks,
         })
     }

@@ -29,19 +29,24 @@ pub enum MergeMode {
 /// Uses the default [`MergeMode`] (currently [`MergeMode::Fast`]). For
 /// explicit control, call [`merge_kfx_zip_with_mode`].
 pub fn merge_kfx_zip(path: &Path) -> io::Result<Vec<u8>> {
-    merge_kfx_zip_with_mode(path, MergeMode::default())
+    merge_kfx_zip_with_mode(path, MergeMode::default(), false)
 }
 
 /// Merge in-memory `.kfx-zip` bytes into a single `.kfx` payload, no filesystem.
 /// Always the thread-free [`MergeMode::Mechanical`] path.
 pub fn merge_kfx_zip_bytes(data: &[u8]) -> io::Result<Vec<u8>> {
-    mechanical::merge_kfx_zip_reader(io::Cursor::new(data))
+    mechanical::merge_kfx_zip_reader(io::Cursor::new(data), false)
 }
 
-/// Merge using the specified mode.
-pub fn merge_kfx_zip_with_mode(path: &Path, mode: MergeMode) -> io::Result<Vec<u8>> {
+/// Merge using the specified mode. `keep_ebook` leaves a store book typed
+/// `EBOK`; otherwise the merged file is a personal document.
+pub fn merge_kfx_zip_with_mode(
+    path: &Path,
+    mode: MergeMode,
+    keep_ebook: bool,
+) -> io::Result<Vec<u8>> {
     match mode {
-        MergeMode::Mechanical => mechanical::merge_kfx_zip(path),
-        MergeMode::Fast => fast::merge_kfx_zip(path),
+        MergeMode::Mechanical => mechanical::merge_kfx_zip(path, keep_ebook),
+        MergeMode::Fast => fast::merge_kfx_zip(path, keep_ebook),
     }
 }

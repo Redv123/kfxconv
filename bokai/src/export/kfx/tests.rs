@@ -404,6 +404,30 @@ fn test_book_metadata_fragment_has_categorised_metadata() {
     } else {
         panic!("expected Ion data");
     }
+
+    // A store book keeps its ASIN and type where the caller asks for it; a
+    // printed book's ASIN and a key bokai made name no Kindle book.
+    let mut book = book;
+    for (asin, keep, stays) in [
+        ("B00KVZWVZ6", true, true),
+        ("B00KVZWVZ6", false, false),
+        ("4087718654", true, false),
+        ("ICFSKEHXAACNNUAFJQH4LSD2MINWBVBY", true, false),
+    ] {
+        let mut meta = book.metadata().clone();
+        meta.asin = Some(asin.to_string());
+        book.set_metadata_override(meta);
+        book.set_keep_store_identity(keep);
+        let written = format!(
+            "{:?}",
+            build_book_metadata_fragment(&book, &container_id, &ctx)
+        );
+        // `ASIN` and `content_id`.
+        let times = if stays { 2 } else { 0 };
+        assert_eq!(written.matches(asin).count(), times, "{asin} {keep}");
+        assert_eq!(written.contains("EBOK"), stays, "{asin} {keep}");
+        assert_eq!(written.contains("PDOC"), !stays, "{asin} {keep}");
+    }
 }
 
 #[test]
