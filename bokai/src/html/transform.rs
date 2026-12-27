@@ -757,6 +757,7 @@ pub fn transform(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Chapte
 }
 
 /// The outermost elements of the body [`transform`] drops as `display: none`.
+#[cfg(feature = "validate")]
 pub fn hidden_elements(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Vec<ArenaNodeId> {
     TransformContext::new(dom, stylesheets).transform().1
 }

@@ -77,6 +77,7 @@ pub(crate) fn compile_dom(dom: &ArenaDom, author_stylesheets: &[(Stylesheet, Ori
 
 /// The outermost elements of the body that compiling `dom` drops as
 /// `display: none`.
+#[cfg(feature = "validate")]
 pub(crate) fn hidden_elements(
     dom: &ArenaDom,
     author_stylesheets: &[(Stylesheet, Origin)],
