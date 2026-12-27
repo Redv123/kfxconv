@@ -638,11 +638,18 @@ pub struct StylesheetDoc {
     pub generated_classes: Vec<(String, CssDecl)>,
 }
 
+/// Clears what a reading system's own stylesheet puts on the tags the emitter
+/// picks. The source states every margin and font it means, so an unstated one
+/// is zero or inherited. Type selectors, so any class rule outranks them.
+const TAG_RESET: &str = "p, h1, h2, h3, h4, h5, h6, ul, ol, hr { margin: 0; }\n\
+                         h1, h2, h3, h4, h5, h6 { font-size: 1em; font-weight: inherit; }\n";
+
 impl StylesheetDoc {
     /// Assemble the final `style.css` text.
     pub fn emit(&self) -> String {
         let mut s = String::new();
         s.push_str("@charset \"utf-8\";\n");
+        s.push_str(TAG_RESET);
 
         if self.fixed_layout {
             s.push_str("html, body { margin: 0; padding: 0; writing-mode: horizontal-tb; }\n");
@@ -894,6 +901,8 @@ mod tests {
         assert_eq!(
             css,
             "@charset \"utf-8\";\n\
+             p, h1, h2, h3, h4, h5, h6, ul, ol, hr { margin: 0; }\n\
+             h1, h2, h3, h4, h5, h6 { font-size: 1em; font-weight: inherit; }\n\
              body { writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; -epub-writing-mode: vertical-rl; }\n\
              .alpha { text-align: justify }\n\
              .zeta { font-size: 1rem }\n\
@@ -923,6 +932,6 @@ mod tests {
             writing_mode: "horizontal-tb".to_string(),
             ..Default::default()
         };
-        assert_eq!(doc.emit(), "@charset \"utf-8\";\n");
+        assert_eq!(doc.emit(), format!("@charset \"utf-8\";\n{TAG_RESET}"));
     }
 }
