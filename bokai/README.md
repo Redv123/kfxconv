@@ -46,9 +46,13 @@ kfx-dump -r -f ruby book.kfx              # one report, entity ids resolved to n
 ### Comparing against Kindle Previewer
 
 `kfx-compare` sets bokai's KFX beside Amazon's own encoding of the same EPUB,
-element by element: text, per-paragraph style properties, inline style events,
-nested elements. It only reads files, and is built only with the `nbk` feature
-(the SQLite reader KDF needs):
+character by character: the text and pictures, the properties in force on each
+(its page's, boxes', paragraph's and style events'), readings, link targets,
+the space between paragraphs, words, navigation and metadata. Of a picture it
+compares the size in pixels, not the image. How the text is split into
+elements is no difference; what it could not read it lists as `NOT COMPARED`.
+It only reads files, and is built only with the `nbk` feature (the SQLite
+reader KDF needs):
 
 ```sh
 cargo build --release --features nbk --bin kfx-compare
