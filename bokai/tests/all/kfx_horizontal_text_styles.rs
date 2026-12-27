@@ -549,6 +549,23 @@ fn horizontal_margins_are_a_percentage_of_the_page() {
     assert_eq!(ex.length("g", "text_indent"), pct(6.25));
 }
 
+/// The line height most of the text is set in is 1lh, `normal` body text that
+/// states none included. A margin keeps its length whatever that is.
+#[test]
+fn the_body_line_height_is_the_readers_own() {
+    let lh = |v: f64| Some((v, "lh".to_string()));
+    for (body_css, small) in [("", 1.25), ("body { line-height: 1.5 }", 1.0)] {
+        let css = format!(
+            "{body_css} .s {{ line-height: 1.5; font-size: 0.8em }} .g {{ margin-top: 1.5em }}"
+        );
+        let body = r#"<p class="s">注</p><p class="s">注</p><p class="s">注</p><p class="g">正文正文正文正文正文</p>"#;
+        let ex = Exported::new(&css, &[("c1.xhtml", body)]);
+        let stated = ex.length("s", "line_height").or(lh(1.0));
+        assert_eq!(stated, lh(small), "{css}");
+        assert_eq!(ex.length("g", "margin_top"), lh(1.25), "{css}");
+    }
+}
+
 /// An indent counts in percent under an ancestor's left margin too, the
 /// body's included, and a percentage is of the containing block: inside a
 /// wrapper padded 1em, 2em is 6.25% of the page but 6.452% of the wrapper,

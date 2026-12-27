@@ -252,12 +252,21 @@ pub(super) fn dominant_writing_mode_from_ir(book: &mut Book) -> KfxSymbol {
     pick_document_writing_mode(vrl, vlr)
 }
 
-/// The computed font size, in CSS px, most of the book's characters are set
-/// in. Kindle Previewer writes that size as 1rem.
-pub(super) fn dominant_font_px_from_ir(book: &mut Book) -> f64 {
+/// What most of the book's characters are set in.
+pub(super) struct BodyText {
+    /// The computed font size in CSS px, which Kindle Previewer writes as 1rem.
+    pub font_px: f64,
+    /// The line height in `lh`, `line-height: normal` included, which store
+    /// books write as 1lh.
+    pub line_height_lh: f64,
+}
+
+pub(super) fn body_text_from_ir(book: &mut Book) -> BodyText {
     use crate::formats::kfx::collapse::font_size_abs_em;
+    use crate::formats::kfx::style_export::line_height_lh;
     use std::collections::HashMap;
-    let mut tally: HashMap<i64, usize> = HashMap::new();
+    let mut sizes: HashMap<i64, usize> = HashMap::new();
+    let mut line_heights: HashMap<u64, usize> = HashMap::new();
     let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
     for chapter_id in chapter_ids {
         let Ok(chapter) = book.load_chapter(chapter_id) else {
@@ -280,16 +289,26 @@ pub(super) fn dominant_font_px_from_ir(book: &mut Book) -> f64 {
                 .and_then(|p| chapter.node(p))
                 .and_then(|p| chapter.styles.get(p.style));
             let px = style.map_or(16.0, |s| font_size_abs_em(s) as f64 * 16.0);
-            *tally.entry((px * 100.0).round() as i64).or_insert(0) += chars;
+            *sizes.entry((px * 100.0).round() as i64).or_insert(0) += chars;
+            let lh = style.map_or(1.0, line_height_lh);
+            *line_heights.entry(lh.to_bits()).or_insert(0) += chars;
         }
     }
-    // Ties keep the larger size: the same pick every run.
-    tally
+    // Ties keep the larger value: the same pick every run.
+    let font_px = sizes
         .into_iter()
         .max_by_key(|(px, n)| (*n, *px))
         .map(|(px, _)| px as f64 / 100.0)
         .filter(|px| *px > 0.0)
-        .unwrap_or(16.0)
+        .unwrap_or(16.0);
+    let line_height_lh = line_heights
+        .into_iter()
+        .max_by_key(|(bits, n)| (*n, *bits))
+        .map_or(1.0, |(bits, _)| f64::from_bits(bits));
+    BodyText {
+        font_px,
+        line_height_lh,
+    }
 }
 
 /// Choose the book-level writing mode from the count of vertical styles. Any

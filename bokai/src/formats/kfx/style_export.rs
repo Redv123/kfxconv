@@ -691,6 +691,11 @@ fn own_line_height_em(style: &crate::style::ComputedStyle) -> f32 {
     if lh.is_finite() && lh > 0.0 { lh } else { 1.2 }
 }
 
+/// [`own_line_height_em`] in `lh`, to the precision KFX states it in.
+pub(crate) fn line_height_lh(style: &crate::style::ComputedStyle) -> f64 {
+    (own_line_height_em(style) as f64 / 1.2 * 1e5).round() / 1e5
+}
+
 /// Write a stated `line_height` as Kindle Previewer does: in `lh`, where 1lh
 /// is CSS `normal` (1.2em), so `line-height: 1.5` is 1.25lh and the reader's
 /// line-spacing setting scales it.
@@ -701,11 +706,10 @@ fn line_height_to_lh(
     if kfx_style.get(KfxSymbol::LineHeight).is_none() {
         return;
     }
-    let lh = own_line_height_em(ir_style) as f64 / 1.2;
     kfx_style.set(
         KfxSymbol::LineHeight,
         KfxValue::Dimensioned {
-            value: (lh * 1e5).round() / 1e5,
+            value: line_height_lh(ir_style),
             unit: KfxSymbol::Lh,
         },
     );

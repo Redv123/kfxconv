@@ -370,7 +370,9 @@ fn build_kfx_container(
     // content-derived mode, not the document mode above, which
     // `primary-writing-mode` may force. Unforced, the two coincide.
     ctx.style_writing_mode_baseline = dominant_writing_mode_from_ir(book);
-    ctx.font_scale = 16.0 / dominant_font_px_from_ir(book);
+    let body = body_text_from_ir(book);
+    ctx.font_scale = 16.0 / body.font_px;
+    ctx.body_line_height_lh = body.line_height_lh;
     // A `default`-headed stack defers the body font — see `reader_font_family`.
     ctx.reader_font_family = body_font_stack(book);
     // A body set in the book's own typeface names it in `document_data`: that is

@@ -178,10 +178,9 @@ fn hash_kfx_value<H: Hasher>(value: &KfxValue, hasher: &mut H) {
 
 /// Registry for collecting and deduplicating styles during export.
 pub struct StyleRegistry {
-    /// Hash -> (style_id, style_name_symbol, name_string, computed_style, uses).
-    /// `name_string` is a hint's source class name or `format!("s{:X}", style_id)`;
-    /// `uses` counts the `register_with_hint` calls that hit the entry.
-    styles: HashMap<u64, (u64, u64, String, ComputedStyle, u64)>,
+    /// Hash -> (style_id, style_name_symbol, name_string, computed_style).
+    /// `name_string` is a hint's source class name or `format!("s{:X}", style_id)`.
+    styles: HashMap<u64, (u64, u64, String, ComputedStyle)>,
 
     /// Source-class names held as style symbols. The first registration keeps
     /// the name; a later `ComputedStyle` under the same hint takes `s<N>`.
@@ -271,8 +270,7 @@ impl StyleRegistry {
             hash = h.finish();
         }
 
-        if let Some(entry) = self.styles.get_mut(&hash) {
-            entry.4 = entry.4.saturating_add(1);
+        if let Some(entry) = self.styles.get(&hash) {
             return entry.1;
         }
 
@@ -295,7 +293,7 @@ impl StyleRegistry {
         let name_symbol = symbols.get_or_intern(&style_name);
         self.taken_names.insert(style_name.clone());
         self.styles
-            .insert(hash, (style_id, name_symbol, style_name, style, 1));
+            .insert(hash, (style_id, name_symbol, style_name, style));
 
         name_symbol
     }
@@ -314,8 +312,8 @@ impl StyleRegistry {
     pub fn style_by_symbol(&self, name_symbol: u64) -> Option<&ComputedStyle> {
         self.styles
             .values()
-            .find(|(_, sym, _, _, _)| *sym == name_symbol)
-            .map(|(_, _, _, style, _)| style)
+            .find(|(_, sym, _, _)| *sym == name_symbol)
+            .map(|(_, _, _, style)| style)
     }
 
     /// Drain all styles into `(style_name, IonValue)` pairs. `style_name` is
@@ -344,8 +342,8 @@ impl StyleRegistry {
         // drains in the map's order, and these become entities in container
         // order.
         let mut drained: Vec<_> = self.styles.drain().map(|(_, entry)| entry).collect();
-        drained.sort_by_key(|(style_id, _, _, _, _)| *style_id);
-        for (_style_id, name_symbol, name, style, _uses) in drained {
+        drained.sort_by_key(|(style_id, _, _, _)| *style_id);
+        for (_style_id, name_symbol, name, style) in drained {
             let mut ion = style.to_ion(name_symbol);
             // A style carrying `text_combine` states no `language`: the run
             // takes its font and orientation from the text around it.
@@ -368,41 +366,20 @@ impl StyleRegistry {
         result
     }
 
-    /// Make the book's dominant `line_height` 1lh, as store KFX carry body
-    /// text, the rest as ratios to it: the
-    /// reader's line-spacing setting then is the body spacing, and its
-    /// narrowest step matches a store book. Kindle Previewer instead writes an
-    /// EPUB's `line-height: 1.725` as 1.4375lh, which the reader multiplies
-    /// again, so even its narrowest step draws far looser than a store book.
-    /// Every other `line_height` keeps
-    /// its ratio to the dominant one. Block-axis margins and padding in `lh`
-    /// count the element's own line height, so they grow by the same factor
-    /// and keep their length in em. Dominant is the largest summed `uses`.
-    /// Returns the factor when one was applied.
-    pub fn normalize_line_heights_to_lh(&mut self) -> Option<f64> {
-        let mut tally: HashMap<u64, u64> = HashMap::new();
-        for (_, _, _, style, uses) in self.styles.values() {
-            if let Some(KfxValue::Dimensioned {
-                value,
-                unit: KfxSymbol::Lh,
-            }) = style.get(KfxSymbol::LineHeight)
-            {
-                *tally.entry(value.to_bits()).or_insert(0) += *uses;
-            }
-        }
-        // Tie-break by bit-pattern so an equal-usage tie picks the same
-        // dominant every run, whatever the map's iteration order.
-        let dominant = f64::from_bits(
-            tally
-                .into_iter()
-                .max_by_key(|(bits, c)| (*c, *bits))
-                .map(|(b, _)| b)?,
-        );
+    /// Make `dominant`, the body text's `line_height`, 1lh, as store KFX carry
+    /// body text: the reader's line-spacing setting then is the body spacing,
+    /// and its narrowest step matches a store book. Kindle Previewer instead
+    /// writes an EPUB's `line-height: 1.725` as 1.4375lh, which the reader
+    /// multiplies again, so even its narrowest step draws far looser than a
+    /// store book. Every other `line_height` keeps its ratio to `dominant`.
+    /// Block-axis margins and padding in `lh` count the element's own line
+    /// height, so they grow by the same factor and keep their length in em.
+    pub fn normalize_line_heights_to_lh(&mut self, dominant: f64) {
         if !(dominant.is_finite() && dominant > 0.0) || dominant == 1.0 {
-            return None;
+            return;
         }
         let round = |v: f64| (v * 1e5).round() / 1e5;
-        for (_, _, _, style, _) in self.styles.values_mut() {
+        for (_, _, _, style) in self.styles.values_mut() {
             for sym in [
                 KfxSymbol::LineHeight,
                 KfxSymbol::MarginTop,
@@ -434,12 +411,11 @@ impl StyleRegistry {
                 }
             }
         }
-        Some(dominant)
     }
 
     /// Get all styles without draining.
     pub fn styles(&self) -> impl Iterator<Item = (&u64, &ComputedStyle)> {
-        self.styles.values().map(|(id, _, _, style, _)| (id, style))
+        self.styles.values().map(|(id, _, _, style)| (id, style))
     }
 }
 
@@ -687,19 +663,17 @@ mod tests {
         let default_sym = symbols.get_or_intern("s0");
         let mut registry = StyleRegistry::new(default_sym);
 
-        // Body text at line-height 1.725 (1.4375lh), used three times.
+        // Body text at line-height 1.725 (1.4375lh).
         let mut body = ComputedStyle::new();
         body.set(KfxSymbol::LineHeight, lh(1.4375));
-        for _ in 0..3 {
-            registry.register(body.clone(), &mut symbols);
-        }
+        registry.register(body, &mut symbols);
         // A heading at line-height 1 with a 2em block-end margin in its own lh.
         let mut heading = ComputedStyle::new();
         heading.set(KfxSymbol::LineHeight, lh(1.0 / 1.2));
         heading.set(KfxSymbol::MarginLeft, lh(2.0));
         registry.register(heading, &mut symbols);
 
-        assert_eq!(registry.normalize_line_heights_to_lh(), Some(1.4375));
+        registry.normalize_line_heights_to_lh(1.4375);
         let got: Vec<_> = registry.styles().map(|(_, s)| s.clone()).collect();
         let body = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_none());
         let heading = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_some());
@@ -707,8 +681,6 @@ mod tests {
         let heading = heading.unwrap();
         assert_eq!(heading.get(KfxSymbol::LineHeight), Some(&lh(0.57971)));
         assert_eq!(heading.get(KfxSymbol::MarginLeft), Some(&lh(2.875)));
-        // Run again: already 1lh, nothing changes.
-        assert_eq!(registry.normalize_line_heights_to_lh(), None);
     }
 
     #[test]

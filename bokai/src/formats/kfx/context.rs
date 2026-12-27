@@ -697,6 +697,9 @@ pub struct ExportContext {
     /// writes it. `1.0` for a book set at the 16px default.
     pub font_scale: f64,
 
+    /// The line height, in `lh`, most of the text is set in: it becomes 1lh.
+    pub body_line_height_lh: f64,
+
     /// The embedded family the body is set in, lowercased: `document_data`
     /// `font_family`, which `default` resolves to under "Publisher Font"
     pub publisher_default_font: Option<String>,
@@ -851,6 +854,7 @@ impl ExportContext {
             has_publisher_fonts: false,
             reader_font_family: None,
             font_scale: 1.0,
+            body_line_height_lh: 1.0,
             publisher_default_font: None,
             document_direction: KfxSymbol::Ltr,
             chapter_root_text_align: crate::style::TextAlign::Start,
