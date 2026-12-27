@@ -546,6 +546,7 @@ fn build_kfx_container(
     // Interior plates become JXR in the book's color mode, captured ahead of the
     // loop to free the `book` borrow inside.
     let color_mode = book.image_color_mode();
+    let language = book.metadata().language.clone();
     // Bundle only loadable resources: images a section references
     // (`section_resource_deps`), the metadata cover, and fonts matched to
     // @font-face in `build_font_fragments`.
@@ -591,14 +592,14 @@ fn build_kfx_container(
             let bundled = if is_cover {
                 // The cover stays JPEG whatever the source holds: the
                 // sleep-screen thumbnailer does not read JPEG-XR.
-                cover_jpeg_for_kfx(&data, color_mode).unwrap_or(data)
+                cover_jpeg_for_kfx(&data, color_mode, &language).unwrap_or(data)
             } else if color_mode == crate::jxr::ColorMode::Color
                 && stored_format.as_deref() == Some("jxr")
                 && crate::util::detect_media_format(&href, &data) == crate::util::MediaFormat::Jxr
             {
                 data
             } else {
-                encode_asset_for_kfx(&data, color_mode)
+                encode_asset_for_kfx(&data, color_mode, &language)
             };
             // external_resource ($164) - metadata about the resource
             fragments.push(build_external_resource_fragment(&href, &bundled, &mut ctx));

@@ -223,7 +223,7 @@ fn rasterize_to_jpeg(svg: &str) -> io::Result<Vec<u8>> {
         ..usvg::Options::default()
     };
     let resolvers = usvg::Resolvers {
-        font: system_fonts(),
+        font: system_fonts("ja"),
         ..usvg::Resolvers::default()
     };
     let tree = usvg::Tree::from_str(svg, &opts, &resolvers)

@@ -14,15 +14,20 @@ const JXR_DEFAULT_QP: crate::jxr::QpSet = crate::jxr::QpSet {
 /// The cover image's bytes as the JPEG §13.3 asks for: an SVG rasterizes and a
 /// JPEG-XR decodes through the codec `crate::image` lacks, both landing on the
 /// same JFIF path. `ColorMode::Grayscale` drops the color. `None` means the bytes
-/// stand as they are.
-pub(super) fn cover_jpeg_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
+/// stand as they are. `language` is the book's, for an SVG's text.
+#[cfg_attr(not(feature = "svg"), allow(clippy::only_used_in_recursion))]
+pub(super) fn cover_jpeg_for_kfx(
+    data: &[u8],
+    mode: crate::jxr::ColorMode,
+    language: &str,
+) -> Option<Vec<u8>> {
     if mode == crate::jxr::ColorMode::Grayscale {
-        let color = cover_jpeg_for_kfx(data, crate::jxr::ColorMode::Color);
+        let color = cover_jpeg_for_kfx(data, crate::jxr::ColorMode::Color, language);
         let jpeg = color.as_deref().unwrap_or(data);
         return gray_jpeg(jpeg).or(color);
     }
     #[cfg(feature = "svg")]
-    if let Some(img) = crate::image::svg::rasterize(data) {
+    if let Some(img) = crate::image::svg::rasterize(data, language) {
         return crate::image::jpeg::encode_as_jpeg(&img);
     }
     if crate::image::ImageFormat::sniff(data) == Some(crate::image::ImageFormat::Jxr) {
@@ -81,8 +86,13 @@ pub(super) fn encode_page_jpeg(
 /// Prepare a media asset's bytes for KFX bundling. A JPEG stays JPEG, stripped of
 /// APP1–APP15/COM metadata, and of its chroma when that is all zero or `mode` is
 /// `ColorMode::Grayscale`. Other rasters encode as JPEG-XR, and an SVG rasterizes
-/// onto the same path.
-pub(super) fn encode_asset_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Vec<u8> {
+/// onto the same path, its text in the faces of the book's `language`.
+#[cfg_attr(not(feature = "svg"), allow(unused_variables))]
+pub(super) fn encode_asset_for_kfx(
+    data: &[u8],
+    mode: crate::jxr::ColorMode,
+    language: &str,
+) -> Vec<u8> {
     use crate::image::jpeg_luma::{Chroma, to_luma};
     use crate::jxr::ColorMode;
     match crate::image::ImageFormat::sniff(data) {
@@ -114,7 +124,7 @@ pub(super) fn encode_asset_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> 
         return jxr;
     }
     #[cfg(feature = "svg")]
-    if let Some(img) = crate::image::svg::rasterize(data)
+    if let Some(img) = crate::image::svg::rasterize(data, language)
         && let Some(jxr) = encode_dynimg_jxr(&img, mode)
     {
         return jxr;

@@ -243,7 +243,7 @@ pub(super) fn image_fxl_to_kfx(
             origin.push((i, Some(second_side)));
             continue;
         }
-        let img = encode_asset_for_kfx(&raw, color_mode);
+        let img = encode_asset_for_kfx(&raw, color_mode, &language);
         let (thumb, tw, th) = make_manga_thumbnail(&raw, color_mode).unwrap_or((Vec::new(), 0, 0));
         encs.push(MangaEnc {
             img,
@@ -294,7 +294,7 @@ pub(super) fn image_fxl_to_kfx(
                 let (thumb, tw, th) =
                     make_cover_thumbnail(&raw, color_mode).unwrap_or((Vec::new(), 0, 0));
                 Some(MangaEnc {
-                    img: cover_jpeg_for_kfx(&raw, color_mode).unwrap_or(raw.clone()),
+                    img: cover_jpeg_for_kfx(&raw, color_mode, &language).unwrap_or(raw.clone()),
                     w,
                     h,
                     thumb,

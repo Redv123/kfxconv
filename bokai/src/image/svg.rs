@@ -1,7 +1,7 @@
 //! SVG rasterization for KFX bundling (EPUB→KFX).
 
 #[cfg(feature = "svg")]
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 #[cfg(feature = "svg")]
 use resvg::tiny_skia;
@@ -19,11 +19,135 @@ const MAX_DIM: f32 = 1920.0;
 #[cfg(feature = "svg")]
 const SCALE: f32 = 4.0;
 
-/// The system fonts, scanned once when an SVG's text first needs one.
+/// The installed fonts, for drawing the text of a book in `language`. Scanned
+/// once, when an SVG's text first needs a font.
+///
+/// `fontdb` takes `serif` to be Times New Roman and `sans-serif` Arial, and text
+/// whose family resolves to nothing is dropped without an error. Where those are
+/// missing, as on most Linux systems, [`stand_ins`] names the faces to use.
 #[cfg(feature = "svg")]
-pub fn system_fonts() -> &'static usvg::FontdbResolver {
-    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
-    &FONTS
+pub fn system_fonts(language: &str) -> &'static usvg::FontdbResolver {
+    use usvg::fontdb::{Database, Family};
+
+    static INSTALLED: LazyLock<Database> = LazyLock::new(|| {
+        let mut db = Database::new();
+        db.load_system_fonts();
+        db
+    });
+    static BY_REGION: [OnceLock<usvg::FontdbResolver>; 5] = [const { OnceLock::new() }; 5];
+
+    let region = Region::of(language);
+    BY_REGION[region as usize].get_or_init(|| {
+        usvg::FontdbResolver::new(move || {
+            let mut db = INSTALLED.clone();
+            let has = |name: &str| {
+                INSTALLED
+                    .faces()
+                    .any(|face| face.families.iter().any(|(family, _)| family == name))
+            };
+            let [serif, sans, mono] = stand_ins(region);
+            let pick = |family: Family, names: &[&'static str]| {
+                (!has(INSTALLED.family_name(&family)))
+                    .then(|| names.iter().copied().find(|name| has(name)))
+                    .flatten()
+            };
+            if let Some(name) = pick(Family::Serif, serif) {
+                db.set_serif_family(name);
+            }
+            if let Some(name) = pick(Family::SansSerif, sans) {
+                db.set_sans_serif_family(name);
+            }
+            if let Some(name) = pick(Family::Monospace, mono) {
+                db.set_monospace_family(name);
+            }
+            db
+        })
+    })
+}
+
+/// Whose forms the Han characters of a text take: 直 and 骨 are drawn
+/// differently in Japan, China and Taiwan.
+#[cfg(feature = "svg")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Region {
+    Japan,
+    China,
+    Taiwan,
+    Korea,
+    Other,
+}
+
+#[cfg(feature = "svg")]
+impl Region {
+    fn of(language: &str) -> Self {
+        let tag = language.trim().to_ascii_lowercase().replace('_', "-");
+        let mut parts = tag.split('-');
+        match parts.next().unwrap_or_default() {
+            "ja" | "jpn" => Self::Japan,
+            "ko" | "kor" => Self::Korea,
+            "zh" | "zho" | "chi" => {
+                let mut rest = parts.filter(|p| matches!(*p, "hans" | "hant" | "tw" | "hk" | "mo"));
+                match rest.next() {
+                    None | Some("hans") => Self::China,
+                    Some(_) => Self::Taiwan,
+                }
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The `serif`, `sans-serif` and `monospace` faces to look for, best first. The
+/// Liberation faces have the widths of Times New Roman, Arial and Courier New.
+#[cfg(feature = "svg")]
+fn stand_ins(region: Region) -> [&'static [&'static str]; 3] {
+    match region {
+        Region::Japan => [
+            &[
+                "Noto Serif CJK JP",
+                "Noto Serif JP",
+                "Source Han Serif",
+                "IPAexMincho",
+            ],
+            &[
+                "Noto Sans CJK JP",
+                "Noto Sans JP",
+                "Source Han Sans",
+                "IPAexGothic",
+            ],
+            &["Noto Sans Mono CJK JP", "Noto Sans CJK JP", "IPAGothic"],
+        ],
+        Region::China => [
+            &["Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC"],
+            &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"],
+            &["Noto Sans Mono CJK SC", "Noto Sans CJK SC"],
+        ],
+        Region::Taiwan => [
+            &["Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC"],
+            &["Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC"],
+            &["Noto Sans Mono CJK TC", "Noto Sans CJK TC"],
+        ],
+        Region::Korea => [
+            &["Noto Serif CJK KR", "Noto Serif KR", "Source Han Serif K"],
+            &["Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans K"],
+            &["Noto Sans Mono CJK KR", "Noto Sans CJK KR"],
+        ],
+        Region::Other => [
+            &[
+                "Liberation Serif",
+                "Noto Serif",
+                "DejaVu Serif",
+                "Noto Serif CJK JP",
+            ],
+            &[
+                "Liberation Sans",
+                "Noto Sans",
+                "DejaVu Sans",
+                "Noto Sans CJK JP",
+            ],
+            &["Liberation Mono", "Noto Sans Mono", "DejaVu Sans Mono"],
+        ],
+    }
 }
 
 /// Quick sniff: do these bytes look like an SVG document? Checks for an `<svg`
@@ -33,14 +157,15 @@ pub(crate) fn looks_like_svg(data: &[u8]) -> bool {
     memchr::memmem::find(head, b"<svg").is_some()
 }
 
-/// Rasterize an SVG to an opaque RGB image, flattened over white.
+/// Rasterize an SVG to an opaque RGB image, flattened over white. `language` is
+/// the book's, which picks the faces its text is drawn in.
 #[cfg(feature = "svg")]
-pub(crate) fn rasterize(data: &[u8]) -> Option<image::DynamicImage> {
+pub(crate) fn rasterize(data: &[u8], language: &str) -> Option<image::DynamicImage> {
     if !looks_like_svg(data) {
         return None;
     }
     let resolvers = usvg::Resolvers {
-        font: system_fonts(),
+        font: system_fonts(language),
         ..usvg::Resolvers::default()
     };
     let tree = usvg::Tree::from_data(data, &usvg::Options::default(), &resolvers).ok()?;
@@ -85,7 +210,7 @@ mod tests {
     #[cfg(feature = "svg")]
     #[test]
     fn rasterize_supersamples_and_flattens_white() {
-        let img = rasterize(HALF_BLACK.as_bytes()).expect("svg rasterizes");
+        let img = rasterize(HALF_BLACK.as_bytes(), "ja").expect("svg rasterizes");
         // 10 CSS px × SCALE(4) = 40 device px.
         assert_eq!((img.width(), img.height()), (40, 40));
         let rgb = img.to_rgb8();
@@ -95,11 +220,43 @@ mod tests {
         assert_eq!(rgb.get_pixel(10, 20).0, [0, 0, 0]);
     }
 
+    /// Text in a generic family is drawn, in its language's own glyph forms.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn generic_families_follow_the_book_language() {
+        for (language, serif) in [
+            ("ja", "Noto Serif CJK JP"),
+            ("zh", "Noto Serif CJK SC"),
+            ("zh-CN", "Noto Serif CJK SC"),
+            ("zh-Hans-HK", "Noto Serif CJK SC"),
+            ("zh-TW", "Noto Serif CJK TC"),
+            ("zh_Hant", "Noto Serif CJK TC"),
+            ("ko-KR", "Noto Serif CJK KR"),
+            ("en", "Liberation Serif"),
+            ("", "Liberation Serif"),
+        ] {
+            assert_eq!(stand_ins(Region::of(language))[0][0], serif, "{language:?}");
+        }
+
+        // A machine with none of the faces has nothing to draw with.
+        let mut db = usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        let installed = |name: &&str| {
+            db.faces()
+                .any(|f| f.families.iter().any(|(family, _)| family == name))
+        };
+        if stand_ins(Region::Japan)[0].iter().any(installed) {
+            let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text y="30" font-size="30" font-family="serif">本</text></svg>"#;
+            let img = rasterize(svg.as_bytes(), "ja").unwrap().to_luma8();
+            assert!(img.pixels().any(|p| p.0[0] < 64), "the glyph is drawn");
+        }
+    }
+
     #[cfg(feature = "svg")]
     #[test]
     fn rasterize_caps_huge_intrinsic_size() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="2000"><rect width="4000" height="2000" fill="red"/></svg>"#;
-        let img = rasterize(svg.as_bytes()).expect("svg rasterizes");
+        let img = rasterize(svg.as_bytes(), "ja").expect("svg rasterizes");
         assert_eq!(img.width(), 1920);
         assert_eq!(img.height(), 960);
     }
@@ -107,7 +264,7 @@ mod tests {
     #[cfg(feature = "svg")]
     #[test]
     fn rasterize_rejects_non_svg() {
-        assert!(rasterize(b"GIF89a not svg").is_none());
-        assert!(rasterize(b"<svg garbage <<<").is_none());
+        assert!(rasterize(b"GIF89a not svg", "ja").is_none());
+        assert!(rasterize(b"<svg garbage <<<", "ja").is_none());
     }
 }

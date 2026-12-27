@@ -1674,7 +1674,7 @@ mod resource_export_tests {
         let jxr =
             encode_jxr_asset(png.get_ref(), crate::jxr::ColorMode::Grayscale).expect("plate → JXR");
 
-        let cover = cover_jpeg_for_kfx(&jxr, crate::jxr::ColorMode::Color)
+        let cover = cover_jpeg_for_kfx(&jxr, crate::jxr::ColorMode::Color, "ja")
             .expect("a JPEG-XR cover transcodes");
         assert_eq!(
             crate::image::ImageFormat::sniff(&cover),
@@ -1811,18 +1811,18 @@ mod resource_export_tests {
             let gray = encode(false, sampling, restart, false);
             let color = encode(true, sampling, restart, false);
 
-            let out = encode_asset_for_kfx(&gray, ColorMode::Color);
+            let out = encode_asset_for_kfx(&gray, ColorMode::Color, "ja");
             assert!(out.len() < gray.len());
             let ((one, got), (_, want)) = (luma(&out), luma(&gray));
             assert!(one, "a neutral page is stored as one component");
             assert_eq!(got, want, "every sample decodes as before");
 
-            let kept = encode_asset_for_kfx(&color, ColorMode::Color);
+            let kept = encode_asset_for_kfx(&color, ColorMode::Color, "ja");
             assert_eq!(luma(&kept), luma(&color), "a color page keeps its color");
 
             for out in [
-                encode_asset_for_kfx(&color, ColorMode::Grayscale),
-                cover_jpeg_for_kfx(&color, ColorMode::Grayscale).unwrap(),
+                encode_asset_for_kfx(&color, ColorMode::Grayscale, "ja"),
+                cover_jpeg_for_kfx(&color, ColorMode::Grayscale, "ja").unwrap(),
             ] {
                 let ((one, got), (_, rgb)) = (luma(&out), luma(&color));
                 assert!(one, "grayscale mode drops the color");
@@ -1844,12 +1844,19 @@ mod resource_export_tests {
         // Progressive scans are out of the transcoder's reach: a neutral one
         // stands, grayscale mode re-encodes.
         let progressive = encode(true, F_1_1, false, true);
-        assert!(!luma(&encode_asset_for_kfx(&progressive, ColorMode::Color)).0);
-        assert!(luma(&encode_asset_for_kfx(&progressive, ColorMode::Grayscale)).0);
+        assert!(!luma(&encode_asset_for_kfx(&progressive, ColorMode::Color, "ja")).0);
+        assert!(
+            luma(&encode_asset_for_kfx(
+                &progressive,
+                ColorMode::Grayscale,
+                "ja"
+            ))
+            .0
+        );
         // A truncated scan is carried over as it came.
         let cut = &encode(false, F_2_2, false, false)[..900];
         assert_eq!(
-            encode_asset_for_kfx(cut, ColorMode::Color),
+            encode_asset_for_kfx(cut, ColorMode::Color, "ja"),
             crate::image::jpeg::sanitize_for_kfx(cut).unwrap_or(cut.to_vec())
         );
     }
@@ -1859,7 +1866,7 @@ mod resource_export_tests {
     fn svg_asset_rasterizes_to_jxr_plate() {
         // 20×10 CSS px SVG, left half black on a transparent background.
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect x="0" y="0" width="10" height="10" fill="black"/></svg>"#;
-        let out = encode_asset_for_kfx(svg, crate::jxr::ColorMode::Grayscale);
+        let out = encode_asset_for_kfx(svg, crate::jxr::ColorMode::Grayscale, "ja");
         assert_eq!(
             &out[0..3],
             &[0x49, 0x49, 0xBC],
@@ -1895,7 +1902,8 @@ mod resource_export_tests {
     fn svg_cover_rasterizes_to_jpeg() {
         // 20×10 CSS px SVG, left half black on a transparent background.
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect x="0" y="0" width="10" height="10" fill="black"/></svg>"#;
-        let out = cover_jpeg_for_kfx(svg, crate::jxr::ColorMode::Color).expect("svg cover encodes");
+        let out =
+            cover_jpeg_for_kfx(svg, crate::jxr::ColorMode::Color, "ja").expect("svg cover encodes");
         assert_eq!(
             &out[0..3],
             &[0xFF, 0xD8, 0xFF],
