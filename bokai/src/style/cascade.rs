@@ -6,10 +6,12 @@ use selectors::context::{MatchingContext, SelectorCaches};
 use selectors::parser::{Component, Selector};
 
 use super::ToCss;
-use super::declaration::Declaration;
+use super::declaration::{Declaration, UniversalKeyword};
 use super::parse::content::{Content, ContentItem};
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
-use super::properties::{Display, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility};
+use super::properties::{
+    Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility,
+};
 use super::style_pool::StylePool;
 use super::types::ComputedStyle;
 use crate::html::element_ref::{BokoSelectors, ElementRef, PseudoElement};
@@ -484,14 +486,7 @@ pub fn compute_styles_indexed(
         style.vertical_align = align;
     }
 
-    // `parent_font_px`, read ahead of the declarations, resolves relative font sizes.
-    let parent_font_px = parent_style.map_or(ROOT_FONT_SIZE_PX, computed_font_px);
-
-    // Apply matched declarations in cascade order
-    for matched_rule in &matched {
-        apply_declaration(&mut style, matched_rule.declaration, parent_font_px);
-    }
-
+    apply_matched(&mut style, &matched, parent_style);
     style
 }
 
@@ -555,14 +550,14 @@ fn compute_pseudo_style<'a>(
     sort_by_cascade(&mut matched);
     let mut style = inherit_from_parent(elem_style);
     style.display = Display::Inline;
-    let elem_font_px = computed_font_px(elem_style);
-    let mut content = None;
-    for rule in &matched {
-        match rule.declaration {
-            Declaration::Content(c) => content = Some(c),
-            other => apply_declaration(&mut style, other, elem_font_px),
-        }
-    }
+    apply_matched(&mut style, &matched, Some(elem_style));
+    let content = matched
+        .iter()
+        .rev()
+        .find_map(|rule| match rule.declaration {
+            Declaration::Content(c) => Some(c),
+            _ => None,
+        });
     Some((style, content))
 }
 
@@ -619,6 +614,238 @@ fn sort_by_cascade(matched: &mut [MatchedRule<'_>]) {
             .then_with(|| a.specificity.cmp(&b.specificity))
             .then_with(|| a.order.cmp(&b.order))
     });
+}
+
+/// Apply `matched`, in cascade order, over `style`, which holds what the box
+/// takes from `parent` and its tag.
+fn apply_matched(
+    style: &mut ComputedStyle,
+    matched: &[MatchedRule<'_>],
+    parent: Option<&ComputedStyle>,
+) {
+    let parent_font_px = parent.map_or(ROOT_FONT_SIZE_PX, computed_font_px);
+    // What `revert` goes back to: `style` under the user-agent sheet alone.
+    let reverts = matched.iter().any(|rule| {
+        matches!(
+            rule.declaration,
+            Declaration::UniversalKeyword {
+                keyword: UniversalKeyword::Revert,
+                ..
+            }
+        )
+    });
+    let user_agent = reverts.then(|| {
+        let mut ua = style.clone();
+        for rule in matched.iter().take_while(|rule| cascade_bucket(rule) == 0) {
+            apply_declaration(&mut ua, rule.declaration, parent_font_px);
+        }
+        ua
+    });
+    for rule in matched {
+        let Declaration::UniversalKeyword { property, keyword } = rule.declaration else {
+            apply_declaration(style, rule.declaration, parent_font_px);
+            continue;
+        };
+        // What a box with nothing to inherit starts from.
+        let unstated = || ComputedStyle {
+            display: Display::Inline,
+            ..ComputedStyle::default()
+        };
+        let source = match (keyword, parent) {
+            (UniversalKeyword::Inherit, Some(parent)) => parent.clone(),
+            (UniversalKeyword::Unset, Some(parent)) => ComputedStyle {
+                display: Display::Inline,
+                ..inherit_from_parent(parent)
+            },
+            (UniversalKeyword::Revert, _) => user_agent.clone().unwrap_or_else(unstated),
+            // The defaults of these two mean "unstated", not the initial value.
+            (UniversalKeyword::Initial, _) => ComputedStyle {
+                font_weight: FontWeight::NORMAL,
+                font_size: Length::Px(ROOT_FONT_SIZE_PX),
+                ..unstated()
+            },
+            (UniversalKeyword::Inherit | UniversalKeyword::Unset, None) => unstated(),
+        };
+        copy_property(style, source, property);
+    }
+}
+
+/// Set the fields CSS `property` covers, a shorthand's all of them, to `from`'s.
+fn copy_property(style: &mut ComputedStyle, from: ComputedStyle, property: &str) {
+    macro_rules! copy {
+        ($($field:ident),+ $(,)?) => {{ $(style.$field = from.$field;)+ }};
+    }
+    let name = ["-webkit-", "-epub-"]
+        .iter()
+        .find_map(|prefix| property.strip_prefix(prefix))
+        .unwrap_or(property);
+    match name {
+        "color" => copy!(color),
+        "background" => copy!(
+            background_color,
+            background_image,
+            background_repeat,
+            background_size,
+            background_position_x,
+            background_position_y,
+        ),
+        "background-color" => copy!(background_color),
+        "background-image" => copy!(background_image),
+        "background-repeat" => copy!(background_repeat),
+        "background-size" => copy!(background_size),
+        "background-position" => copy!(background_position_x, background_position_y),
+        "background-position-x" => copy!(background_position_x),
+        "background-position-y" => copy!(background_position_y),
+
+        "font" => copy!(
+            font_family,
+            font_size,
+            font_weight,
+            font_style,
+            font_variant,
+            line_height,
+        ),
+        "font-family" => copy!(font_family),
+        "font-size" => copy!(font_size),
+        "font-weight" => copy!(font_weight),
+        "font-style" => copy!(font_style),
+        "font-variant" | "font-variant-caps" => copy!(font_variant),
+
+        "text-align" => copy!(text_align),
+        "text-align-last" => copy!(text_align_last),
+        "text-indent" => copy!(text_indent),
+        "line-height" => copy!(line_height),
+        "letter-spacing" => copy!(letter_spacing),
+        "word-spacing" => copy!(word_spacing),
+        "text-transform" => copy!(text_transform),
+        "hyphens" => copy!(hyphens),
+        "white-space" => copy!(white_space),
+        "vertical-align" => copy!(vertical_align),
+        "writing-mode" => copy!(writing_mode),
+        "text-orientation" => copy!(text_orientation),
+        "text-combine-upright" | "text-combine" => copy!(text_combine_upright),
+        "line-break" => copy!(line_break),
+        "text-emphasis" => copy!(text_emphasis_style, text_emphasis_color),
+        "text-emphasis-style" => copy!(text_emphasis_style),
+        "text-emphasis-color" => copy!(text_emphasis_color),
+        "text-emphasis-position" => copy!(text_emphasis_position),
+        "word-break" => copy!(word_break),
+        "overflow-wrap" | "word-wrap" => copy!(overflow_wrap),
+
+        "text-decoration" => copy!(
+            text_decoration_underline,
+            text_decoration_line_through,
+            overline,
+            underline_style,
+            underline_color,
+        ),
+        "text-decoration-line" => copy!(
+            text_decoration_underline,
+            text_decoration_line_through,
+            overline,
+        ),
+        "text-decoration-style" => copy!(underline_style),
+        "text-decoration-color" => copy!(underline_color),
+
+        "margin" => copy!(margin_top, margin_right, margin_bottom, margin_left),
+        "margin-top" => copy!(margin_top),
+        "margin-right" => copy!(margin_right),
+        "margin-bottom" => copy!(margin_bottom),
+        "margin-left" => copy!(margin_left),
+        "padding" => copy!(padding_top, padding_right, padding_bottom, padding_left),
+        "padding-top" => copy!(padding_top),
+        "padding-right" => copy!(padding_right),
+        "padding-bottom" => copy!(padding_bottom),
+        "padding-left" => copy!(padding_left),
+
+        "width" => copy!(width),
+        "height" => copy!(height),
+        "max-width" => copy!(max_width),
+        "max-height" => copy!(max_height),
+        "min-width" => copy!(min_width),
+        "min-height" => copy!(min_height),
+
+        "display" => copy!(display),
+        "float" => copy!(float),
+        "clear" => copy!(clear),
+        "visibility" => copy!(visibility),
+        "box-sizing" => copy!(box_sizing),
+        "orphans" => copy!(orphans),
+        "widows" => copy!(widows),
+        "break-before" | "page-break-before" => copy!(break_before),
+        "break-after" | "page-break-after" => copy!(break_after),
+        "break-inside" | "page-break-inside" => copy!(break_inside),
+
+        "border" => copy!(
+            border_style_top,
+            border_style_right,
+            border_style_bottom,
+            border_style_left,
+            border_width_top,
+            border_width_right,
+            border_width_bottom,
+            border_width_left,
+            border_color_top,
+            border_color_right,
+            border_color_bottom,
+            border_color_left,
+        ),
+        "border-top" => copy!(border_style_top, border_width_top, border_color_top),
+        "border-right" => copy!(border_style_right, border_width_right, border_color_right),
+        "border-bottom" => copy!(
+            border_style_bottom,
+            border_width_bottom,
+            border_color_bottom
+        ),
+        "border-left" => copy!(border_style_left, border_width_left, border_color_left),
+        "border-style" => copy!(
+            border_style_top,
+            border_style_right,
+            border_style_bottom,
+            border_style_left,
+        ),
+        "border-width" => copy!(
+            border_width_top,
+            border_width_right,
+            border_width_bottom,
+            border_width_left,
+        ),
+        "border-color" => copy!(
+            border_color_top,
+            border_color_right,
+            border_color_bottom,
+            border_color_left,
+        ),
+        "border-top-style" => copy!(border_style_top),
+        "border-right-style" => copy!(border_style_right),
+        "border-bottom-style" => copy!(border_style_bottom),
+        "border-left-style" => copy!(border_style_left),
+        "border-top-width" => copy!(border_width_top),
+        "border-right-width" => copy!(border_width_right),
+        "border-bottom-width" => copy!(border_width_bottom),
+        "border-left-width" => copy!(border_width_left),
+        "border-top-color" => copy!(border_color_top),
+        "border-right-color" => copy!(border_color_right),
+        "border-bottom-color" => copy!(border_color_bottom),
+        "border-left-color" => copy!(border_color_left),
+        "border-radius" => copy!(
+            border_radius_top_left,
+            border_radius_top_right,
+            border_radius_bottom_left,
+            border_radius_bottom_right,
+        ),
+        "border-top-left-radius" => copy!(border_radius_top_left),
+        "border-top-right-radius" => copy!(border_radius_top_right),
+        "border-bottom-left-radius" => copy!(border_radius_bottom_left),
+        "border-bottom-right-radius" => copy!(border_radius_bottom_right),
+
+        "list-style" => copy!(list_style_type, list_style_position),
+        "list-style-type" => copy!(list_style_type),
+        "list-style-position" => copy!(list_style_position),
+        "border-collapse" => copy!(border_collapse),
+        "border-spacing" => copy!(border_spacing),
+        _ => {}
+    }
 }
 
 /// `style`'s computed font size, in CSS pixels.
@@ -707,7 +934,7 @@ fn apply_declaration(style: &mut ComputedStyle, decl: &Declaration, parent_font_
         Declaration::VerticalAlign(v) => style.vertical_align = *v,
         // Read by `compute_pseudo_style`; an element has no generated text.
         Declaration::Content(_) => {}
-        // `UniversalKeyword` leaves `style` as inheritance set it.
+        // Resolved by `apply_matched`, which knows where each keyword reads from.
         Declaration::UniversalKeyword { .. } => {}
         Declaration::WritingMode(w) => style.writing_mode = *w,
         Declaration::TextOrientation(o) => style.text_orientation = *o,

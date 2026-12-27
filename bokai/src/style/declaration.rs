@@ -157,9 +157,8 @@ pub enum Declaration {
     BorderCollapse(BorderCollapse),
     BorderSpacing(Length),
 
-    /// CSS-wide keyword (`inherit` | `initial` | `unset` | `revert`). The cascade
-    /// no-ops on it, so an explicit `inherit` on a non-inherited property is ignored.
-    /// won't behave per spec, but that case is vanishingly rare in real EPUBs.
+    /// CSS-wide keyword (`inherit` | `initial` | `unset` | `revert`), which the
+    /// cascade resolves against the parent, initial or user-agent style.
     UniversalKeyword {
         property: String,
         keyword: UniversalKeyword,
@@ -178,6 +177,23 @@ pub enum UniversalKeyword {
 impl Declaration {
     /// Parse a CSS declaration from a property name and value parser.
     pub fn parse(name: &str, input: &mut Parser<'_, '_>) -> Vec<Self> {
+        // Any property, a shorthand too, takes a CSS-wide keyword.
+        if let Ok(keyword) = input.try_parse(|i| {
+            let ident = i.expect_ident_cloned()?;
+            Ok(match ident.to_ascii_lowercase().as_str() {
+                "inherit" => UniversalKeyword::Inherit,
+                "initial" => UniversalKeyword::Initial,
+                "unset" => UniversalKeyword::Unset,
+                "revert" => UniversalKeyword::Revert,
+                _ => return Err(i.new_custom_error::<_, ()>(())),
+            })
+        }) {
+            return vec![Self::UniversalKeyword {
+                property: name.to_ascii_lowercase(),
+                keyword,
+            }];
+        }
+
         // Try shorthand properties first (they expand to multiple declarations)
         if let Some(decls) = Self::parse_shorthand(name, input) {
             return decls;
@@ -293,26 +309,6 @@ impl Declaration {
 
     /// Parse single-value properties.
     fn parse_single(name: &str, input: &mut Parser<'_, '_>) -> Option<Self> {
-        // CSS-wide keywords apply to any property. Recognise them once here
-        // so e.g. `text-indent: inherit` doesn't fall through to the
-        // property-specific parser (which would reject "inherit").
-        if let Ok(uk) = input.try_parse(|i| {
-            let ident = i.expect_ident_cloned()?;
-            match ident.as_ref() {
-                "inherit" => {
-                    Ok::<UniversalKeyword, cssparser::ParseError<'_, ()>>(UniversalKeyword::Inherit)
-                }
-                "initial" => Ok(UniversalKeyword::Initial),
-                "unset" => Ok(UniversalKeyword::Unset),
-                "revert" => Ok(UniversalKeyword::Revert),
-                _ => Err(i.new_custom_error(())),
-            }
-        }) {
-            return Some(Self::UniversalKeyword {
-                property: name.to_string(),
-                keyword: uk,
-            });
-        }
         match name {
             // Colors
             "color" => parse_color(input).map(Self::Color),

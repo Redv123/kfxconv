@@ -978,6 +978,64 @@ mod tests {
         assert_eq!(font_px_of(&chapter, "text"), 20.0);
     }
 
+    /// Each CSS-wide keyword undoes what the cascade set below it.
+    #[test]
+    fn css_wide_keywords_take_the_value_they_name() {
+        use crate::style::{FontWeight, Length};
+        let (normal, bold) = (FontWeight::NORMAL, FontWeight::BOLD);
+        // The `h1` sits in a bold 20px `div` with a 3px margin; the UA sheet
+        // gives it bold, 2em and 0.67em.
+        for (css, weight, size, margin) in [
+            ("", bold, 40.0, Length::Em(0.67)),
+            (
+                "div { font-weight: normal } h1 { font: inherit }",
+                normal,
+                20.0,
+                Length::Em(0.67),
+            ),
+            (
+                "h1 { font-weight: initial; margin: inherit }",
+                normal,
+                40.0,
+                Length::Px(3.0),
+            ),
+            (
+                "h1 { font-size: UNSET; margin: unset }",
+                bold,
+                20.0,
+                Length::Px(0.0),
+            ),
+            (
+                "h1 { font-weight: normal; margin: 9px } h1 { font-weight: revert; margin: revert }",
+                bold,
+                40.0,
+                Length::Em(0.67),
+            ),
+            (
+                "h1 { margin: inherit !important } h1 { margin: 9px }",
+                bold,
+                40.0,
+                Length::Px(3.0),
+            ),
+        ] {
+            let sheet = format!("div {{ font-weight: bold; font-size: 20px; margin: 3px }} {css}");
+            let chapter = compile_styled(&sheet, "<div><h1>text</h1></div>");
+            let heading = chapter
+                .iter_dfs()
+                .find(|&id| chapter.node(id).unwrap().role == Role::Heading(1))
+                .unwrap();
+            let style = chapter
+                .styles
+                .get(chapter.node(heading).unwrap().style)
+                .unwrap();
+            assert_eq!(
+                (style.font_weight, style.font_size, style.margin_top),
+                (weight, Length::Px(size), margin),
+                "{css}"
+            );
+        }
+    }
+
     /// A selector list is as specific, for an element, as the selector of it
     /// that matches.
     #[test]
