@@ -1,0 +1,65 @@
+# Build keeps a desktop `bokai` and `kfx-compare` for each push to main, so an
+# older version is a download when its output is compared:
+#
+#   gh run download -R <repo> -n bokai-<short sha>
+#
+# A push builds its last commit. A manual run builds any commit.
+
+name: Build
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - 'bokai/**'
+            - 'Cargo.toml'
+            - 'Cargo.lock'
+            - 'rust-toolchain.toml'
+            - '.github/workflows/build.yml'
+    workflow_dispatch:
+        inputs:
+            ref:
+                description: Commit, branch or tag to build
+                default: main
+
+permissions:
+    contents: read
+
+jobs:
+    build:
+        # For a private working copy. A public one ships through Release.
+        if: github.event.repository.private
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        env:
+            CARGO_INCREMENTAL: 0
+
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+
+            - name: Name the build
+              id: name
+              run: echo "artifact=bokai-$(git rev-parse --short=7 HEAD)" >>"$GITHUB_OUTPUT"
+
+            - uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/.cargo/registry
+                      ~/.cargo/git
+                      target
+                  key: fast-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+            - name: Build
+              run: |
+                  cargo build --profile fast -p bokai --features nbk --bin bokai --bin kfx-compare
+                  strip target/fast/bokai target/fast/kfx-compare
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: ${{ steps.name.outputs.artifact }}
+                  path: |
+                      target/fast/bokai
+                      target/fast/kfx-compare
+                  retention-days: 14
