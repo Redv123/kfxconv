@@ -460,7 +460,7 @@ fn build_opf(
             mime,
         ));
     }
-    let modified = utc_now_iso8601();
+    let modified = crate::util::time_now_iso8601_utc();
     let publisher_xml = format!(
         "    <dc:publisher>{}</dc:publisher>\n",
         escape_xml(publisher),
@@ -551,45 +551,6 @@ fn mime_for_image(name: &str) -> &'static str {
     } else {
         "application/octet-stream"
     }
-}
-
-// `uuid_v5` lives in `crate::util` — shared across the EPUB exporters.
-
-fn utc_now_iso8601() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0) as i64;
-    // Convert epoch seconds to YYYY-MM-DDTHH:MM:SSZ. Simple gmtime.
-    let (year, month, day, hour, min, sec) = epoch_to_ymdhms(secs);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, month, day, hour, min, sec
-    )
-}
-
-fn epoch_to_ymdhms(secs: i64) -> (i32, u32, u32, u32, u32, u32) {
-    // Plain UTC conversion — sufficient for `dcterms:modified`. No DST,
-    // no timezone math needed.
-    let days = (secs / 86400) as i32;
-    let rem = (secs % 86400) as u32;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    // Days since 1970-01-01 → Y/M/D using Howard Hinnant's algorithm.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i32 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    (year, month, day, hour, min, sec)
 }
 
 // =========================================================================
