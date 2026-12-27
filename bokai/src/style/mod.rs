@@ -23,7 +23,7 @@ pub trait ToCss {
     }
 }
 
-pub use cascade::{dimension_attr, inherit_from_parent};
+pub use cascade::{apply_inline_style, dimension_attr, inherit_from_parent};
 pub use font_family::{
     compact_font_stack, font_stack_category, is_generic_font_keyword, preferred_font_face,
 };

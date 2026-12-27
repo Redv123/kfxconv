@@ -2221,7 +2221,13 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
             ..ElementStart::new(Role::Container)
         }));
     }
-    for _ in 0..3 {
+    // An element states properties outside its style too.
+    let own = [("writing-mode", "horizontal-tb"), ("width", "50%")];
+    stream.push(KfxToken::start_element(ElementStart {
+        inline_style: own.map(|(k, v)| (k.into(), v.into())).to_vec(),
+        ..ElementStart::new(Role::Container)
+    }));
+    for _ in 0..4 {
         stream.end_element();
     }
     let styles = Styles {
@@ -2245,4 +2251,13 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
     );
     assert_eq!(inner.margin_right, ComputedStyle::default().margin_right);
     assert_eq!(inner.writing_mode, WritingMode::VerticalRl);
+    let own = style(3);
+    assert_eq!(
+        (own.text_align, own.writing_mode, own.width),
+        (
+            TextAlign::Justify,
+            WritingMode::HorizontalTb,
+            Length::Percent(50.0)
+        ),
+    );
 }

@@ -1484,15 +1484,15 @@ pub(super) fn apply_semantics_to_node(
     }
 }
 
-/// Style every element from its class over what it inherits, as KFX lays it
-/// out: a property its style leaves out is its container's, down from the axis
+/// Style every element from its class, and what it states itself, over what it
+/// inherits, as KFX lays it out: a property its style leaves out is its container's, down from the axis
 /// `document_data` states.
 fn resolve_styles(chapter: &mut Chapter, symbols: &SymbolTable, styles: Styles<'_>) {
     let page = chapter.styles.intern(ComputedStyle {
         writing_mode: styles.writing_mode,
         ..ComputedStyle::default()
     });
-    let mut resolved: HashMap<(StyleId, Option<String>), StyleId> = HashMap::new();
+    let mut resolved: HashMap<(StyleId, Option<String>, Option<String>), StyleId> = HashMap::new();
     let mut stack: Vec<(NodeId, StyleId)> = chapter
         .children(chapter.root())
         .map(|c| (c, page))
@@ -1503,24 +1503,27 @@ fn resolve_styles(chapter: &mut Chapter, symbols: &SymbolTable, styles: Styles<'
             continue;
         }
         let class = chapter.semantics.class(id).map(str::to_string);
-        // A page container without a style stays unstyled: it is no box.
-        if class.is_none() && parent == page {
-            stack.extend(chapter.children(id).map(|c| (c, page)));
-            continue;
-        }
-        let key = (parent, class);
+        let own = chapter.semantics.style(id).map(str::to_string);
+        let key = (parent, class, own);
         let style = match resolved.get(&key) {
             Some(style) => *style,
             None => {
                 let from = chapter.styles.get(parent).cloned().unwrap_or_default();
                 let props = key.1.as_deref().and_then(|name| styles.get(name));
-                let style = kfx_style_to_ir(props.map_or(&[], Vec::as_slice), symbols, &from);
+                let mut style = kfx_style_to_ir(props.map_or(&[], Vec::as_slice), symbols, &from);
+                if let Some(css) = &key.2 {
+                    crate::style::apply_inline_style(&mut style, css, &from);
+                }
                 let style = chapter.styles.intern(style);
-                resolved.insert(key, style);
+                resolved.insert(key.clone(), style);
                 style
             }
         };
-        if let Some(node) = chapter.node_mut(id) {
+        // A page container that adds nothing to the page stays unstyled: it
+        // is no box.
+        if (key.1.is_some() || style != page)
+            && let Some(node) = chapter.node_mut(id)
+        {
             node.style = style;
         }
         stack.extend(chapter.children(id).map(|c| (c, style)));

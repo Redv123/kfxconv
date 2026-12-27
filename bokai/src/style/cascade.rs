@@ -267,6 +267,15 @@ pub fn inherit_from_parent(parent: &ComputedStyle) -> ComputedStyle {
     }
 }
 
+/// Set the declarations of `css`, a `style=""` value, on `style`, the style of
+/// a child of `parent`.
+pub fn apply_inline_style(style: &mut ComputedStyle, css: &str, parent: &ComputedStyle) {
+    let parent_font_px = computed_font_px(parent);
+    for declaration in &parse_declaration_list(css).0 {
+        apply_declaration(style, declaration, parent_font_px);
+    }
+}
+
 /// `(stylesheet index, rule index)`, ordered as CSS source order.
 type RuleRef = (u32, u32);
 

@@ -565,15 +565,36 @@ impl Importer for KfxImporter {
     }
 }
 
+/// A CSS `writing-mode` value as an axis, `horizontal-tb` for any other.
+fn css_axis(mode: &str) -> crate::style::WritingMode {
+    match mode {
+        "vertical-rl" => crate::style::WritingMode::VerticalRl,
+        "vertical-lr" => crate::style::WritingMode::VerticalLr,
+        _ => crate::style::WritingMode::HorizontalTb,
+    }
+}
+
 impl KfxImporter {
     /// `document_data.writing_mode`, resolved at open. A `-rl` horizontal mode
     /// is a page-progression value and lays out as `horizontal-tb`.
     fn document_axis(&self) -> crate::style::WritingMode {
-        match self.css_writing_mode.as_str() {
-            "vertical-rl" => crate::style::WritingMode::VerticalRl,
-            "vertical-lr" => crate::style::WritingMode::VerticalLr,
-            _ => crate::style::WritingMode::HorizontalTb,
-        }
+        css_axis(&self.css_writing_mode)
+    }
+
+    /// The axis a page lays out in: the `writing_mode` its template states,
+    /// on itself or in its style, else the document's.
+    fn page_axis(&self, template: &SectionTemplate) -> crate::style::WritingMode {
+        let stated = |decls: &[(String, String)]| {
+            let (_, mode) = decls.iter().find(|(k, _)| k == "writing-mode")?;
+            Some(css_axis(mode))
+        };
+        stated(&template.inline_style)
+            .or_else(|| {
+                use crate::formats::kfx::yj_properties::convert_yj_properties;
+                let props = self.styles.get(template.style.as_deref()?)?;
+                stated(&convert_yj_properties(props, &self.symbols).items)
+            })
+            .unwrap_or_else(|| self.document_axis())
     }
 
     /// Create an importer from a ByteSource.
@@ -1431,7 +1452,12 @@ impl KfxImporter {
         let mut declared_eids = Vec::new();
         collect_declared_eids(&storyline_ion, &mut declared_eids);
 
-        let writing_mode = self.document_axis();
+        let template = self
+            .section_templates
+            .get(&section_name)
+            .cloned()
+            .unwrap_or_default();
+        let writing_mode = self.page_axis(&template);
         let symbols = Arc::clone(&self.symbols);
         let anchors = Arc::clone(&self.anchors);
         let styles = Arc::clone(&self.styles);
@@ -1455,11 +1481,6 @@ impl KfxImporter {
         // Re-root under the section's main page-template container: an anchor
         // targeting the template or the storyline root stamps onto a real
         // element.
-        let template = self
-            .section_templates
-            .get(&section_name)
-            .cloned()
-            .unwrap_or_default();
         if let Some(eid) = template.eid {
             declared_eids.push(eid);
         }
@@ -1571,7 +1592,12 @@ impl KfxImporter {
         let inline_style =
             crate::formats::kfx::yj_properties::convert_yj_properties(cfields, &self.symbols).items;
 
-        let writing_mode = self.document_axis();
+        let template = SectionTemplate {
+            eid: container_eid,
+            style: style_name,
+            inline_style,
+        };
+        let writing_mode = self.page_axis(&template);
         let symbols = Arc::clone(&self.symbols);
         let anchors = Arc::clone(&self.anchors);
         let styles = Arc::clone(&self.styles);
@@ -1595,11 +1621,7 @@ impl KfxImporter {
         // stamping onto the root.
         crate::formats::kfx::storyline::apply_section_template(
             &mut chapter,
-            &SectionTemplate {
-                eid: container_eid,
-                style: style_name,
-                inline_style,
-            },
+            &template,
             story_eid,
             &self.symbols,
             Styles {
