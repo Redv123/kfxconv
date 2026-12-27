@@ -65,6 +65,23 @@ fn a_round_trip_keeps_the_prose_element_ids_and_media() {
     );
 }
 
+/// `bokai convert` of a KFX to KFX changes nothing it is not asked to.
+#[test]
+fn converting_kfx_to_kfx_keeps_the_file() {
+    let Ok(kfx) = std::fs::read(FIXTURE) else {
+        return; // fixture not present in this checkout
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.kfx");
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_bokai"))
+        .args(["convert", "--quiet", FIXTURE])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(std::fs::read(&out).unwrap() == kfx, "the bytes moved");
+}
+
 /// Both location maps are written, parallel, and ordered — and the word
 /// segmentation the source stated survives.
 #[test]

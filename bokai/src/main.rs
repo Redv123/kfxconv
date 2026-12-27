@@ -2364,12 +2364,45 @@ fn convert(
         return convert_pdf_to_kfx(input, output, to_stdout, quiet, ppd);
     }
 
-    let mut book = if from_stdin {
+    let stdin_data = if from_stdin {
         use std::io::Read;
         let mut data = Vec::new();
         std::io::stdin()
             .read_to_end(&mut data)
             .map_err(|e| format!("Failed to read stdin: {e}"))?;
+        Some(data)
+    } else {
+        None
+    };
+
+    // KFX -> KFX with nothing to change is the source itself: the IR holds less
+    // than a store book's layout, and a rebuild mints a new book id.
+    if output_format == Format::Kfx
+        && input_format.or_else(|| Format::from_path(input)) == Some(Format::Kfx)
+        && !grayscale
+        && writing_mode.is_none()
+    {
+        let bytes = match stdin_data {
+            Some(data) => data,
+            None => std::fs::read(input).map_err(|e| format!("Failed to read input: {e}"))?,
+        };
+        Book::from_bytes(&bytes, Format::Kfx).map_err(|e| format!("Failed to open input: {e}"))?;
+        if to_stdout {
+            use std::io::Write;
+            std::io::stdout()
+                .write_all(&bytes)
+                .map_err(|e| format!("Write failed: {e}"))?;
+        } else {
+            std::fs::write(output.unwrap(), &bytes)
+                .map_err(|e| format!("Failed to write output: {e}"))?;
+        }
+        if !quiet && !to_stdout {
+            eprintln!("Done.");
+        }
+        return Ok(());
+    }
+
+    let mut book = if let Some(data) = stdin_data {
         Book::from_vec(data, input_format.unwrap())
             .map_err(|e| format!("Failed to parse input: {e}"))?
     } else {
