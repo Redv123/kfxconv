@@ -550,18 +550,25 @@ fn horizontal_margins_are_a_percentage_of_the_page() {
 }
 
 /// The line height most of the text is set in is 1lh, `normal` body text that
-/// states none included. A margin keeps its length whatever that is.
+/// states none included, and the others keep their ratio to it. A margin
+/// keeps its length.
 #[test]
 fn the_body_line_height_is_the_readers_own() {
     let lh = |v: f64| Some((v, "lh".to_string()));
-    for (body_css, small) in [("", 1.25), ("body { line-height: 1.5 }", 1.0)] {
+    for (body_css, note, heading) in [
+        ("", 1.25, 0.83333),
+        ("body { line-height: 1.5 }", 1.0, 0.66666),
+    ] {
         let css = format!(
-            "{body_css} .s {{ line-height: 1.5; font-size: 0.8em }} .g {{ margin-top: 1.5em }}"
+            "{body_css} .s {{ line-height: 1.5; font-size: 0.8em }} .h {{ line-height: 1 }}
+             .g {{ margin-top: 1.5em }}"
         );
-        let body = r#"<p class="s">注</p><p class="s">注</p><p class="s">注</p><p class="g">正文正文正文正文正文</p>"#;
+        let body = r#"<p class="h">題</p><p class="s">注</p><p class="s">注</p>
+            <p class="g">正文正文正文正文正文</p>"#;
         let ex = Exported::new(&css, &[("c1.xhtml", body)]);
         let stated = ex.length("s", "line_height").or(lh(1.0));
-        assert_eq!(stated, lh(small), "{css}");
+        assert_eq!(stated, lh(note), "{css}");
+        assert_eq!(ex.length("h", "line_height"), lh(heading), "{css}");
         assert_eq!(ex.length("g", "margin_top"), lh(1.25), "{css}");
     }
 }

@@ -654,36 +654,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dominant_line_height_becomes_the_readers_own() {
-        let lh = |v: f64| KfxValue::Dimensioned {
-            value: v,
-            unit: KfxSymbol::Lh,
-        };
-        let mut symbols = crate::formats::kfx::context::SymbolTable::new();
-        let default_sym = symbols.get_or_intern("s0");
-        let mut registry = StyleRegistry::new(default_sym);
-
-        // Body text at line-height 1.725 (1.4375lh).
-        let mut body = ComputedStyle::new();
-        body.set(KfxSymbol::LineHeight, lh(1.4375));
-        registry.register(body, &mut symbols);
-        // A heading at line-height 1 with a 2em block-end margin in its own lh.
-        let mut heading = ComputedStyle::new();
-        heading.set(KfxSymbol::LineHeight, lh(1.0 / 1.2));
-        heading.set(KfxSymbol::MarginLeft, lh(2.0));
-        registry.register(heading, &mut symbols);
-
-        registry.normalize_line_heights_to_lh(1.4375);
-        let got: Vec<_> = registry.styles().map(|(_, s)| s.clone()).collect();
-        let body = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_none());
-        let heading = got.iter().find(|s| s.get(KfxSymbol::MarginLeft).is_some());
-        assert_eq!(body.unwrap().get(KfxSymbol::LineHeight), Some(&lh(1.0)));
-        let heading = heading.unwrap();
-        assert_eq!(heading.get(KfxSymbol::LineHeight), Some(&lh(0.57971)));
-        assert_eq!(heading.get(KfxSymbol::MarginLeft), Some(&lh(2.875)));
-    }
-
-    #[test]
     fn test_expand_margin_shorthand() {
         let parts = vec!["10px"];
         let expanded = expand_box_shorthand("margin", &parts);

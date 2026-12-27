@@ -1497,37 +1497,13 @@ fn an_id_on_a_tate_chu_yoko_run_anchors_where_the_run_starts() {
     assert_eq!(offset, "からね".chars().count());
 }
 
-/// A `render: inline` container is a box in the line. A tate-chu-yoko run,
-/// `render: inline` text, stays part of the line.
+/// The CSS an element's own fields come to. A `render: inline` container is a
+/// box in the line, where a tate-chu-yoko run stays part of it. `fit_width`
+/// holds a picture to the page in its own shape: of the two sides KFX states,
+/// the one along the line stays.
 #[test]
-fn an_inline_container_arrives_as_an_inline_block() {
-    let symbols = shared_symbols();
-    for (kind, inline_block) in [(KfxSymbol::Container, true), (KfxSymbol::Text, false)] {
-        let storyline = IonValue::Struct(vec![(
-            sym!(ContentList),
-            IonValue::List(vec![IonValue::Struct(vec![
-                (sym!(Type), IonValue::Symbol(kind as u64)),
-                (sym!(Render), IonValue::Symbol(KfxSymbol::Inline as u64)),
-            ])]),
-        )]);
-        let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
-        let Some(KfxToken::StartElement(elem)) = stream.iter().next() else {
-            panic!("expected an element");
-        };
-        let display = elem.inline_style.iter().find(|(k, _)| k == "display");
-        assert_eq!(
-            display.map(|(_, v)| v.as_str()),
-            inline_block.then_some("inline-block"),
-            "{kind:?}"
-        );
-    }
-}
-
-/// `fit_width` holds a picture to the page in its own shape: of the two sides
-/// KFX states, the one along the line stays.
-#[test]
-fn a_picture_fitted_to_the_page_keeps_its_shape() {
-    use crate::style::WritingMode;
+fn an_element_states_css_of_its_own() {
+    use crate::style::WritingMode::{HorizontalTb, VerticalRl};
     let symbols = shared_symbols();
     let em = |value: f64| {
         IonValue::Struct(vec![
@@ -1535,36 +1511,49 @@ fn a_picture_fitted_to_the_page_keeps_its_shape() {
             (sym!(Unit), IonValue::Symbol(sym!(Em))),
         ])
     };
-    let storyline = IonValue::Struct(vec![(
-        sym!(ContentList),
-        IonValue::List(vec![IonValue::Struct(vec![
-            (sym!(Type), IonValue::Symbol(KfxSymbol::Image as u64)),
-            (sym!(FitWidth), IonValue::Bool(true)),
-            (sym!(Width), em(80.0)),
-            (sym!(Height), em(120.0)),
-        ])]),
-    )]);
-    let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
-    for (writing_mode, css) in [
+    let in_line = vec![(sym!(Render), IonValue::Symbol(KfxSymbol::Inline as u64))];
+    let fitted = vec![
+        (sym!(FitWidth), IonValue::Bool(true)),
+        (sym!(Width), em(80.0)),
+        (sym!(Height), em(120.0)),
+    ];
+    for (kind, fields, writing_mode, css) in [
         (
-            WritingMode::VerticalRl,
-            "height: 120em; max-height: 100%; max-width: 95vw; object-fit: contain",
+            KfxSymbol::Container,
+            &in_line,
+            VerticalRl,
+            Some("display: inline-block"),
+        ),
+        (KfxSymbol::Text, &in_line, VerticalRl, None),
+        (
+            KfxSymbol::Image,
+            &fitted,
+            VerticalRl,
+            Some("height: 120em; max-height: 100%; max-width: 95vw; object-fit: contain"),
         ),
         (
-            WritingMode::HorizontalTb,
-            "width: 80em; max-width: 100%; max-height: 95vh; object-fit: contain",
+            KfxSymbol::Image,
+            &fitted,
+            HorizontalTb,
+            Some("width: 80em; max-width: 100%; max-height: 95vh; object-fit: contain"),
         ),
     ] {
+        let mut element = vec![(sym!(Type), IonValue::Symbol(kind as u64))];
+        element.extend(fields.iter().cloned());
+        let storyline = IonValue::Struct(vec![(
+            sym!(ContentList),
+            IonValue::List(vec![IonValue::Struct(element)]),
+        )]);
+        let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
         let styles = Styles {
             by_name: None,
             writing_mode,
         };
         let chapter = build_ir_from_tokens(&stream, &symbols, styles, |_, _| None);
-        let image = chapter
+        let stated = chapter
             .iter_dfs()
-            .find(|id| chapter.node(*id).unwrap().role == Role::Image)
-            .expect("an image");
-        assert_eq!(chapter.semantics.style(image), Some(css));
+            .find_map(|id| chapter.semantics.style(id));
+        assert_eq!(stated, css, "{kind:?} {writing_mode:?}");
     }
 }
 
