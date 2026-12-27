@@ -36,22 +36,22 @@ pub fn parse(smil: &str) -> Overlay {
                     // `epub:textref` is namespaced; matching by local name is
                     // the same conservative choice the rest of the validator
                     // makes for `epub:`-prefixed attributes.
-                    b"body" | b"seq" => {
-                        if let Some(href) = attr_by_local(&e, b"textref") {
+                    "body" | "seq" => {
+                        if let Some(href) = attr_by_local(&e, "textref") {
                             out.text_refs.push(href);
                         }
                     }
-                    b"text" => {
-                        if let Some(href) = attr_by_local(&e, b"src") {
+                    "text" => {
+                        if let Some(href) = attr_by_local(&e, "src") {
                             out.text_refs.push(href);
                         }
                     }
-                    b"audio" => {
-                        if let Some(src) = attr_by_local(&e, b"src") {
+                    "audio" => {
+                        if let Some(src) = attr_by_local(&e, "src") {
                             out.audio.push(AudioClip {
                                 src,
-                                clip_begin: attr_by_local(&e, b"clipBegin"),
-                                clip_end: attr_by_local(&e, b"clipEnd"),
+                                clip_begin: attr_by_local(&e, "clipBegin"),
+                                clip_end: attr_by_local(&e, "clipEnd"),
                             });
                         }
                     }

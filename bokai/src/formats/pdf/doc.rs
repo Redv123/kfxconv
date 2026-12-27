@@ -70,8 +70,8 @@ fn recover_nul_object_streams(doc: &mut Document) {
         let mut dict = Dictionary::new();
         dict.set("N", n);
         dict.set("First", first as i64);
-        let mut stream = Stream::new(dict, fixed);
-        let Ok(os) = ObjectStream::new(&mut stream) else {
+        let stream = Stream::new(dict, fixed);
+        let Ok(os) = ObjectStream::new(&stream) else {
             continue;
         };
 

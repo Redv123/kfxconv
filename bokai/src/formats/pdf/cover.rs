@@ -177,8 +177,8 @@ fn page_dict(
         Object::Array(vec![
             Object::Real(0.0),
             Object::Real(0.0),
-            Object::Real(pw),
-            Object::Real(ph),
+            Object::Real(pw.into()),
+            Object::Real(ph.into()),
         ]),
     );
     // Explicit, not inherited: see the module note.

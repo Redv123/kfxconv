@@ -253,31 +253,31 @@ pub fn extract_text_from_xhtml(xhtml: &str, out: &mut String) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"script" | b"style" | b"head" | b"rp" | b"nav" => {
+                "script" | "style" | "head" | "rp" | "nav" => {
                     suppress_depth += 1;
                 }
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"script" | b"style" | b"head" | b"rp" | b"nav" => {
+                "script" | "style" | "head" | "rp" | "nav" => {
                     suppress_depth = suppress_depth.saturating_sub(1);
                 }
                 _ => {}
             },
             Ok(Event::Text(e)) if suppress_depth == 0 => {
-                out.push_str(&String::from_utf8_lossy(e.as_ref()));
+                out.push_str(e.as_ref());
             }
             // quick-xml emits an entity reference (`&amp;`, `&#160;`) as its
             // own `GeneralRef` event, outside `Text`. Each decodes and
             // appends here.
             Ok(Event::GeneralRef(e)) if suppress_depth == 0 => {
-                let entity = String::from_utf8_lossy(e.as_ref());
-                if let Some(resolved) = crate::formats::epub::parser::resolve_entity(&entity) {
+                let entity = e.as_ref();
+                if let Some(resolved) = crate::formats::epub::parser::resolve_entity(entity) {
                     out.push_str(&resolved);
                 }
             }
             Ok(Event::CData(e)) if suppress_depth == 0 => {
-                out.push_str(&String::from_utf8_lossy(&e));
+                out.push_str(&e);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}

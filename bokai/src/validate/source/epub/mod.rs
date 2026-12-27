@@ -1155,7 +1155,7 @@ fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut R
     let mut reader = Reader::from_str(text);
     reader.config_mut().check_end_names = true;
     // Prefixes declared on each currently-open element (a frame per open depth).
-    let mut scopes: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut scopes: Vec<Vec<String>> = Vec::new();
     let mut depth: i32 = 0;
     let mut root_closed = false;
     // The entity names this document may reference, or `None` when they cannot
@@ -1165,7 +1165,13 @@ fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut R
     loop {
         match reader.read_event() {
             Err(e) => {
-                report.push(malformed_xml(path, format!("XML is not well-formed: {e}")));
+                report.push(malformed_xml(
+                    path,
+                    format!(
+                        "XML is not well-formed: {}",
+                        crate::util::xml_error_text(&e)
+                    ),
+                ));
                 return;
             }
             Ok(Event::Eof) => {
@@ -1214,8 +1220,7 @@ fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut R
                 }
             }
             Ok(Event::Text(t)) => {
-                let bytes: &[u8] = t.as_ref();
-                if depth == 0 && root_closed && !bytes.iter().all(u8::is_ascii_whitespace) {
+                if depth == 0 && root_closed && !t.bytes().all(|b| b.is_ascii_whitespace()) {
                     report.push(trailing_content_xml(path));
                     return;
                 }
@@ -1223,7 +1228,7 @@ fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut R
             // quick-xml surfaces each `&name;` in character data as its own
             // event, stripped of its delimiters.
             Ok(Event::GeneralRef(r)) => {
-                let name = String::from_utf8_lossy(r.as_ref()).into_owned();
+                let name = r.to_string();
                 if let Some(known) = entities.as_ref()
                     && !entity_is_declared(&name, known)
                 {
@@ -1235,7 +1240,7 @@ fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut R
             // as an event settles the entity set before anything can use it; a
             // text scan for `<!DOCTYPE` also matches the string inside a comment.
             Ok(Event::DocType(d)) => {
-                entities = declared_entities(&String::from_utf8_lossy(d.as_ref()), epub3);
+                entities = declared_entities(d.as_ref(), epub3);
             }
             _ => {}
         }
@@ -1348,12 +1353,12 @@ fn trailing_content_xml(path: &str) -> Violation {
 /// violation, if any (leaving the scope pushed is harmless — the caller stops).
 fn open_element_well_formed(
     e: &quick_xml::events::BytesStart,
-    scopes: &mut Vec<Vec<Vec<u8>>>,
+    scopes: &mut Vec<Vec<String>>,
     entities: Option<&HashSet<String>>,
     path: &str,
 ) -> Option<Violation> {
-    let mut declared: Vec<Vec<u8>> = Vec::new();
-    let mut used: Vec<Vec<u8>> = Vec::new();
+    let mut declared: Vec<String> = Vec::new();
+    let mut used: Vec<String> = Vec::new();
     for attr in e.attributes() {
         // A duplicate attribute (checks are on by default) or malformed
         // attribute syntax — both are fatal parse errors in Xerces.
@@ -1369,40 +1374,35 @@ fn open_element_well_formed(
         // An attribute value is not split into reference events; its `&…;` are
         // read here.
         if let Some(known) = entities
-            && let Some(name) = undeclared_entity_in(&String::from_utf8_lossy(&attr.value), known)
+            && let Some(name) = undeclared_entity_in(&attr.value, known)
         {
             return Some(undeclared_entity_xml(path, &name));
         }
         let key = attr.key.as_ref();
-        if key == b"xmlns" {
-            declared.push(Vec::new()); // the default namespace = empty prefix
-        } else if let Some(p) = key.strip_prefix(b"xmlns:") {
-            declared.push(p.to_vec());
-        } else if let Some(i) = key.iter().position(|&c| c == b':')
-            && &key[..i] != b"xml"
+        if key == "xmlns" {
+            declared.push(String::new()); // the default namespace = empty prefix
+        } else if let Some(p) = key.strip_prefix("xmlns:") {
+            declared.push(p.to_string());
+        } else if let Some(i) = key.find(':')
+            && &key[..i] != "xml"
         {
-            used.push(key[..i].to_vec());
+            used.push(key[..i].to_string());
         }
     }
     // The element's own prefix.
     let name = e.name();
-    if let Some(i) = name.as_ref().iter().position(|&c| c == b':')
-        && &name.as_ref()[..i] != b"xml"
+    if let Some(i) = name.as_ref().find(':')
+        && &name.as_ref()[..i] != "xml"
     {
-        used.push(name.as_ref()[..i].to_vec());
+        used.push(name.as_ref()[..i].to_string());
     }
     scopes.push(declared);
     for prefix in used {
-        if !scopes
-            .iter()
-            .flatten()
-            .any(|d| d.as_slice() == prefix.as_slice())
-        {
+        if !scopes.iter().flatten().any(|d| *d == prefix) {
             return Some(malformed_xml(
                 path,
                 format!(
-                    "XML is not namespace-well-formed: the prefix {:?} is not bound to a namespace",
-                    String::from_utf8_lossy(&prefix)
+                    "XML is not namespace-well-formed: the prefix {prefix:?} is not bound to a namespace"
                 ),
             ));
         }
@@ -1451,18 +1451,18 @@ fn is_xml_based(media_type: &str) -> bool {
 }
 
 /// The SVG namespace, for the SVG-specific content rules.
-const SVG_NS: &[u8] = b"http://www.w3.org/2000/svg";
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// The (prefix, uri) namespace declarations on one element: `xmlns="…"` binds the
 /// empty prefix, `xmlns:p="…"` binds `p`.
-fn xmlns_frame(e: &quick_xml::events::BytesStart) -> Vec<(Vec<u8>, Vec<u8>)> {
+fn xmlns_frame(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {
     let mut frame = Vec::new();
     for attr in e.attributes().flatten() {
         let key = attr.key.as_ref();
-        if key == b"xmlns" {
-            frame.push((Vec::new(), attr.value.to_vec()));
-        } else if let Some(p) = key.strip_prefix(b"xmlns:") {
-            frame.push((p.to_vec(), attr.value.to_vec()));
+        if key == "xmlns" {
+            frame.push((String::new(), attr.value.to_string()));
+        } else if let Some(p) = key.strip_prefix("xmlns:") {
+            frame.push((p.to_string(), attr.value.to_string()));
         }
     }
     frame
@@ -1470,26 +1470,23 @@ fn xmlns_frame(e: &quick_xml::events::BytesStart) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 /// Resolve an *element* name's namespace URI: the binding for its prefix, or the
 /// innermost default (`xmlns="…"`) binding when it has none.
-fn elem_namespace(key: &[u8], scopes: &[Vec<(Vec<u8>, Vec<u8>)>]) -> Option<Vec<u8>> {
-    let prefix = match key.iter().position(|&c| c == b':') {
-        Some(colon) => &key[..colon],
-        None => b"".as_slice(),
-    };
+fn elem_namespace(key: &str, scopes: &[Vec<(String, String)>]) -> Option<String> {
+    let prefix = key.split_once(':').map_or("", |(prefix, _)| prefix);
     resolve_prefix(prefix, scopes)
 }
 
 /// The URI a namespace prefix is bound to, looked up innermost-first. `xml` is
 /// always bound; an unbound prefix is `None` (the well-formedness pass reports
 /// that as RSC-016).
-fn resolve_prefix(prefix: &[u8], scopes: &[Vec<(Vec<u8>, Vec<u8>)>]) -> Option<Vec<u8>> {
-    if prefix == b"xml" {
-        return Some(b"http://www.w3.org/XML/1998/namespace".to_vec());
+fn resolve_prefix(prefix: &str, scopes: &[Vec<(String, String)>]) -> Option<String> {
+    if prefix == "xml" {
+        return Some("http://www.w3.org/XML/1998/namespace".to_string());
     }
     scopes
         .iter()
         .rev()
         .flatten()
-        .find(|(p, _)| p.as_slice() == prefix)
+        .find(|(p, _)| p == prefix)
         .map(|(_, uri)| uri.clone())
 }
 
@@ -1511,12 +1508,12 @@ enum IdKind {
 impl IdKind {
     /// The kind an element in the SVG namespace registers its `id` under.
     /// Names are compared case-insensitively, as epubcheck lowercases them.
-    fn of_svg_element(local: &[u8]) -> IdKind {
+    fn of_svg_element(local: &str) -> IdKind {
         let lower = local.to_ascii_lowercase();
-        match lower.as_slice() {
-            b"lineargradient" | b"radialgradient" | b"pattern" => IdKind::Paint,
-            b"clippath" => IdKind::ClipPath,
-            b"symbol" => IdKind::Symbol,
+        match lower.as_str() {
+            "lineargradient" | "radialgradient" | "pattern" => IdKind::Paint,
+            "clippath" => IdKind::ClipPath,
+            "symbol" => IdKind::Symbol,
             _ => IdKind::Generic,
         }
     }
@@ -1574,7 +1571,7 @@ impl RefUse {
 /// **RSC-015** and the SVG half of **RSC-014** over one document.
 fn check_svg_references(text: &str, path: &str, svg_document: bool, report: &mut Report) {
     let mut reader = Reader::from_str(text);
-    let mut scopes: Vec<Vec<(Vec<u8>, Vec<u8>)>> = Vec::new();
+    let mut scopes: Vec<Vec<(String, String)>> = Vec::new();
     let mut ids: HashMap<String, IdKind> = HashMap::new();
     // (reference kind, raw value) for every SVG-typed reference, judged against
     // `ids` once the whole document has been read: a paint server may be
@@ -1641,14 +1638,14 @@ fn check_svg_references(text: &str, path: &str, svg_document: bool, report: &mut
 /// (with the kind of thing it is) and the SVG-typed references it makes.
 fn collect_svg_element(
     e: &quick_xml::events::BytesStart,
-    scopes: &[Vec<(Vec<u8>, Vec<u8>)>],
+    scopes: &[Vec<(String, String)>],
     ids: &mut HashMap<String, IdKind>,
     refs: &mut Vec<(RefUse, String)>,
 ) {
     let name = e.name();
     let local = local_name(name.as_ref());
     let svg = elem_namespace(name.as_ref(), scopes).as_deref() == Some(SVG_NS);
-    if let Some(id) = attr_by_local(e, b"id") {
+    if let Some(id) = attr_by_local(e, "id") {
         let kind = match svg {
             true => IdKind::of_svg_element(local),
             false => IdKind::Generic,
@@ -1659,13 +1656,13 @@ fn collect_svg_element(
         return;
     }
     // `href` (SVG 2) or `xlink:href` (SVG 1.1), by local name.
-    if local == b"use"
-        && let Some(href) = attr_by_local(e, b"href")
+    if local == "use"
+        && let Some(href) = attr_by_local(e, "href")
         && !href.trim().is_empty()
     {
         refs.push((RefUse::Symbol, href.trim().to_string()));
     }
-    for attribute in [b"fill".as_slice(), b"stroke".as_slice()] {
+    for attribute in ["fill", "stroke"] {
         // Only the `url(…)` form is a reference; a colour keyword or `none` is
         // not. epubcheck rejects a paint value carrying a fallback after the
         // `url(…)`, and this walk rejects the same.
@@ -2468,7 +2465,7 @@ fn check_remote_references(
 /// carries its name, `hidden` flag, and accumulated palpable-content state;
 /// `role` distinguishes the elements whose *end* triggers a check.
 struct ForeignFrame {
-    name: Vec<u8>,
+    name: String,
     hidden: bool,
     palpable: bool,
     role: ForeignRole,
@@ -2488,14 +2485,14 @@ enum ForeignRole {
 
 /// epubcheck's `OPSHandler30.isPalpable`: whether an element counts as palpable
 /// (fallback) content.
-fn is_palpable_elem(name: &[u8], hidden: bool, own_palpable: bool) -> bool {
+fn is_palpable_elem(name: &str, hidden: bool, own_palpable: bool) -> bool {
     if hidden {
         return false;
     }
     match name {
-        b"audio" | b"canvas" | b"embed" | b"iframe" | b"img" | b"object" | b"picture"
-        | b"video" | b"svg" | b"math" => true,
-        b"html" | b"head" | b"script" | b"link" | b"meta" | b"title" | b"style" => false,
+        "audio" | "canvas" | "embed" | "iframe" | "img" | "object" | "picture" | "video"
+        | "svg" | "math" => true,
+        "html" | "head" | "script" | "link" | "meta" | "title" | "style" => false,
         _ => own_palpable,
     }
 }
@@ -2625,18 +2622,18 @@ fn walk_foreign_resources(
                     Some(ForeignRole::Media { .. })
                 );
                 let name = e.name();
-                let local = local_name(name.as_ref()).to_vec();
-                let attr = |k: &[u8]| attr_by_local(&e, k);
+                let local = local_name(name.as_ref()).to_string();
+                let attr = |k: &str| attr_by_local(&e, k);
                 // A reference attribute is resolved against the base URL in scope
                 // before it is matched against the manifest.
-                let href_attr = |k: &[u8]| attr(k).map(|v| base.resolve(&v));
-                let hidden = attr(b"hidden").is_some();
+                let href_attr = |k: &str| attr(k).map(|v| base.resolve(&v));
+                let hidden = attr("hidden").is_some();
                 // Emit this element's own references / picture checks.
                 let mut role = ForeignRole::Plain;
-                match local.as_slice() {
-                    b"picture" => role = ForeignRole::Picture,
-                    b"img" => {
-                        if let Some(src) = href_attr(b"src") {
+                match local.as_str() {
+                    "picture" => role = ForeignRole::Picture,
+                    "img" => {
+                        if let Some(src) = href_attr("src") {
                             if in_picture {
                                 // MED-003: a picture <img> must be a core image type.
                                 if let Some(t) = foreign_target(path, &src, by_path)
@@ -2656,23 +2653,23 @@ fn walk_foreign_resources(
                             }
                         }
                     }
-                    b"image" => {
+                    "image" => {
                         // SVG <image> (href or xlink:href).
-                        if let Some(src) = href_attr(b"href").or_else(|| href_attr(b"src")) {
+                        if let Some(src) = href_attr("href").or_else(|| href_attr("src")) {
                             check_foreign_ref(path, &src, in_picture, by_path, by_id, report);
                         }
                     }
-                    b"math" => {
-                        if let Some(alt) = href_attr(b"altimg") {
+                    "math" => {
+                        if let Some(alt) = href_attr("altimg") {
                             check_foreign_ref(path, &alt, false, by_path, by_id, report);
                         }
                     }
-                    b"source" => {
+                    "source" => {
                         // MED-007: a `<picture>` `<source>` offers an alternative rendering, and its
                         // format is known before fetching only from a core type or a `type` attribute.
                         if in_picture
-                            && attr(b"type").is_none_or(|t| t.trim().is_empty())
-                            && let Some(src) = href_attr(b"srcset").or_else(|| href_attr(b"src"))
+                            && attr("type").is_none_or(|t| t.trim().is_empty())
+                            && let Some(src) = href_attr("srcset").or_else(|| href_attr("src"))
                             && let Some(t) = foreign_target(
                                 path,
                                 src.split_whitespace().next().unwrap_or(&src),
@@ -2693,23 +2690,23 @@ fn walk_foreign_resources(
                         // end-of-media fallback decision; a picture source is not
                         // subject to RSC-032 (an <img> sibling carries MED-003).
                         if in_media
-                            && let Some(src) = href_attr(b"src")
+                            && let Some(src) = href_attr("src")
                             && let Some(ForeignFrame {
                                 role: ForeignRole::Media { sources },
                                 ..
                             }) = stack.last_mut()
                         {
-                            sources.push((src, attr(b"type")));
+                            sources.push((src, attr("type")));
                         }
                     }
-                    b"audio" | b"video" => {
+                    "audio" | "video" => {
                         // The media element's own `src` is registered with no
                         // intrinsic fallback; a <video> `poster` is an image.
-                        if let Some(src) = href_attr(b"src") {
+                        if let Some(src) = href_attr("src") {
                             check_foreign_ref(path, &src, false, by_path, by_id, report);
                         }
-                        if local.as_slice() == b"video"
-                            && let Some(poster) = href_attr(b"poster")
+                        if local == "video"
+                            && let Some(poster) = href_attr("poster")
                         {
                             check_foreign_ref(path, &poster, false, by_path, by_id, report);
                         }
@@ -2717,11 +2714,11 @@ fn walk_foreign_resources(
                             sources: Vec::new(),
                         };
                     }
-                    b"object" | b"embed" => {
-                        let href = if local.as_slice() == b"object" {
-                            href_attr(b"data")
+                    "object" | "embed" => {
+                        let href = if local == "object" {
+                            href_attr("data")
                         } else {
-                            href_attr(b"src")
+                            href_attr("src")
                         };
                         if is_empty {
                             // A void element can carry no fallback content.
@@ -2732,8 +2729,8 @@ fn walk_foreign_resources(
                             role = ForeignRole::Object { href };
                         }
                     }
-                    b"input" | b"iframe" => {
-                        if let Some(src) = href_attr(b"src") {
+                    "input" | "iframe" => {
+                        if let Some(src) = href_attr("src") {
                             check_foreign_ref(path, &src, false, by_path, by_id, report);
                         }
                     }
@@ -2755,8 +2752,7 @@ fn walk_foreign_resources(
                 }
             }
             Ok(Event::Text(t)) => {
-                let bytes: &[u8] = t.as_ref();
-                if !bytes.iter().all(|b| b.is_ascii_whitespace())
+                if !t.bytes().all(|b| b.is_ascii_whitespace())
                     && let Some(top) = stack.last_mut()
                 {
                     top.palpable = true;
@@ -3320,10 +3316,8 @@ fn outermost_svg_has_viewbox(text: &str) -> bool {
     let mut reader = Reader::from_str(text);
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if local_name(e.name().as_ref()) == b"svg" =>
-            {
-                return attr_by_local(&e, b"viewBox").is_some();
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local_name(e.name().as_ref()) == "svg" => {
+                return attr_by_local(&e, "viewBox").is_some();
             }
             Err(_) | Ok(Event::Eof) => return true,
             _ => {}
@@ -3619,13 +3613,13 @@ fn ncx_dtb_uid(text: &str) -> Option<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if local_name(e.name().as_ref()) == b"meta" =>
+                if local_name(e.name().as_ref()) == "meta" =>
             {
                 let (mut name, mut content) = (None, None);
                 for a in e.attributes().flatten() {
                     match a.key.as_ref() {
-                        b"name" => name = Some(attr_value(&a)),
-                        b"content" => content = Some(attr_value(&a)),
+                        "name" => name = Some(attr_value(&a)),
+                        "content" => content = Some(attr_value(&a)),
                         _ => {}
                     }
                 }
@@ -3749,17 +3743,17 @@ fn read_container_opf_path(
     reader.config_mut().trim_text(true);
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == b"rootfile" => {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "rootfile" => {
                 let (mut full_path, mut media_type) = (None, String::new());
                 for attr in e.attributes().flatten() {
                     match attr.key.as_ref() {
-                        b"full-path" => {
+                        "full-path" => {
                             // The rootfile path is an OCF URL: percent-decode and
                             // NFC-normalize to match the zip entry names.
                             let raw = attr_value(&attr);
                             full_path = Some(nfc(&percent_decode(&raw)))
                         }
-                        b"media-type" => media_type = attr_value(&attr),
+                        "media-type" => media_type = attr_value(&attr),
                         _ => {}
                     }
                 }
@@ -3784,7 +3778,7 @@ fn read_container_opf_path(
                 return Err(Violation::new(
                     Rule::MissingContainerXml,
                     "META-INF/container.xml",
-                    format!("parse error: {e}"),
+                    format!("parse error: {}", crate::util::xml_error_text(&e)),
                 ));
             }
             _ => {}
@@ -3949,7 +3943,7 @@ fn nav_remote_links(text: &str) -> Vec<(String, String)> {
             return;
         };
         for attr in e.attributes().flatten() {
-            if local_name(attr.key.as_ref()) == b"href" {
+            if local_name(attr.key.as_ref()) == "href" {
                 let href = attr_value(&attr);
                 if is_remote_href(&href) {
                     out.push((kind.to_string(), href));
@@ -3960,14 +3954,14 @@ fn nav_remote_links(text: &str) -> Vec<(String, String)> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match local_name(e.name().as_ref()) {
-                b"nav" => nav_stack.push(epub_type_attr(&e)),
-                b"a" => check_anchor(&e, &nav_stack),
+                "nav" => nav_stack.push(epub_type_attr(&e)),
+                "a" => check_anchor(&e, &nav_stack),
                 _ => {}
             },
-            Ok(Event::Empty(e)) if local_name(e.name().as_ref()) == b"a" => {
+            Ok(Event::Empty(e)) if local_name(e.name().as_ref()) == "a" => {
                 check_anchor(&e, &nav_stack);
             }
-            Ok(Event::End(e)) if local_name(e.name().as_ref()) == b"nav" => {
+            Ok(Event::End(e)) if local_name(e.name().as_ref()) == "nav" => {
                 nav_stack.pop();
             }
             Ok(Event::Eof) => break,
@@ -3983,7 +3977,7 @@ fn nav_remote_links(text: &str) -> Vec<(String, String)> {
 fn epub_type_attr(e: &quick_xml::events::BytesStart) -> String {
     for attr in e.attributes().flatten() {
         let key = attr.key.as_ref();
-        if key == b"epub:type" || local_name(key) == b"type" {
+        if key == "epub:type" || local_name(key) == "type" {
             return attr_value(&attr).trim().to_string();
         }
     }
@@ -3993,12 +3987,12 @@ fn epub_type_attr(e: &quick_xml::events::BytesStart) -> String {
 /// An attribute's value as the document *means* it: quick-xml returns the bytes
 /// between the quotes, where character references are still markup.
 fn attr_value(a: &quick_xml::events::attributes::Attribute) -> String {
-    xml::tree::expand_entities_in(&String::from_utf8_lossy(&a.value))
+    xml::tree::expand_entities_in(&a.value)
 }
 
 /// An element attribute's value, selected by its local name (namespace prefix
 /// ignored). `None` if absent.
-fn attr_by_local(e: &quick_xml::events::BytesStart, local: &[u8]) -> Option<String> {
+fn attr_by_local(e: &quick_xml::events::BytesStart, local: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| local_name(a.key.as_ref()) == local)
@@ -4048,9 +4042,9 @@ fn encrypted_uris(text: &str) -> HashSet<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if local_name(e.name().as_ref()) == b"CipherReference" =>
+                if local_name(e.name().as_ref()) == "CipherReference" =>
             {
-                if let Some(uri) = attr_by_local(&e, b"URI") {
+                if let Some(uri) = attr_by_local(&e, "URI") {
                     out.insert(uri);
                 }
             }
@@ -4072,15 +4066,15 @@ fn idpf_obfuscated_uris(text: &str) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match local_name(e.name().as_ref()) {
-                b"EncryptedData" => algorithm.clear(),
-                b"EncryptionMethod" => {
-                    if let Some(a) = attr_by_local(&e, b"Algorithm") {
+                "EncryptedData" => algorithm.clear(),
+                "EncryptionMethod" => {
+                    if let Some(a) = attr_by_local(&e, "Algorithm") {
                         algorithm = a;
                     }
                 }
-                b"CipherReference" => {
+                "CipherReference" => {
                     if algorithm == IDPF
-                        && let Some(uri) = attr_by_local(&e, b"URI")
+                        && let Some(uri) = attr_by_local(&e, "URI")
                     {
                         out.push(uri);
                     }
@@ -4329,7 +4323,7 @@ fn check_pagination(
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                     let types = epub_type_tokens(&e);
                     has_page_break |= types.iter().any(|t| t == "pagebreak");
-                    if is_nav && local_name(e.name().as_ref()) == b"nav" {
+                    if is_nav && local_name(e.name().as_ref()) == "nav" {
                         has_page_list |= types.iter().any(|t| t == "page-list");
                     }
                 }
@@ -4416,10 +4410,10 @@ fn check_region_based_navs(
                 _ => continue,
             };
             let Some(e) = start else { continue };
-            let local = local_name(e.name().as_ref()).to_vec();
+            let local = local_name(e.name().as_ref()).to_string();
             let types = epub_type_tokens(&e);
             if types.iter().any(|t| t == "region-based") {
-                if local != b"nav" || !is_data_nav {
+                if local != "nav" || !is_data_nav {
                     report.push(Violation::new(
                         Rule::RegionBasedNotInDataNav,
                         path.clone(),
@@ -4432,8 +4426,8 @@ fn check_region_based_navs(
             // NAV-009: inside a region-based nav, every link must reach a
             // fixed-layout document.
             if region_nav.is_some()
-                && local == b"a"
-                && let Some(href) = attr_by_local(&e, b"href")
+                && local == "a"
+                && let Some(href) = attr_by_local(&e, "href")
                 && !is_remote_href(&href)
                 && let Some(target) = resolve_href(&path, &href)
                 && !fxl_paths.contains(&target)
@@ -4456,7 +4450,7 @@ fn check_region_based_navs(
 fn epub_type_tokens(e: &quick_xml::events::BytesStart) -> Vec<String> {
     e.attributes()
         .flatten()
-        .find(|a| a.key.as_ref().contains(&b':') && local_name(a.key.as_ref()) == b"type")
+        .find(|a| a.key.as_ref().contains(':') && local_name(a.key.as_ref()) == "type")
         .map(|a| {
             attr_value(&a)
                 .split_whitespace()
@@ -4543,7 +4537,7 @@ fn check_search_key_maps(
         loop {
             match reader.read_event() {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                    let Some(href) = attr_by_local(&e, b"href") else {
+                    let Some(href) = attr_by_local(&e, "href") else {
                         continue;
                     };
                     if href
@@ -4880,10 +4874,10 @@ fn check_inline_css(text: &str, path: &str, epub3: bool, report: &mut Report) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if local_name(e.name().as_ref()) == b"style" {
+                if local_name(e.name().as_ref()) == "style" {
                     in_style = true;
                 }
-                let Some(style) = attr_by_local(&e, b"style") else {
+                let Some(style) = attr_by_local(&e, "style") else {
                     continue;
                 };
                 let (syntax, forbidden) = css::declaration_list_errors(&style);
@@ -4912,9 +4906,9 @@ fn check_inline_css(text: &str, path: &str, epub3: bool, report: &mut Report) {
             }
             // A `<style>` element's text is a stylesheet, judged as one.
             Ok(Event::Text(t)) if in_style => {
-                check_css_syntax(&String::from_utf8_lossy(t.as_ref()), path, epub3, report);
+                check_css_syntax(t.as_ref(), path, epub3, report);
             }
-            Ok(Event::End(e)) if local_name(e.name().as_ref()) == b"style" => in_style = false,
+            Ok(Event::End(e)) if local_name(e.name().as_ref()) == "style" => in_style = false,
             Ok(Event::Eof) | Err(_) => break, // well-formedness is checked elsewhere
             _ => {}
         }
@@ -5558,9 +5552,9 @@ fn typed_content_refs(content: &str) -> Vec<(RefType, String)> {
                 classify_element_refs(&e, stack.last().copied().unwrap_or(""), &base, &mut out);
                 let name = e.name();
                 stack.push(match local_name(name.as_ref()) {
-                    b"audio" => "audio",
-                    b"video" => "video",
-                    b"picture" => "picture",
+                    "audio" => "audio",
+                    "video" => "video",
+                    "picture" => "picture",
                     _ => "",
                 });
             }
@@ -5590,9 +5584,9 @@ fn classify_element_refs(
     let name = e.name();
     let local = local_name(name.as_ref());
     let mut rel = String::new();
-    if local == b"link" {
+    if local == "link" {
         for attr in e.attributes().flatten() {
-            if local_name(attr.key.as_ref()) == b"rel" {
+            if local_name(attr.key.as_ref()) == "rel" {
                 rel = attr_value(&attr).to_ascii_lowercase();
             }
         }
@@ -5600,26 +5594,26 @@ fn classify_element_refs(
     for attr in e.attributes().flatten() {
         let akey = local_name(attr.key.as_ref());
         let ty = match (local, akey) {
-            (b"a" | b"area", b"href") => RefType::LinkLike,
-            (b"link", b"href") => {
+            ("a" | "area", "href") => RefType::LinkLike,
+            ("link", "href") => {
                 if rel.split_whitespace().any(|k| k == "stylesheet") {
                     RefType::Other
                 } else {
                     RefType::LinkLike
                 }
             }
-            (b"audio", b"src") => RefType::Audio,
-            (b"video", b"src") => RefType::Video,
-            (b"video", b"poster") => RefType::Other,
-            (b"track", b"src") => RefType::Other,
-            (b"source", b"src") => match parent {
+            ("audio", "src") => RefType::Audio,
+            ("video", "src") => RefType::Video,
+            ("video", "poster") => RefType::Other,
+            ("track", "src") => RefType::Other,
+            ("source", "src") => match parent {
                 "audio" => RefType::Audio,
                 "video" => RefType::Video,
                 _ => RefType::Other,
             },
-            (b"object", b"data") => RefType::Other,
-            (b"img" | b"image" | b"use", b"href" | b"src") => RefType::Other,
-            (b"embed" | b"iframe" | b"script", b"src") => RefType::Other,
+            ("object", "data") => RefType::Other,
+            ("img" | "image" | "use", "href" | "src") => RefType::Other,
+            ("embed" | "iframe" | "script", "src") => RefType::Other,
             _ => continue,
         };
         let val = attr_value(&attr);
@@ -5647,18 +5641,18 @@ fn collect_references(content: &str) -> Vec<(RefKind, String)> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 let kind = match local {
-                    b"a" | b"area" => RefKind::Hyperlink,
-                    b"link" | b"img" | b"image" | b"use" | b"object" | b"embed" | b"iframe"
-                    | b"source" | b"audio" | b"video" | b"track" | b"script" => RefKind::Resource,
+                    "a" | "area" => RefKind::Hyperlink,
+                    "link" | "img" | "image" | "use" | "object" | "embed" | "iframe" | "source"
+                    | "audio" | "video" | "track" | "script" => RefKind::Resource,
                     _ => continue,
                 };
                 for attr in e.attributes().flatten() {
                     let akey = local_name(attr.key.as_ref());
                     let is_ref = match local {
-                        b"a" | b"area" | b"link" | b"image" | b"use" => akey == b"href",
-                        b"object" => akey == b"data",
-                        b"video" => akey == b"src" || akey == b"poster",
-                        _ => akey == b"src",
+                        "a" | "area" | "link" | "image" | "use" => akey == "href",
+                        "object" => akey == "data",
+                        "video" => akey == "src" || akey == "poster",
+                        _ => akey == "src",
                     };
                     if is_ref {
                         let val = attr_value(&attr);
@@ -5711,7 +5705,7 @@ fn collect_element_ids(content: &str) -> HashMap<String, IdKind> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
     let mut out = HashMap::new();
-    let mut scopes: Vec<Vec<(Vec<u8>, Vec<u8>)>> = Vec::new();
+    let mut scopes: Vec<Vec<(String, String)>> = Vec::new();
     loop {
         let (e, empty) = match reader.read_event() {
             Ok(Event::Start(e)) => (e, false),
@@ -5728,7 +5722,7 @@ fn collect_element_ids(content: &str) -> HashMap<String, IdKind> {
         if let Some(id) = e
             .attributes()
             .flatten()
-            .find(|a| a.key.as_ref() == b"id")
+            .find(|a| a.key.as_ref() == "id")
             .map(|a| attr_value(&a))
         {
             let name = e.name();
@@ -5829,35 +5823,35 @@ fn detect_content_features(content: &str) -> ContentFeatures {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 match local {
-                    b"svg" => f.inline_svg = true,
-                    b"math" => f.mathml = true,
-                    b"form" => f.scripted = true,
-                    b"script" if script_element_is_javascript(&e) => f.scripted = true,
-                    b"meta" if attr_local_eq(&e, b"name", "viewport") => {
+                    "svg" => f.inline_svg = true,
+                    "math" => f.mathml = true,
+                    "form" => f.scripted = true,
+                    "script" if script_element_is_javascript(&e) => f.scripted = true,
+                    "meta" if attr_local_eq(&e, "name", "viewport") => {
                         if !f.has_viewport {
                             f.viewport_content =
-                                Some(attr_by_local(&e, b"content").unwrap_or_default());
+                                Some(attr_by_local(&e, "content").unwrap_or_default());
                         }
                         f.has_viewport = true;
                     }
-                    b"link" => {
-                        let rel = attr_by_local(&e, b"rel")
+                    "link" => {
+                        let rel = attr_by_local(&e, "rel")
                             .unwrap_or_default()
                             .to_ascii_lowercase();
                         let types: Vec<&str> = rel.split_whitespace().collect();
                         if types.contains(&"alternate")
                             && types.contains(&"stylesheet")
-                            && attr_by_local(&e, b"title").unwrap_or_default().is_empty()
+                            && attr_by_local(&e, "title").unwrap_or_default().is_empty()
                         {
                             f.untitled_alternate_stylesheet = true;
                         }
                         // `OPSHandler.handleLinkElement`: a `rel` *containing*
                         // "stylesheet", with an href.
-                        if rel.contains("stylesheet") && attr_by_local(&e, b"href").is_some() {
+                        if rel.contains("stylesheet") && attr_by_local(&e, "href").is_some() {
                             f.has_css = true;
                         }
                     }
-                    b"style" => in_style = true,
+                    "style" => in_style = true,
                     _ => {}
                 }
                 if !f.remote_resources && element_loads_remote_resource(local, &e) {
@@ -5868,7 +5862,7 @@ fn detect_content_features(content: &str) -> ContentFeatures {
                 // type>` and means a media type, not a structural semantic.
                 if !f.dictionary_content
                     && let Some(types) = e.attributes().flatten().find(|a| {
-                        a.key.as_ref().contains(&b':') && local_name(a.key.as_ref()) == b"type"
+                        a.key.as_ref().contains(':') && local_name(a.key.as_ref()) == "type"
                     })
                 {
                     f.dictionary_content = attr_value(&types)
@@ -5879,12 +5873,12 @@ fn detect_content_features(content: &str) -> ContentFeatures {
             // A `<style>` counts only when it has content, matching
             // `OPSHandler.endElement`'s `style.length() > 0` guard.
             Ok(Event::Text(t)) if in_style && !t.is_empty() => f.has_css = true,
-            Ok(Event::End(e)) if local_name(e.name().as_ref()) == b"style" => in_style = false,
+            Ok(Event::End(e)) if local_name(e.name().as_ref()) == "style" => in_style = false,
             // `<?xml-stylesheet href="…"?>` with a CSS (or absent) type.
             Ok(Event::PI(pi)) => {
-                let text = String::from_utf8_lossy(pi.as_ref());
+                let text = pi.as_ref();
                 if text.trim_start().starts_with("xml-stylesheet") && text.contains("href") {
-                    let css_typed = pi_pseudo_attribute(&text, "type")
+                    let css_typed = pi_pseudo_attribute(text, "type")
                         .is_none_or(|t| t.trim().eq_ignore_ascii_case("text/css"));
                     if css_typed {
                         f.has_css = true;
@@ -6089,7 +6083,7 @@ fn script_element_is_javascript(e: &quick_xml::events::BytesStart<'_>) -> bool {
     let Some(ty) = e
         .attributes()
         .flatten()
-        .find(|a| local_name(a.key.as_ref()) == b"type")
+        .find(|a| local_name(a.key.as_ref()) == "type")
     else {
         return true; // no type → JavaScript
     };
@@ -6115,7 +6109,7 @@ fn script_element_is_javascript(e: &quick_xml::events::BytesStart<'_>) -> bool {
 }
 
 /// True if any attribute of `e` with local name `key` has the trimmed value `val`.
-fn attr_local_eq(e: &quick_xml::events::BytesStart<'_>, key: &[u8], val: &str) -> bool {
+fn attr_local_eq(e: &quick_xml::events::BytesStart<'_>, key: &str, val: &str) -> bool {
     e.attributes()
         .flatten()
         .any(|a| local_name(a.key.as_ref()) == key && attr_value(&a).trim() == val)
@@ -6123,12 +6117,13 @@ fn attr_local_eq(e: &quick_xml::events::BytesStart<'_>, key: &[u8], val: &str) -
 
 /// True when `e` loads a resource from a remote origin through one of the
 /// resource-URL attributes epubcheck routes to its remote-resources check.
-fn element_loads_remote_resource(local: &[u8], e: &quick_xml::events::BytesStart<'_>) -> bool {
-    let attrs: &[&[u8]] = match local {
-        b"img" | b"image" | b"use" | b"embed" | b"iframe" | b"script" | b"audio" | b"source"
-        | b"track" => &[b"src", b"href"],
-        b"object" => &[b"data"],
-        b"video" => &[b"src", b"poster"],
+fn element_loads_remote_resource(local: &str, e: &quick_xml::events::BytesStart<'_>) -> bool {
+    let attrs: &[&str] = match local {
+        "img" | "image" | "use" | "embed" | "iframe" | "script" | "audio" | "source" | "track" => {
+            &["src", "href"]
+        }
+        "object" => &["data"],
+        "video" => &["src", "poster"],
         _ => return false,
     };
     e.attributes().flatten().any(|a| {
@@ -6148,11 +6143,11 @@ fn collect_ncx_content_srcs(content: &str) -> Vec<String> {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 base.visit(&e);
-                if local_name(e.name().as_ref()) != b"content" {
+                if local_name(e.name().as_ref()) != "content" {
                     continue;
                 }
                 for attr in e.attributes().flatten() {
-                    if local_name(attr.key.as_ref()) == b"src" {
+                    if local_name(attr.key.as_ref()) == "src" {
                         let val = attr_value(&attr);
                         if !val.is_empty() {
                             out.push(base.resolve(&val));
@@ -6315,10 +6310,10 @@ impl BaseUrl {
     /// reads only one or the other, never both from the same element).
     fn visit(&mut self, e: &quick_xml::events::BytesStart) {
         let name = e.name();
-        let key: &[u8] = if local_name(name.as_ref()) == b"base" {
-            b"href"
+        let key = if local_name(name.as_ref()) == "base" {
+            "href"
         } else {
-            b"xml:base"
+            "xml:base"
         };
         let Some(new) = e
             .attributes()
@@ -6502,8 +6497,8 @@ fn resolve_entry_index(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Optio
     })
 }
 
-fn local_name(name: &[u8]) -> &[u8] {
-    name.rsplit(|b| *b == b':').next().unwrap_or(name)
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 // =========================================================================
@@ -7043,13 +7038,13 @@ mod tests {
     fn palpable_content_excludes_hidden_and_metadata() {
         // Embedded content is always palpable; a hidden element never is; a
         // generic element counts iff it accumulated palpable content.
-        assert!(is_palpable_elem(b"img", false, false));
-        assert!(is_palpable_elem(b"object", false, false));
-        assert!(!is_palpable_elem(b"p", true, true)); // hidden overrides content
-        assert!(!is_palpable_elem(b"script", false, true));
-        assert!(!is_palpable_elem(b"head", false, true));
-        assert!(is_palpable_elem(b"p", false, true));
-        assert!(!is_palpable_elem(b"p", false, false));
+        assert!(is_palpable_elem("img", false, false));
+        assert!(is_palpable_elem("object", false, false));
+        assert!(!is_palpable_elem("p", true, true)); // hidden overrides content
+        assert!(!is_palpable_elem("script", false, true));
+        assert!(!is_palpable_elem("head", false, true));
+        assert!(is_palpable_elem("p", false, true));
+        assert!(!is_palpable_elem("p", false, false));
     }
 
     #[test]
@@ -7926,6 +7921,10 @@ mod tests {
                 "{label}: expected RSC-016 on {xml:?}, got:\n{r}"
             );
         }
+        // The finding names the cause, not only that the parse failed.
+        let mut r = Report::default();
+        check_xml_well_formedness("<a><b>x</a></b>", "x.xml", true, &mut r);
+        assert!(r.to_string().contains("expected `</b>`"), "got:\n{r}");
     }
 
     #[test]
@@ -8103,14 +8102,14 @@ mod tests {
         // A reference is decoded wherever a value is read: `href="a&amp;b"`
         // names the file `a&b`; one no decoder here can resolve stays verbatim
         // (an entity a DTD declares is RSC-016's subject, not this check's).
-        let raw = |value: &'static [u8]| {
-            attr_value(&quick_xml::events::attributes::Attribute::from((
-                &b"href"[..],
-                value,
-            )))
+        let raw = |value: &'static str| {
+            attr_value(&quick_xml::events::attributes::Attribute {
+                key: quick_xml::name::QName("href"),
+                value: value.into(),
+            })
         };
-        assert_eq!(raw(b"a&amp;b.xhtml"), "a&b.xhtml");
-        assert_eq!(raw(b"a&nbsp;b"), "a&nbsp;b");
+        assert_eq!(raw("a&amp;b.xhtml"), "a&b.xhtml");
+        assert_eq!(raw("a&nbsp;b"), "a&nbsp;b");
     }
 
     #[test]

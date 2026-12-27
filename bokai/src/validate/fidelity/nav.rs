@@ -485,7 +485,7 @@ fn count_headings(xhtml: &str, out: &mut HashMap<u8, usize>) {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
-                let bytes = local.as_ref();
+                let bytes = local.as_ref().as_bytes();
                 if bytes.len() == 2
                     && bytes[0] == b'h'
                     && let Some(level) = match bytes[1] {

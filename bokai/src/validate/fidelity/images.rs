@@ -557,8 +557,8 @@ pub fn extract_images_from_xhtml(xhtml: &str, spine_path: &str, out: &mut Vec<Ep
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let local = e.local_name();
-                let is_img = local.as_ref() == b"img";
-                let is_svg_image = local.as_ref() == b"image";
+                let is_img = local.as_ref() == "img";
+                let is_svg_image = local.as_ref() == "image";
                 if !is_img && !is_svg_image {
                     continue;
                 }
@@ -566,12 +566,12 @@ pub fn extract_images_from_xhtml(xhtml: &str, spine_path: &str, out: &mut Vec<Ep
                     // <img src>, <image href>, <image xlink:href>
                     let key = attr.key.local_name();
                     let key_bytes = key.as_ref();
-                    let is_target = (is_img && key_bytes == b"src")
-                        || (is_svg_image && (key_bytes == b"href" || key_bytes == b"xlink:href"));
+                    let is_target = (is_img && key_bytes == "src")
+                        || (is_svg_image && (key_bytes == "href" || key_bytes == "xlink:href"));
                     if !is_target {
                         continue;
                     }
-                    let src = String::from_utf8_lossy(&attr.value).into_owned();
+                    let src = attr.value.to_string();
                     if src.trim().is_empty() {
                         continue;
                     }

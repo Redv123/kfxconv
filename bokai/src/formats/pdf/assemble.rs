@@ -69,10 +69,10 @@ pub fn svgs_to_pdf(svgs: &[String]) -> io::Result<Vec<u8>> {
                 Operation::new(
                     "cm",
                     vec![
-                        Object::Real(page_w),
+                        Object::Real(page_w.into()),
                         Object::Real(0.0),
                         Object::Real(0.0),
-                        Object::Real(page_h),
+                        Object::Real(page_h.into()),
                         Object::Real(0.0),
                         Object::Real(0.0),
                     ],
@@ -94,8 +94,8 @@ pub fn svgs_to_pdf(svgs: &[String]) -> io::Result<Vec<u8>> {
             "MediaBox" => vec![
                 Object::Real(0.0),
                 Object::Real(0.0),
-                Object::Real(page_w),
-                Object::Real(page_h),
+                Object::Real(page_w.into()),
+                Object::Real(page_h.into()),
             ],
             "Contents" => Object::Reference(content_id),
             "Resources" => dictionary! {

@@ -538,6 +538,19 @@ pub fn sanitize_href(href: &str) -> Option<String> {
 
 // ============================================================================
 
+/// What an XML parse error says, with its causes: `quick_xml::Error` displays
+/// only its kind ("ill-formed XML") and leaves the reason to `source()`.
+pub(crate) fn xml_error_text(error: &quick_xml::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(e) = cause {
+        text.push_str(": ");
+        text.push_str(&e.to_string());
+        cause = e.source();
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

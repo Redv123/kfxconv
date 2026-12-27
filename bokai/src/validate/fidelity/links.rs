@@ -476,17 +476,17 @@ pub fn extract_from_xhtml(
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let local = e.local_name();
-                let is_anchor = local.as_ref() == b"a";
+                let is_anchor = local.as_ref() == "a";
                 let mut href_val: Option<String> = None;
                 let mut id_val: Option<String> = None;
 
                 for attr in e.attributes().flatten() {
                     match attr.key.local_name().as_ref() {
-                        b"href" if is_anchor => {
-                            href_val = Some(String::from_utf8_lossy(&attr.value).into_owned());
+                        "href" if is_anchor => {
+                            href_val = Some(attr.value.to_string());
                         }
-                        b"id" => {
-                            id_val = Some(String::from_utf8_lossy(&attr.value).into_owned());
+                        "id" => {
+                            id_val = Some(attr.value.to_string());
                         }
                         _ => {}
                     }

@@ -564,23 +564,21 @@ fn scan_parent_escape_refs(xhtml: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut reader = Reader::from_str(xhtml);
     reader.config_mut().trim_text(false);
-    let attr_for = |tag: &[u8]| -> Option<&'static [u8]> {
+    let attr_for = |tag: &str| -> Option<&'static str> {
         match tag {
-            b"img" | b"image" | b"audio" | b"video" | b"source" | b"script" | b"iframe" => {
-                Some(b"src")
-            }
-            b"link" | b"a" => Some(b"href"),
+            "img" | "image" | "audio" | "video" | "source" | "script" | "iframe" => Some("src"),
+            "link" | "a" => Some("href"),
             _ => None,
         }
     };
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let tag = e.local_name().as_ref().to_vec();
+                let tag = e.local_name().as_ref().to_string();
                 if let Some(attr_name) = attr_for(&tag) {
                     for attr in e.attributes().flatten() {
                         if attr.key.local_name().as_ref() == attr_name {
-                            let v = String::from_utf8_lossy(&attr.value);
+                            let v = &*attr.value;
                             if v.split('/').any(|seg| seg == "..") {
                                 out.push(v.to_string());
                             }
@@ -605,10 +603,10 @@ fn scan_opf_version(opf_str: &str) -> String {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"package" {
+                if e.local_name().as_ref() == "package" {
                     for attr in e.attributes().flatten() {
-                        if attr.key.local_name().as_ref() == b"version" {
-                            return String::from_utf8_lossy(&attr.value).to_string();
+                        if attr.key.local_name().as_ref() == "version" {
+                            return attr.value.to_string();
                         }
                     }
                     return String::new();
@@ -631,12 +629,10 @@ fn scan_opf_has_nav_item(opf_str: &str) -> bool {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"item" {
+                if e.local_name().as_ref() == "item" {
                     for attr in e.attributes().flatten() {
-                        if attr.key.local_name().as_ref() == b"properties"
-                            && String::from_utf8_lossy(&attr.value)
-                                .split_whitespace()
-                                .any(|p| p == "nav")
+                        if attr.key.local_name().as_ref() == "properties"
+                            && attr.value.split_whitespace().any(|p| p == "nav")
                         {
                             return true;
                         }
@@ -660,12 +656,12 @@ fn html_root_has_xml_lang(xhtml: &str) -> bool {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"html" {
+                if e.local_name().as_ref() == "html" {
                     for attr in e.attributes().flatten() {
                         let key = attr.key.as_ref();
                         // Match `xml:lang` (with the `xml:` prefix) OR plain
                         // `lang` (HTML5 fallback some authors use).
-                        if key == b"xml:lang" || key == b"lang" {
+                        if key == "xml:lang" || key == "lang" {
                             return true;
                         }
                     }
@@ -692,8 +688,8 @@ fn scan_opf_identifiers(opf_str: &str) -> Vec<(String, String)> {
         let mut id: Option<String> = None;
         for attr in e.attributes().flatten() {
             match attr.key.local_name().as_ref() {
-                b"scheme" => scheme = Some(String::from_utf8_lossy(&attr.value).to_string()),
-                b"id" => id = Some(String::from_utf8_lossy(&attr.value).to_string()),
+                "scheme" => scheme = Some(attr.value.to_string()),
+                "id" => id = Some(attr.value.to_string()),
                 _ => {}
             }
         }
@@ -709,22 +705,22 @@ fn scan_opf_identifiers(opf_str: &str) -> Vec<(String, String)> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                if e.local_name().as_ref() == b"identifier" {
+                if e.local_name().as_ref() == "identifier" {
                     in_identifier = true;
                     text_buf.clear();
                     current_scheme = Some(scheme_of(&e));
                 }
             }
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"identifier" {
+                if e.local_name().as_ref() == "identifier" {
                     out.push((scheme_of(&e), String::new()));
                 }
             }
             Ok(Event::Text(e)) if in_identifier => {
-                text_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
+                text_buf.push_str(e.as_ref());
             }
             Ok(Event::End(e)) => {
-                if e.local_name().as_ref() == b"identifier" {
+                if e.local_name().as_ref() == "identifier" {
                     out.push((
                         current_scheme.take().unwrap_or_default(),
                         text_buf.trim().to_string(),
@@ -749,14 +745,14 @@ fn scan_opf_dc_date(opf_str: &str) -> Option<String> {
     let mut buf = String::new();
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) if e.local_name().as_ref() == b"date" => {
+            Ok(Event::Start(e)) if e.local_name().as_ref() == "date" => {
                 in_date = true;
                 buf.clear();
             }
             Ok(Event::Text(e)) if in_date => {
-                buf.push_str(&String::from_utf8_lossy(e.as_ref()));
+                buf.push_str(e.as_ref());
             }
-            Ok(Event::End(e)) if e.local_name().as_ref() == b"date" => {
+            Ok(Event::End(e)) if e.local_name().as_ref() == "date" => {
                 let trimmed = buf.trim().to_string();
                 if !trimmed.is_empty() {
                     return Some(trimmed);
@@ -778,15 +774,13 @@ fn scan_opf_primary_writing_mode(opf_str: &str) -> Option<String> {
     reader.config_mut().trim_text(false);
     loop {
         match reader.read_event() {
-            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.local_name().as_ref() == b"meta" => {
+            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.local_name().as_ref() == "meta" => {
                 let mut name: Option<String> = None;
                 let mut content: Option<String> = None;
                 for attr in e.attributes().flatten() {
                     match attr.key.local_name().as_ref() {
-                        b"name" => name = Some(String::from_utf8_lossy(&attr.value).to_string()),
-                        b"content" => {
-                            content = Some(String::from_utf8_lossy(&attr.value).to_string())
-                        }
+                        "name" => name = Some(attr.value.to_string()),
+                        "content" => content = Some(attr.value.to_string()),
                         _ => {}
                     }
                 }

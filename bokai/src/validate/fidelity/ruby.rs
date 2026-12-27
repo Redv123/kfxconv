@@ -257,33 +257,33 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"ruby" => {
+                "ruby" => {
                     state = RubyState::InRuby;
                     pending_base.clear();
                     pending_annotation.clear();
                 }
-                b"rb" if state != RubyState::Outside => {
+                "rb" if state != RubyState::Outside => {
                     state = RubyState::InRb;
                 }
-                b"rt" if state != RubyState::Outside => {
+                "rt" if state != RubyState::Outside => {
                     state = RubyState::InRt;
                 }
-                b"rp" if state != RubyState::Outside => {
+                "rp" if state != RubyState::Outside => {
                     state = RubyState::InRp;
                 }
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"ruby" => {
+                "ruby" => {
                     // Drop any orphan base without a paired rt.
                     state = RubyState::Outside;
                     pending_base.clear();
                     pending_annotation.clear();
                 }
-                b"rb" => {
+                "rb" => {
                     state = RubyState::InRuby;
                 }
-                b"rt" => {
+                "rt" => {
                     if !pending_base.is_empty() {
                         out.push(RubyPair::from_trimmed(&pending_base, &pending_annotation));
                     }
@@ -291,13 +291,13 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
                     pending_annotation.clear();
                     state = RubyState::InRuby;
                 }
-                b"rp" => {
+                "rp" => {
                     state = RubyState::InRuby;
                 }
                 _ => {}
             },
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"rt" {
+                if e.local_name().as_ref() == "rt" {
                     // Self-closing rt — emit pair with empty annotation if base exists.
                     if !pending_base.is_empty() {
                         out.push(RubyPair::from_trimmed(&pending_base, ""));
@@ -310,7 +310,7 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
                 if state == RubyState::Outside || state == RubyState::InRp {
                     continue;
                 }
-                let txt = String::from_utf8_lossy(e.as_ref()).into_owned();
+                let txt = e.to_string();
                 match state {
                     RubyState::InRuby | RubyState::InRb => pending_base.push_str(&txt),
                     RubyState::InRt => pending_annotation.push_str(&txt),
@@ -321,7 +321,7 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
                 if state == RubyState::Outside || state == RubyState::InRp {
                     continue;
                 }
-                let txt = String::from_utf8_lossy(&e).into_owned();
+                let txt = e.to_string();
                 match state {
                     RubyState::InRuby | RubyState::InRb => pending_base.push_str(&txt),
                     RubyState::InRt => pending_annotation.push_str(&txt),

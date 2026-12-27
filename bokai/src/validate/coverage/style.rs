@@ -346,9 +346,9 @@ fn scan_xhtml_richness(
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() == b"class" {
+                    if attr.key.local_name().as_ref() == "class" {
                         richness.class_attr_occurrences += 1;
-                        let v = String::from_utf8_lossy(&attr.value);
+                        let v = &*attr.value;
                         for tok in v.split_whitespace() {
                             class_names.insert(tok.to_string());
                         }
@@ -410,9 +410,7 @@ fn scan_xhtml_richness(
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                let tag = std::str::from_utf8(e.local_name().as_ref())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
                 let is_block = block_tags.iter().any(|t| t == &tag.as_bytes());
                 if is_block && let Some(parent) = stack.last_mut() {
                     parent.has_block_child = true;
@@ -424,16 +422,14 @@ fn scan_xhtml_richness(
                 });
             }
             Ok(Event::Empty(e)) => {
-                let tag = std::str::from_utf8(e.local_name().as_ref())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
                 let is_block = block_tags.iter().any(|t| t == &tag.as_bytes());
                 if is_block && let Some(parent) = stack.last_mut() {
                     parent.has_block_child = true;
                 }
             }
             Ok(Event::Text(t)) => {
-                let s = String::from_utf8_lossy(t.as_ref());
+                let s = t.as_ref();
                 if s.chars().any(|c| !c.is_whitespace())
                     && let Some(top) = stack.last_mut()
                 {
@@ -661,38 +657,38 @@ fn scan_xhtml_for_inline_styles(xhtml: &str, out: &mut Vec<(String, String)>) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                if e.local_name().as_ref() == b"style" {
+                if e.local_name().as_ref() == "style" {
                     in_style = true;
                     style_buf.clear();
                 }
                 // style="..." attribute on any element
                 for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() == b"style" {
-                        let value = String::from_utf8_lossy(&attr.value).into_owned();
+                    if attr.key.local_name().as_ref() == "style" {
+                        let value = attr.value.to_string();
                         parse_inline_style_attr(&value, out);
                     }
                 }
             }
             Ok(Event::Empty(e)) => {
                 for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() == b"style" {
-                        let value = String::from_utf8_lossy(&attr.value).into_owned();
+                    if attr.key.local_name().as_ref() == "style" {
+                        let value = attr.value.to_string();
                         parse_inline_style_attr(&value, out);
                     }
                 }
             }
             Ok(Event::End(e)) => {
-                if e.local_name().as_ref() == b"style" && in_style {
+                if e.local_name().as_ref() == "style" && in_style {
                     parse_css_blob(&style_buf, out);
                     style_buf.clear();
                     in_style = false;
                 }
             }
             Ok(Event::Text(e)) if in_style => {
-                style_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
+                style_buf.push_str(e.as_ref());
             }
             Ok(Event::CData(e)) if in_style => {
-                style_buf.push_str(&String::from_utf8_lossy(&e));
+                style_buf.push_str(&e);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}

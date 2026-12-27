@@ -217,7 +217,7 @@ pub fn count_tags_in_xhtml(xhtml: &str, counts: &mut HashMap<String, usize>) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                let name = e.local_name().as_ref().to_ascii_lowercase();
                 *counts.entry(name).or_insert(0) += 1;
             }
             Ok(Event::Eof) => break,

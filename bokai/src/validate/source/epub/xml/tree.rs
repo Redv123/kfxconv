@@ -463,10 +463,7 @@ impl Parser {
                     // Entity references expand here, so the tree holds character
                     // data — which is what a datatype check or a Schematron
                     // string comparison is written against.
-                    let text = t.xml_content().map_err(|e| ParseError {
-                        message: e.to_string(),
-                        offset,
-                    })?;
+                    let text = t.xml11_content();
                     if pending.is_empty() {
                         pending_at = offset;
                     }
@@ -477,7 +474,7 @@ impl Parser {
                     if pending.is_empty() {
                         pending_at = offset;
                     }
-                    pending.push_str(&String::from_utf8_lossy(c.as_ref()));
+                    pending.push_str(c.as_ref());
                 }
                 Ok(Event::GeneralRef(r)) => {
                     // quick-xml surfaces every `&name;` as its own event, so a
@@ -485,13 +482,13 @@ impl Parser {
                     if pending.is_empty() {
                         pending_at = offset;
                     }
-                    let name = String::from_utf8_lossy(r.as_ref()).into_owned();
+                    let name = r.to_string();
                     pending.push_str(&expand_entity(&name));
                 }
                 Ok(Event::Eof) => break,
                 Err(e) => {
                     return Err(ParseError {
-                        message: e.to_string(),
+                        message: crate::util::xml_error_text(&e),
                         offset,
                     });
                 }
@@ -566,11 +563,11 @@ impl Parser {
                 offset,
             })?;
             let key = attr.key.as_ref();
-            let value = || String::from_utf8_lossy(&attr.value).into_owned();
-            if key == b"xmlns" {
+            let value = || attr.value.to_string();
+            if key == "xmlns" {
                 frame.push((String::new(), value()));
-            } else if let Some(prefix) = key.strip_prefix(b"xmlns:") {
-                frame.push((String::from_utf8_lossy(prefix).into_owned(), value()));
+            } else if let Some(prefix) = key.strip_prefix("xmlns:") {
+                frame.push((prefix.to_string(), value()));
             }
         }
         self.scopes.push(frame);
@@ -591,8 +588,8 @@ impl Parser {
 
         let qname = e.name();
         let (prefix, local) = split_qname(qname.as_ref());
-        let prefix = String::from_utf8_lossy(prefix).into_owned();
-        let local = String::from_utf8_lossy(local).into_owned();
+        let prefix = prefix.to_string();
+        let local = local.to_string();
         let ns = match self.resolve(&prefix) {
             Some(uri) => Some(self.intern_ns(&uri)),
             None if prefix.is_empty() => None, // no default namespace in scope
@@ -615,17 +612,17 @@ impl Parser {
             // A declaration is not an attribute of the data model, but it is
             // kept: a schema document quotes prefixed names in its own attribute
             // values, and they resolve against these.
-            if key == b"xmlns" || key.starts_with(b"xmlns:") {
-                let prefix = String::from_utf8_lossy(&key[b"xmlns".len()..]);
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                let prefix = &key["xmlns".len()..];
                 namespaces.push((
                     prefix.trim_start_matches(':').to_string(),
-                    String::from_utf8_lossy(&attr.value).into_owned(),
+                    attr.value.to_string(),
                 ));
                 continue;
             }
             let (aprefix, alocal) = split_qname(key);
-            let aprefix = String::from_utf8_lossy(aprefix).into_owned();
-            let alocal = String::from_utf8_lossy(alocal).into_owned();
+            let aprefix = aprefix.to_string();
+            let alocal = alocal.to_string();
             // An unprefixed attribute is in NO namespace — the element's default
             // namespace never applies to it.
             let ans = if aprefix.is_empty() {
@@ -653,10 +650,9 @@ impl Parser {
                     offset,
                 });
             }
-            // The source is already `str`, so the bytes are UTF-8; only entity
-            // expansion is left to do, under the same rules as text content.
-            let raw = String::from_utf8_lossy(&attr.value);
-            let value = expand_entities_in(&raw);
+            // Only entity expansion is left to do, under the same rules as
+            // text content.
+            let value = expand_entities_in(&attr.value);
             attrs.push(Attr { name, value });
         }
 
@@ -725,11 +721,8 @@ pub(crate) fn expand_entities_in(s: &str) -> String {
 
 /// Split a qualified name into `(prefix, local)`; the prefix is empty when the
 /// name is unprefixed.
-fn split_qname(name: &[u8]) -> (&[u8], &[u8]) {
-    match name.iter().position(|b| *b == b':') {
-        Some(i) => (&name[..i], &name[i + 1..]),
-        None => (b"", name),
-    }
+fn split_qname(name: &str) -> (&str, &str) {
+    name.split_once(':').unwrap_or(("", name))
 }
 
 #[cfg(test)]

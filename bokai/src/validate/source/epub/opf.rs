@@ -194,10 +194,10 @@ pub fn parse(content: &str) -> io::Result<Package> {
             // A `<dc:*>` element with text content: start accumulating. (A
             // self-closed `<dc:*/>` has no text and is recorded in the shared
             // start arm below.)
-            Ok(Event::Start(e)) if in_metadata && e.name().as_ref().starts_with(b"dc:") => {
+            Ok(Event::Start(e)) if in_metadata && e.name().as_ref().starts_with("dc:") => {
                 dc = Some(DcMeta {
-                    name: String::from_utf8_lossy(local_name(e.name().as_ref())).into_owned(),
-                    id: attr(&e, b"id"),
+                    name: local_name(e.name().as_ref()).to_string(),
+                    id: attr(&e, "id"),
                     scheme: scheme_attr(&e),
                     role: role_attr(&e),
                     value: String::new(),
@@ -205,22 +205,22 @@ pub fn parse(content: &str) -> io::Result<Package> {
             }
             Ok(Event::Text(t)) if dc.is_some() => {
                 if let Some(m) = dc.as_mut() {
-                    m.value.push_str(&String::from_utf8_lossy(t.as_ref()));
+                    m.value.push_str(t.as_ref());
                 }
             }
             Ok(Event::Text(t)) if pending_meta.is_some() => {
                 if let Some(m) = pending_meta.as_mut() {
-                    m.value.push_str(&String::from_utf8_lossy(t.as_ref()));
+                    m.value.push_str(t.as_ref());
                 }
             }
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 // A self-closed `<dc:*/>` metadata element (Empty): no text.
-                if in_metadata && name.as_ref().starts_with(b"dc:") {
+                if in_metadata && name.as_ref().starts_with("dc:") {
                     pkg.metadata.push(DcMeta {
-                        name: String::from_utf8_lossy(local).into_owned(),
-                        id: attr(&e, b"id"),
+                        name: local.to_string(),
+                        id: attr(&e, "id"),
                         scheme: scheme_attr(&e),
                         role: role_attr(&e),
                         value: String::new(),
@@ -229,28 +229,28 @@ pub fn parse(content: &str) -> io::Result<Package> {
                 // A metadata expression that refines another and can itself be
                 // refined is an edge in the refines graph (OPF-065).
                 if in_metadata
-                    && let (Some(id), Some(refines)) = (attr(&e, b"id"), attr(&e, b"refines"))
+                    && let (Some(id), Some(refines)) = (attr(&e, "id"), attr(&e, "refines"))
                 {
                     let target = refines.trim().strip_prefix('#').unwrap_or(refines.trim());
                     pkg.refines_edges
                         .push((id.trim().to_string(), target.to_string()));
                 }
                 match local {
-                    b"package" => {
-                        pkg.unique_identifier = attr(&e, b"unique-identifier");
-                        pkg.version = attr(&e, b"version");
-                        pkg.prefix_decl = attr(&e, b"prefix");
+                    "package" => {
+                        pkg.unique_identifier = attr(&e, "unique-identifier");
+                        pkg.version = attr(&e, "version");
+                        pkg.prefix_decl = attr(&e, "prefix");
                     }
-                    b"manifest" => in_manifest = true,
-                    b"spine" => {
+                    "manifest" => in_manifest = true,
+                    "spine" => {
                         in_spine = true;
-                        pkg.spine_toc = attr(&e, b"toc");
+                        pkg.spine_toc = attr(&e, "toc");
                     }
-                    b"metadata" => in_metadata = true,
+                    "metadata" => in_metadata = true,
                     // A `<collection>` may nest, so the open ones form a stack;
                     // a `<link>` belongs to the innermost.
-                    b"collection" => collections.push(Collection {
-                        roles: attr(&e, b"role")
+                    "collection" => collections.push(Collection {
+                        roles: attr(&e, "role")
                             .map(|r| r.split_whitespace().map(str::to_string).collect())
                             .unwrap_or_default(),
                         hrefs: Vec::new(),
@@ -258,10 +258,10 @@ pub fn parse(content: &str) -> io::Result<Package> {
                     // Capture `<meta>` property/scheme tokens for the undeclared-
                     // prefix check (OPF-028), and open the expression so its text
                     // accumulates until `End`.
-                    b"meta" if in_metadata => {
+                    "meta" if in_metadata => {
                         for (key, context) in [
-                            (b"property".as_slice(), super::vocab::Context::Meta),
-                            (b"scheme".as_slice(), super::vocab::Context::Scheme),
+                            ("property", super::vocab::Context::Meta),
+                            ("scheme", super::vocab::Context::Scheme),
                         ] {
                             if let Some(val) = attr(&e, key) {
                                 pkg.property_tokens
@@ -273,41 +273,41 @@ pub fn parse(content: &str) -> io::Result<Package> {
                                 });
                             }
                         }
-                        if attr(&e, b"refines").is_none()
-                            && let Some(val) = attr(&e, b"property")
+                        if attr(&e, "refines").is_none()
+                            && let Some(val) = attr(&e, "property")
                         {
                             pkg.publication_properties
                                 .extend(val.split_whitespace().map(str::to_string));
                         }
-                        if let Some(property) = attr(&e, b"property") {
+                        if let Some(property) = attr(&e, "property") {
                             pending_meta = Some(MetaExpr {
                                 property: property.trim().to_string(),
                                 value: String::new(),
-                                refines: attr(&e, b"refines").map(|r| {
+                                refines: attr(&e, "refines").map(|r| {
                                     let r = r.trim();
                                     r.strip_prefix('#').unwrap_or(r).to_string()
                                 }),
                             });
                         }
                     }
-                    b"guide" => in_guide = true,
-                    b"reference" if in_guide => {
-                        if let Some(href) = attr(&e, b"href") {
+                    "guide" => in_guide = true,
+                    "reference" if in_guide => {
+                        if let Some(href) = attr(&e, "href") {
                             pkg.guide_hrefs.push(href);
                         }
                     }
-                    b"link" => {
+                    "link" => {
                         // Dedup rel keywords into a set-like Vec (epubcheck's
                         // vocab parser treats `rel` as a Set).
                         let mut rel: Vec<String> = Vec::new();
-                        if let Some(raw) = attr(&e, b"rel") {
+                        if let Some(raw) = attr(&e, "rel") {
                             for tok in raw.split_whitespace() {
                                 if !rel.iter().any(|r| r == tok) {
                                     rel.push(tok.to_string());
                                 }
                             }
                         }
-                        let properties: Vec<String> = attr(&e, b"properties")
+                        let properties: Vec<String> = attr(&e, "properties")
                             .map(|raw| raw.split_whitespace().map(str::to_string).collect())
                             .unwrap_or_default();
                         // `rel` and `properties` are both property lists → feed the
@@ -315,11 +315,8 @@ pub fn parse(content: &str) -> io::Result<Package> {
                         pkg.property_tokens.extend(rel.iter().cloned());
                         pkg.property_tokens.extend(properties.iter().cloned());
                         for (key, context) in [
-                            (b"rel".as_slice(), super::vocab::Context::LinkRel),
-                            (
-                                b"properties".as_slice(),
-                                super::vocab::Context::LinkProperties,
-                            ),
+                            ("rel", super::vocab::Context::LinkRel),
+                            ("properties", super::vocab::Context::LinkProperties),
                         ] {
                             if let Some(value) = attr(&e, key) {
                                 pkg.property_attrs.push(PropertyAttr {
@@ -329,7 +326,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
                                 });
                             }
                         }
-                        let href = attr(&e, b"href").unwrap_or_default();
+                        let href = attr(&e, "href").unwrap_or_default();
                         if let Some(open) = collections.last_mut() {
                             open.hrefs.push(href.clone());
                         }
@@ -337,11 +334,11 @@ pub fn parse(content: &str) -> io::Result<Package> {
                             href,
                             rel,
                             properties,
-                            media_type: attr(&e, b"media-type"),
+                            media_type: attr(&e, "media-type"),
                             in_metadata,
                         });
                     }
-                    b"item" if in_manifest => {
+                    "item" if in_manifest => {
                         let (mut id, mut href, mut mt, mut props, mut fallback) = (
                             String::new(),
                             String::new(),
@@ -357,15 +354,15 @@ pub fn parse(content: &str) -> io::Result<Package> {
                                 // id / fallback are XML ID/IDREF-typed: normalize
                                 // by trimming (epubcheck matches on the normalized
                                 // value, so a padded id="… x …" still resolves).
-                                b"id" => id = val.trim().to_string(),
-                                b"href" => href = val,
-                                b"media-type" => mt = val,
-                                b"properties" => {
+                                "id" => id = val.trim().to_string(),
+                                "href" => href = val,
+                                "media-type" => mt = val,
+                                "properties" => {
                                     props = val.split_whitespace().map(str::to_string).collect()
                                 }
-                                b"fallback" => fallback = Some(val.trim().to_string()),
-                                b"fallback-style" => fallback_style = Some(val.trim().to_string()),
-                                b"media-overlay" => media_overlay = Some(val.trim().to_string()),
+                                "fallback" => fallback = Some(val.trim().to_string()),
+                                "fallback-style" => fallback_style = Some(val.trim().to_string()),
+                                "media-overlay" => media_overlay = Some(val.trim().to_string()),
                                 _ => {}
                             }
                         }
@@ -389,7 +386,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
                             });
                         }
                     }
-                    b"itemref" if in_spine => {
+                    "itemref" if in_spine => {
                         let mut idref = String::new();
                         let mut linear: Option<bool> = None;
                         let mut properties: Vec<String> = Vec::new();
@@ -397,9 +394,9 @@ pub fn parse(content: &str) -> io::Result<Package> {
                             let val = super::attr_value(&a);
                             match a.key.as_ref() {
                                 // idref is IDREF-typed — normalize like id above.
-                                b"idref" => idref = val.trim().to_string(),
-                                b"linear" => linear = Some(val.eq_ignore_ascii_case("yes")),
-                                b"properties" => {
+                                "idref" => idref = val.trim().to_string(),
+                                "linear" => linear = Some(val.eq_ignore_ascii_case("yes")),
+                                "properties" => {
                                     properties =
                                         val.split_whitespace().map(str::to_string).collect()
                                 }
@@ -427,7 +424,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
             }
             Ok(Event::End(e)) => {
                 // Finalize an in-progress `<dc:*>` element.
-                if e.name().as_ref().starts_with(b"dc:")
+                if e.name().as_ref().starts_with("dc:")
                     && let Some(mut m) = dc.take()
                 {
                     m.value = m.value.trim().to_string();
@@ -439,11 +436,11 @@ pub fn parse(content: &str) -> io::Result<Package> {
                     pkg.metas.push(m);
                 }
                 match local_name(e.name().as_ref()) {
-                    b"manifest" => in_manifest = false,
-                    b"spine" => in_spine = false,
-                    b"metadata" => in_metadata = false,
-                    b"guide" => in_guide = false,
-                    b"collection" => {
+                    "manifest" => in_manifest = false,
+                    "spine" => in_spine = false,
+                    "metadata" => in_metadata = false,
+                    "guide" => in_guide = false,
+                    "collection" => {
                         if let Some(finished) = collections.pop() {
                             pkg.collections.push(finished);
                         }
@@ -452,7 +449,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -482,7 +479,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
 }
 
 /// First value of attribute `key` (exact, unprefixed) on `e`, if present.
-fn attr(e: &BytesStart, key: &[u8]) -> Option<String> {
+fn attr(e: &BytesStart, key: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.as_ref() == key)
@@ -494,19 +491,19 @@ fn attr(e: &BytesStart, key: &[u8]) -> Option<String> {
 fn scheme_attr(e: &BytesStart) -> Option<String> {
     e.attributes()
         .flatten()
-        .find(|a| local_name(a.key.as_ref()) == b"scheme")
+        .find(|a| local_name(a.key.as_ref()) == "scheme")
         .map(|a| super::attr_value(&a))
 }
 
 fn role_attr(e: &BytesStart) -> Option<String> {
     e.attributes()
         .flatten()
-        .find(|a| local_name(a.key.as_ref()) == b"role")
+        .find(|a| local_name(a.key.as_ref()) == "role")
         .map(|a| super::attr_value(&a))
 }
 
-fn local_name(name: &[u8]) -> &[u8] {
-    name.rsplit(|b| *b == b':').next().unwrap_or(name)
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 #[cfg(test)]

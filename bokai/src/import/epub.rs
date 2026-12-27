@@ -577,13 +577,12 @@ fn svg_wrapped_image(
                 }
             }
         };
-        if local_name_of(e.name().as_ref()) == b"image" {
+        if local_name_of(e.name().as_ref()) == "image" {
             if href.is_some() {
                 return None;
             }
             href = e.attributes().flatten().find_map(|a| {
-                (local_name_of(a.key.as_ref()) == b"href")
-                    .then(|| String::from_utf8_lossy(&a.value).into_owned())
+                (local_name_of(a.key.as_ref()) == "href").then(|| a.value.to_string())
             });
         }
         buf.clear();
@@ -593,11 +592,8 @@ fn svg_wrapped_image(
 }
 
 /// A qualified XML name without its namespace prefix.
-fn local_name_of(name: &[u8]) -> &[u8] {
-    match name.iter().position(|&b| b == b':') {
-        Some(cut) => &name[cut + 1..],
-        None => name,
-    }
+fn local_name_of(name: &str) -> &str {
+    name.split_once(':').map_or(name, |(_, local)| local)
 }
 
 // ----------------------------------------------------------------------------
@@ -622,16 +618,16 @@ fn collect_identifiers(opf_str: &str) -> Vec<String> {
     let mut in_identifier = false;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) if e.name().local_name().as_ref() == b"identifier" => {
+            Ok(Event::Start(e)) if e.name().local_name().as_ref() == "identifier" => {
                 in_identifier = true;
             }
             Ok(Event::Text(t)) if in_identifier => {
-                let text = t.xml_content().unwrap_or_default().trim().to_string();
+                let text = t.xml11_content().trim().to_string();
                 if !text.is_empty() {
                     identifiers.push(text);
                 }
             }
-            Ok(Event::End(e)) if e.name().local_name().as_ref() == b"identifier" => {
+            Ok(Event::End(e)) if e.name().local_name().as_ref() == "identifier" => {
                 in_identifier = false;
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -658,23 +654,21 @@ fn parse_encryption_xml(
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let name = e.name();
                 let local = name.local_name();
-                if local.as_ref() == b"EncryptionMethod" {
+                if local.as_ref() == "EncryptionMethod" {
                     current_algorithm = e.attributes().flatten().find_map(|a| {
-                        if a.key.local_name().as_ref() != b"Algorithm" {
+                        if a.key.local_name().as_ref() != "Algorithm" {
                             return None;
                         }
-                        let value: &[u8] = &a.value;
-                        match value {
-                            v if v == IDPF_ALGORITHM.as_bytes() => Some(IDPF_ALGORITHM),
-                            v if v == ADOBE_ALGORITHM.as_bytes() => Some(ADOBE_ALGORITHM),
+                        match &*a.value {
+                            IDPF_ALGORITHM => Some(IDPF_ALGORITHM),
+                            ADOBE_ALGORITHM => Some(ADOBE_ALGORITHM),
                             _ => None,
                         }
                     });
-                } else if local.as_ref() == b"CipherReference"
+                } else if local.as_ref() == "CipherReference"
                     && let Some(algorithm) = current_algorithm
                     && let Some(uri) = e.attributes().flatten().find_map(|a| {
-                        (a.key.local_name().as_ref() == b"URI")
-                            .then(|| String::from_utf8_lossy(&a.value).to_string())
+                        (a.key.local_name().as_ref() == "URI").then(|| a.value.to_string())
                     })
                 {
                     let path = percent_encoding::percent_decode_str(&uri)
@@ -707,7 +701,7 @@ fn parse_encryption_xml(
                     }
                 }
             }
-            Ok(Event::End(e)) if e.name().local_name().as_ref() == b"EncryptedData" => {
+            Ok(Event::End(e)) if e.name().local_name().as_ref() == "EncryptedData" => {
                 current_algorithm = None;
             }
             Ok(Event::Eof) | Err(_) => break,

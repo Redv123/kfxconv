@@ -282,28 +282,26 @@ fn scan_xhtml_for_modes(xhtml: &str, out: &mut HashMap<Mode, usize>) {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                if e.local_name().as_ref() == b"style" {
+                if e.local_name().as_ref() == "style" {
                     in_style = true;
                 }
                 for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() == b"style" {
-                        let v = String::from_utf8_lossy(&attr.value);
-                        scan_css_for_modes(&v, out);
+                    if attr.key.local_name().as_ref() == "style" {
+                        let v = &*attr.value;
+                        scan_css_for_modes(v, out);
                     }
                 }
             }
             Ok(Event::End(e)) => {
-                if e.local_name().as_ref() == b"style" {
+                if e.local_name().as_ref() == "style" {
                     in_style = false;
                 }
             }
             Ok(Event::Text(e)) if in_style => {
-                let s = String::from_utf8_lossy(e.as_ref());
-                scan_css_for_modes(&s, out);
+                scan_css_for_modes(e.as_ref(), out);
             }
             Ok(Event::CData(e)) if in_style => {
-                let s = String::from_utf8_lossy(&e);
-                scan_css_for_modes(&s, out);
+                scan_css_for_modes(e.as_ref(), out);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}

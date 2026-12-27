@@ -37,16 +37,15 @@ pub fn parse_container_xml(bytes: &[u8]) -> io::Result<String> {
 
     loop {
         match reader.read_event() {
-            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == b"rootfile" => {
+            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == "rootfile" => {
                 for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"full-path" {
-                        return String::from_utf8(attr.value.to_vec())
-                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+                    if attr.key.as_ref() == "full-path" {
+                        return Ok(attr.value.to_string());
                     }
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -138,7 +137,7 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
             let local = local_name(name.as_ref());
 
             match local {
-                b"item" => {
+                "item" => {
                     let mut id = String::new();
                     let mut href = String::new();
                     let mut media_type = String::new();
@@ -146,24 +145,10 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
 
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
-                            b"id" => {
-                                id = String::from_utf8(attr.value.to_vec())
-                                    .map_err(io::Error::other)?
-                            }
-                            b"href" => {
-                                href = String::from_utf8(attr.value.to_vec())
-                                    .map_err(io::Error::other)?
-                            }
-                            b"media-type" => {
-                                media_type = String::from_utf8(attr.value.to_vec())
-                                    .map_err(io::Error::other)?
-                            }
-                            b"properties" => {
-                                properties = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                )
-                            }
+                            "id" => id = attr.value.to_string(),
+                            "href" => href = attr.value.to_string(),
+                            "media-type" => media_type = attr.value.to_string(),
+                            "properties" => properties = Some(attr.value.to_string()),
                             _ => {}
                         }
                     }
@@ -179,22 +164,16 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                         );
                     }
                 }
-                b"itemref" => {
+                "itemref" => {
                     let mut idref: Option<String> = None;
                     let mut props: Option<String> = None;
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
-                            b"idref" => {
-                                idref = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            "idref" => {
+                                idref = Some(attr.value.to_string());
                             }
-                            b"properties" => {
-                                props = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            "properties" => {
+                                props = Some(attr.value.to_string());
                             }
                             _ => {}
                         }
@@ -206,7 +185,7 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                         spine_ids.push(idref);
                     }
                 }
-                b"meta" if in_metadata => {
+                "meta" if in_metadata => {
                     // Attribute-form meta: `name`/`content` and `property`/`content`.
                     let mut is_cover = false;
                     let mut cover_id = String::new();
@@ -218,37 +197,26 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
 
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
-                            b"name" => {
-                                let val = String::from_utf8(attr.value.to_vec())
-                                    .map_err(io::Error::other)?;
+                            "name" => {
+                                let val = attr.value.to_string();
                                 if val == "cover" {
                                     is_cover = true;
                                 }
                                 meta_name = Some(val);
                             }
-                            b"content" => {
-                                let val = String::from_utf8(attr.value.to_vec())
-                                    .map_err(io::Error::other)?;
+                            "content" => {
+                                let val = attr.value.to_string();
                                 cover_id = val.clone();
                                 content = Some(val);
                             }
-                            b"property" => {
-                                property = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            "property" => {
+                                property = Some(attr.value.to_string());
                             }
-                            b"refines" => {
-                                refines = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            "refines" => {
+                                refines = Some(attr.value.to_string());
                             }
-                            b"id" => {
-                                elem_id = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            "id" => {
+                                elem_id = Some(attr.value.to_string());
                             }
                             _ => {}
                         }
@@ -322,26 +290,25 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                 let local = local_name(name.as_ref());
 
                 match local {
-                    b"package" => {
+                    "package" => {
                         for attr in e.attributes().flatten() {
                             match attr.key.as_ref() {
-                                b"unique-identifier" => {
-                                    unique_identifier_ref =
-                                        Some(String::from_utf8_lossy(&attr.value).to_string());
+                                "unique-identifier" => {
+                                    unique_identifier_ref = Some(attr.value.to_string());
                                 }
-                                b"version" => {
-                                    version = String::from_utf8_lossy(&attr.value).to_string();
+                                "version" => {
+                                    version = attr.value.to_string();
                                 }
                                 _ => {}
                             }
                         }
                     }
-                    b"metadata" => in_metadata = true,
-                    b"title" | b"creator" | b"language" | b"identifier" | b"publisher"
-                    | b"description" | b"subject" | b"date" | b"rights" | b"contributor"
+                    "metadata" => in_metadata = true,
+                    "title" | "creator" | "language" | "identifier" | "publisher"
+                    | "description" | "subject" | "date" | "rights" | "contributor"
                         if in_metadata =>
                     {
-                        current_element = Some(String::from_utf8_lossy(local).to_string());
+                        current_element = Some(local.to_string());
                         buf_text.clear();
                         // The `id` attribute, plus `opf:scheme` / `scheme` on `<dc:identifier>`: an
                         // `opf:scheme="ASIN"` identifier routes into `Metadata::asin`.
@@ -350,39 +317,23 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                         current_file_as = None;
                         current_role = None;
                         current_date_event = None;
-                        let credit = local == b"creator" || local == b"contributor";
+                        let credit = local == "creator" || local == "contributor";
                         for attr in e.attributes().flatten() {
                             let key = attr.key.as_ref();
-                            if key == b"id" {
-                                current_element_id = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
-                            } else if local == b"date" && local_name(key) == b"event" {
-                                current_date_event = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
-                            } else if local == b"identifier" && local_name(key) == b"scheme" {
-                                current_identifier_scheme = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
-                            } else if (local == b"title" || credit) && local_name(key) == b"file-as"
-                            {
-                                current_file_as = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
-                            } else if credit && local_name(key) == b"role" {
-                                current_role = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                            if key == "id" {
+                                current_element_id = Some(attr.value.to_string());
+                            } else if local == "date" && local_name(key) == "event" {
+                                current_date_event = Some(attr.value.to_string());
+                            } else if local == "identifier" && local_name(key) == "scheme" {
+                                current_identifier_scheme = Some(attr.value.to_string());
+                            } else if (local == "title" || credit) && local_name(key) == "file-as" {
+                                current_file_as = Some(attr.value.to_string());
+                            } else if credit && local_name(key) == "role" {
+                                current_role = Some(attr.value.to_string());
                             }
                         }
                     }
-                    b"meta" if in_metadata => {
+                    "meta" if in_metadata => {
                         // A `<meta>` valued by its text, read at its close.
                         in_meta = true;
                         buf_text.clear();
@@ -392,42 +343,28 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
 
                         for attr in e.attributes().flatten() {
                             match attr.key.as_ref() {
-                                b"property" => {
-                                    meta_property = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "property" => {
+                                    meta_property = Some(attr.value.to_string());
                                 }
-                                b"refines" => {
-                                    meta_refines = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "refines" => {
+                                    meta_refines = Some(attr.value.to_string());
                                 }
-                                b"id" => {
-                                    meta_id = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "id" => {
+                                    meta_id = Some(attr.value.to_string());
                                 }
                                 _ => {}
                             }
                         }
                     }
-                    b"spine" => {
+                    "spine" => {
                         for attr in e.attributes().flatten() {
                             match attr.key.as_ref() {
-                                b"toc" => {
-                                    toc_id = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "toc" => {
+                                    toc_id = Some(attr.value.to_string());
                                 }
-                                b"page-progression-direction" => {
-                                    metadata.page_progression_direction = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "page-progression-direction" => {
+                                    metadata.page_progression_direction =
+                                        Some(attr.value.to_string());
                                 }
                                 _ => {}
                             }
@@ -437,11 +374,11 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                 }
             }
             Ok(Event::Text(e)) if current_element.is_some() || in_meta => {
-                buf_text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                buf_text.push_str(e.as_ref());
             }
             Ok(Event::GeneralRef(e)) if current_element.is_some() || in_meta => {
-                let entity = String::from_utf8_lossy(e.as_ref());
-                if let Some(resolved) = resolve_entity(&entity) {
+                let entity = e.as_ref();
+                if let Some(resolved) = resolve_entity(entity) {
                     buf_text.push_str(&resolved);
                 }
             }
@@ -449,11 +386,11 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
 
-                if local == b"metadata" {
+                if local == "metadata" {
                     in_metadata = false;
                 }
 
-                if local == b"meta" && in_meta {
+                if local == "meta" && in_meta {
                     // Handle EPUB3 meta element with text content
                     if let Some(ref prop) = meta_property {
                         let value = crate::util::trim_markup_space(&buf_text).to_string();
@@ -570,7 +507,7 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -825,13 +762,12 @@ pub fn parse_ncx(content: &str) -> io::Result<Vec<TocEntry>> {
         if let Ok(Event::Start(e) | Event::Empty(e)) = &event {
             let name = e.name();
             let local = local_name(name.as_ref());
-            if local == b"content" {
+            if local == "content" {
                 for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"src"
+                    if attr.key.as_ref() == "src"
                         && let Some(state) = stack.last_mut()
                     {
-                        state.src =
-                            Some(String::from_utf8(attr.value.to_vec()).map_err(io::Error::other)?);
+                        state.src = Some(attr.value.to_string());
                     }
                 }
             }
@@ -841,13 +777,11 @@ pub fn parse_ncx(content: &str) -> io::Result<Vec<TocEntry>> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 match local {
-                    b"navPoint" => {
+                    "navPoint" => {
                         let mut play_order = None;
                         for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"playOrder"
-                                && let Ok(order_str) = String::from_utf8(attr.value.to_vec())
-                            {
-                                play_order = order_str.parse().ok();
+                            if attr.key.as_ref() == "playOrder" {
+                                play_order = attr.value.parse().ok();
                             }
                         }
                         stack.push(NavPointState {
@@ -857,23 +791,23 @@ pub fn parse_ncx(content: &str) -> io::Result<Vec<TocEntry>> {
                             play_order,
                         });
                     }
-                    b"text" => in_text = true,
+                    "text" => in_text = true,
                     _ => {}
                 }
             }
             Ok(Event::Text(e)) => {
                 if in_text && let Some(state) = stack.last_mut() {
-                    let raw = String::from_utf8_lossy(e.as_ref());
+                    let raw = e.as_ref();
                     match &mut state.text {
-                        Some(existing) => existing.push_str(&raw),
-                        None => state.text = Some(raw.into_owned()),
+                        Some(existing) => existing.push_str(raw),
+                        None => state.text = Some(raw.to_string()),
                     }
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if in_text && let Some(state) = stack.last_mut() {
-                    let entity = String::from_utf8_lossy(e.as_ref());
-                    if let Some(resolved) = resolve_entity(&entity) {
+                    let entity = e.as_ref();
+                    if let Some(resolved) = resolve_entity(entity) {
                         match &mut state.text {
                             Some(existing) => existing.push_str(&resolved),
                             None => state.text = Some(resolved),
@@ -885,8 +819,8 @@ pub fn parse_ncx(content: &str) -> io::Result<Vec<TocEntry>> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 match local {
-                    b"text" => in_text = false,
-                    b"navPoint" => {
+                    "text" => in_text = false,
+                    "navPoint" => {
                         if let Some(state) = stack.pop()
                             && let (Some(text), Some(src)) = (state.text, state.src)
                         {
@@ -904,7 +838,7 @@ pub fn parse_ncx(content: &str) -> io::Result<Vec<TocEntry>> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -937,13 +871,12 @@ pub fn parse_ncx_page_list(content: &str) -> io::Result<Vec<TocEntry>> {
         let event = reader.read_event();
         if let Ok(Event::Start(e) | Event::Empty(e)) = &event {
             let name = e.name();
-            if local_name(name.as_ref()) == b"content"
+            if local_name(name.as_ref()) == "content"
                 && let Some(state) = target.as_mut()
             {
                 for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"src" {
-                        state.src =
-                            Some(String::from_utf8(attr.value.to_vec()).map_err(io::Error::other)?);
+                    if attr.key.as_ref() == "src" {
+                        state.src = Some(attr.value.to_string());
                     }
                 }
             }
@@ -952,30 +885,30 @@ pub fn parse_ncx_page_list(content: &str) -> io::Result<Vec<TocEntry>> {
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 match local_name(name.as_ref()) {
-                    b"pageList" => in_page_list = true,
-                    b"pageTarget" if in_page_list => {
+                    "pageList" => in_page_list = true,
+                    "pageTarget" if in_page_list => {
                         target = Some(PageTarget {
                             text: None,
                             src: None,
                         });
                     }
-                    b"text" => in_text = true,
+                    "text" => in_text = true,
                     _ => {}
                 }
             }
             Ok(Event::Text(e)) => {
                 if in_text && let Some(state) = target.as_mut() {
-                    let raw = String::from_utf8_lossy(e.as_ref());
+                    let raw = e.as_ref();
                     match &mut state.text {
-                        Some(existing) => existing.push_str(&raw),
-                        None => state.text = Some(raw.into_owned()),
+                        Some(existing) => existing.push_str(raw),
+                        None => state.text = Some(raw.to_string()),
                     }
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if in_text
                     && let Some(state) = target.as_mut()
-                    && let Some(resolved) = resolve_entity(&String::from_utf8_lossy(e.as_ref()))
+                    && let Some(resolved) = resolve_entity(e.as_ref())
                 {
                     match &mut state.text {
                         Some(existing) => existing.push_str(&resolved),
@@ -986,8 +919,8 @@ pub fn parse_ncx_page_list(content: &str) -> io::Result<Vec<TocEntry>> {
             Ok(Event::End(e)) => {
                 let name = e.name();
                 match local_name(name.as_ref()) {
-                    b"text" => in_text = false,
-                    b"pageTarget" => {
+                    "text" => in_text = false,
+                    "pageTarget" => {
                         if let Some(state) = target.take()
                             && let (Some(text), Some(src)) = (state.text, state.src)
                         {
@@ -998,12 +931,12 @@ pub fn parse_ncx_page_list(content: &str) -> io::Result<Vec<TocEntry>> {
                             entries.push(entry);
                         }
                     }
-                    b"pageList" => in_page_list = false,
+                    "pageList" => in_page_list = false,
                     _ => {}
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -1050,12 +983,12 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 match local {
-                    b"nav" => {
+                    "nav" => {
                         // Enter the nav whose `epub:type` holds `wanted_type`.
                         let mut is_wanted = false;
                         for attr in e.attributes().flatten() {
-                            if local_name(attr.key.as_ref()) == b"type" {
-                                let value = String::from_utf8_lossy(&attr.value);
+                            if local_name(attr.key.as_ref()) == "type" {
+                                let value = &*attr.value;
                                 if value.split_ascii_whitespace().any(|v| v == wanted_type) {
                                     is_wanted = true;
                                 }
@@ -1068,23 +1001,20 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                             nav_depth += 1;
                         }
                     }
-                    b"li" if in_wanted_nav => {
+                    "li" if in_wanted_nav => {
                         stack.push(ListItem {
                             href: None,
                             label: String::new(),
                             children: Vec::new(),
                         });
                     }
-                    b"a" if in_wanted_nav && !stack.is_empty() => {
+                    "a" if in_wanted_nav && !stack.is_empty() => {
                         in_anchor_at_depth = Some(stack.len() - 1);
                         for attr in e.attributes().flatten() {
-                            if local_name(attr.key.as_ref()) == b"href"
+                            if local_name(attr.key.as_ref()) == "href"
                                 && let Some(top) = stack.last_mut()
                             {
-                                top.href = Some(
-                                    String::from_utf8(attr.value.to_vec())
-                                        .map_err(io::Error::other)?,
-                                );
+                                top.href = Some(attr.value.to_string());
                             }
                         }
                     }
@@ -1095,16 +1025,16 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                 if let Some(depth) = in_anchor_at_depth
                     && let Some(item) = stack.get_mut(depth)
                 {
-                    let raw = String::from_utf8_lossy(e.as_ref());
-                    item.label.push_str(&raw);
+                    let raw = e.as_ref();
+                    item.label.push_str(raw);
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if let Some(depth) = in_anchor_at_depth
                     && let Some(item) = stack.get_mut(depth)
                 {
-                    let entity = String::from_utf8_lossy(e.as_ref());
-                    if let Some(resolved) = resolve_entity(&entity) {
+                    let entity = e.as_ref();
+                    if let Some(resolved) = resolve_entity(entity) {
                         item.label.push_str(&resolved);
                     }
                 }
@@ -1113,10 +1043,10 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 match local {
-                    b"a" if in_anchor_at_depth.is_some() => {
+                    "a" if in_anchor_at_depth.is_some() => {
                         in_anchor_at_depth = None;
                     }
-                    b"li" if in_wanted_nav => {
+                    "li" if in_wanted_nav => {
                         if let Some(item) = stack.pop()
                             && let Some(href) = item.href
                         {
@@ -1133,7 +1063,7 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                             }
                         }
                     }
-                    b"nav" if in_wanted_nav => {
+                    "nav" if in_wanted_nav => {
                         nav_depth = nav_depth.saturating_sub(1);
                         if nav_depth == 0 {
                             in_wanted_nav = false;
@@ -1143,7 +1073,7 @@ fn parse_nav_ol(content: &str, wanted_type: &str) -> io::Result<Vec<TocEntry>> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -1172,20 +1102,20 @@ pub fn parse_nav_landmarks(content: &str) -> io::Result<Vec<Landmark>> {
                 let local = local_name(name.as_ref());
 
                 match local {
-                    b"nav" => {
+                    "nav" => {
                         // Check for epub:type="landmarks"
                         for attr in e.attributes().flatten() {
                             let key = attr.key.as_ref();
                             let key_local = local_name(key);
-                            if key_local == b"type" {
-                                let value = String::from_utf8_lossy(&attr.value);
+                            if key_local == "type" {
+                                let value = &*attr.value;
                                 if value.split_ascii_whitespace().any(|v| v == "landmarks") {
                                     in_landmarks_nav = true;
                                 }
                             }
                         }
                     }
-                    b"a" if in_landmarks_nav => {
+                    "a" if in_landmarks_nav => {
                         in_anchor = true;
                         current_label.clear();
 
@@ -1194,17 +1124,11 @@ pub fn parse_nav_landmarks(content: &str) -> io::Result<Vec<Landmark>> {
                             let key_local = local_name(key);
 
                             match key_local {
-                                b"href" => {
-                                    current_href = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "href" => {
+                                    current_href = Some(attr.value.to_string());
                                 }
-                                b"type" => {
-                                    current_epub_type = Some(
-                                        String::from_utf8(attr.value.to_vec())
-                                            .map_err(io::Error::other)?,
-                                    );
+                                "type" => {
+                                    current_epub_type = Some(attr.value.to_string());
                                 }
                                 _ => {}
                             }
@@ -1214,11 +1138,11 @@ pub fn parse_nav_landmarks(content: &str) -> io::Result<Vec<Landmark>> {
                 }
             }
             Ok(Event::Text(e)) if in_anchor => {
-                current_label.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_label.push_str(e.as_ref());
             }
             Ok(Event::GeneralRef(e)) if in_anchor => {
-                let entity = String::from_utf8_lossy(e.as_ref());
-                if let Some(resolved) = resolve_entity(&entity) {
+                let entity = e.as_ref();
+                if let Some(resolved) = resolve_entity(entity) {
                     current_label.push_str(&resolved);
                 }
             }
@@ -1227,10 +1151,10 @@ pub fn parse_nav_landmarks(content: &str) -> io::Result<Vec<Landmark>> {
                 let local = local_name(name.as_ref());
 
                 match local {
-                    b"nav" => {
+                    "nav" => {
                         in_landmarks_nav = false;
                     }
-                    b"a" if in_anchor => {
+                    "a" if in_anchor => {
                         in_anchor = false;
 
                         // A landmark needs both `href` and `epub:type`.
@@ -1251,7 +1175,7 @@ pub fn parse_nav_landmarks(content: &str) -> io::Result<Vec<Landmark>> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -1271,10 +1195,10 @@ pub fn parse_opf_guide(content: &str) -> io::Result<Vec<Landmark>> {
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 let local = local_name(name.as_ref());
-                if local == b"guide" {
+                if local == "guide" {
                     in_guide = true;
                 } else if in_guide
-                    && local == b"reference"
+                    && local == "reference"
                     && let Some(lm) = reference_attrs_to_landmark(&e)
                 {
                     landmarks.push(lm);
@@ -1284,7 +1208,7 @@ pub fn parse_opf_guide(content: &str) -> io::Result<Vec<Landmark>> {
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 if in_guide
-                    && local == b"reference"
+                    && local == "reference"
                     && let Some(lm) = reference_attrs_to_landmark(&e)
                 {
                     landmarks.push(lm);
@@ -1293,12 +1217,12 @@ pub fn parse_opf_guide(content: &str) -> io::Result<Vec<Landmark>> {
             Ok(Event::End(e)) => {
                 let name = e.name();
                 let local = local_name(name.as_ref());
-                if local == b"guide" {
+                if local == "guide" {
                     in_guide = false;
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(io::Error::other(e)),
+            Err(e) => return Err(io::Error::other(crate::util::xml_error_text(&e))),
             _ => {}
         }
     }
@@ -1312,16 +1236,14 @@ fn reference_attrs_to_landmark(e: &quick_xml::events::BytesStart) -> Option<Land
     let mut title = String::new();
     for attr in e.attributes().flatten() {
         match local_name(attr.key.as_ref()) {
-            b"type" => {
-                ref_type = String::from_utf8(attr.value.to_vec()).ok();
+            "type" => {
+                ref_type = Some(attr.value.to_string());
             }
-            b"href" => {
-                href = String::from_utf8(attr.value.to_vec()).ok();
+            "href" => {
+                href = Some(attr.value.to_string());
             }
-            b"title" => {
-                if let Ok(v) = String::from_utf8(attr.value.to_vec()) {
-                    title = v;
-                }
+            "title" => {
+                title = attr.value.to_string();
             }
             _ => {}
         }
@@ -1401,11 +1323,8 @@ pub fn strip_bom(data: &[u8]) -> &[u8] {
 }
 
 /// Extract local name from namespaced XML name (e.g., "dc:title" -> "title").
-fn local_name(name: &[u8]) -> &[u8] {
-    name.iter()
-        .rposition(|&b| b == b':')
-        .map(|i| &name[i + 1..])
-        .unwrap_or(name)
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 /// Resolve XML entity references.
@@ -1460,10 +1379,10 @@ mod tests {
 
     #[test]
     fn test_local_name() {
-        assert_eq!(local_name(b"title"), b"title");
-        assert_eq!(local_name(b"dc:title"), b"title");
-        assert_eq!(local_name(b"opf:meta"), b"meta");
-        assert_eq!(local_name(b""), b"");
+        assert_eq!(local_name("title"), "title");
+        assert_eq!(local_name("dc:title"), "title");
+        assert_eq!(local_name("opf:meta"), "meta");
+        assert_eq!(local_name(""), "");
     }
 
     #[test]
