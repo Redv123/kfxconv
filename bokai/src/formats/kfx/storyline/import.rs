@@ -192,13 +192,17 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
     // The element's own convertible properties (writing-mode resets,
     // per-image sizing, …) — the inline half of its styling, alongside the
     // named `$style` above.
-    let inline_style =
+    let mut inline_style =
         crate::formats::kfx::yj_properties::convert_yj_properties(fields, ctx.symbols).items;
 
     // `render: inline` — an inline-flow replaced element (glyph image).
     let render_inline = get_field(fields, sym!(Render))
         .and_then(|v| v.as_symbol())
         .is_some_and(|s| s == sym!(Inline));
+    // A container in a line is a box: the strut and the content a page centres.
+    if render_inline && kfx_type_id == KfxSymbol::Container as u32 {
+        inline_style.push(("display".to_string(), "inline-block".to_string()));
+    }
 
     // Element-side `$761 layout_hints` / `$790 heading_level` — merged with
     // the named style's hints by the IR builder to settle the role.

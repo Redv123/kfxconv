@@ -1497,6 +1497,32 @@ fn an_id_on_a_tate_chu_yoko_run_anchors_where_the_run_starts() {
     assert_eq!(offset, "からね".chars().count());
 }
 
+/// A `render: inline` container is a box in the line. A tate-chu-yoko run,
+/// `render: inline` text, stays part of the line.
+#[test]
+fn an_inline_container_arrives_as_an_inline_block() {
+    let symbols = shared_symbols();
+    for (kind, inline_block) in [(KfxSymbol::Container, true), (KfxSymbol::Text, false)] {
+        let storyline = IonValue::Struct(vec![(
+            sym!(ContentList),
+            IonValue::List(vec![IonValue::Struct(vec![
+                (sym!(Type), IonValue::Symbol(kind as u64)),
+                (sym!(Render), IonValue::Symbol(KfxSymbol::Inline as u64)),
+            ])]),
+        )]);
+        let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
+        let Some(KfxToken::StartElement(elem)) = stream.iter().next() else {
+            panic!("expected an element");
+        };
+        let display = elem.inline_style.iter().find(|(k, _)| k == "display");
+        assert_eq!(
+            display.map(|(_, v)| v.as_str()),
+            inline_block.then_some("inline-block"),
+            "{kind:?}"
+        );
+    }
+}
+
 /// §7.7 — `list_style` names the marker that decides the tag: the five
 /// that number their items make an `<ol>`, the bullets a `<ul>`.
 #[test]
