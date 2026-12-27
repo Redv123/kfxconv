@@ -1541,6 +1541,24 @@ fn take_box_align_margins(decl: &mut CssDecl) -> Option<&'static str> {
     Some(align)
 }
 
+/// Hold a picture to the page, as `fit_width` asks of the reader, in its own
+/// shape. KFX states both sides of the picture's natural size: the one along
+/// the line keeps it, the other follows. A percentage across the lines has no
+/// length to count from, so that side takes the viewport, less a page margin.
+pub fn fit_to_page(decl: &mut CssDecl, writing_mode: crate::style::WritingMode) {
+    use crate::style::WritingMode;
+    let (along, across, page) = match writing_mode {
+        WritingMode::HorizontalTb => ("width", "height", "95vh"),
+        WritingMode::VerticalRl | WritingMode::VerticalLr => ("height", "width", "95vw"),
+    };
+    if decl.get(along).is_some() {
+        decl.take(across);
+    }
+    decl.set(format!("max-{along}"), "100%");
+    decl.set(format!("max-{across}"), page);
+    decl.set("object-fit", "contain");
+}
+
 /// Partition a block-flow image's merged style into `(wrapper, img)` halves,
 /// `None` when no property triggers a wrapper. A percentage `width` moves
 /// onto the wrapper; a `box_align` beside a `float` is dropped.

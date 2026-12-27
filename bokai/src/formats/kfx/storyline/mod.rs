@@ -28,7 +28,7 @@ use crate::formats::kfx::tokens::{
 };
 use crate::formats::kfx::transforms::ImportContext;
 use crate::formats::kfx::yj_properties::{
-    convert_yj_properties, list_style_numbers_items, partition_image_style,
+    convert_yj_properties, fit_to_page, list_style_numbers_items, partition_image_style,
 };
 use crate::model::{Chapter, Node, NodeId, NoteRole, Role};
 use crate::style::CssDecl;

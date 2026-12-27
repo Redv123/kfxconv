@@ -1523,6 +1523,51 @@ fn an_inline_container_arrives_as_an_inline_block() {
     }
 }
 
+/// `fit_width` holds a picture to the page in its own shape: of the two sides
+/// KFX states, the one along the line stays.
+#[test]
+fn a_picture_fitted_to_the_page_keeps_its_shape() {
+    use crate::style::WritingMode;
+    let symbols = shared_symbols();
+    let em = |value: f64| {
+        IonValue::Struct(vec![
+            (sym!(Value), IonValue::Float(value)),
+            (sym!(Unit), IonValue::Symbol(sym!(Em))),
+        ])
+    };
+    let storyline = IonValue::Struct(vec![(
+        sym!(ContentList),
+        IonValue::List(vec![IonValue::Struct(vec![
+            (sym!(Type), IonValue::Symbol(KfxSymbol::Image as u64)),
+            (sym!(FitWidth), IonValue::Bool(true)),
+            (sym!(Width), em(80.0)),
+            (sym!(Height), em(120.0)),
+        ])]),
+    )]);
+    let stream = tokenize_storyline(&storyline, &symbols, None, None, None);
+    for (writing_mode, css) in [
+        (
+            WritingMode::VerticalRl,
+            "height: 120em; max-height: 100%; max-width: 95vw; object-fit: contain",
+        ),
+        (
+            WritingMode::HorizontalTb,
+            "width: 80em; max-width: 100%; max-height: 95vh; object-fit: contain",
+        ),
+    ] {
+        let styles = Styles {
+            by_name: None,
+            writing_mode,
+        };
+        let chapter = build_ir_from_tokens(&stream, &symbols, styles, |_, _| None);
+        let image = chapter
+            .iter_dfs()
+            .find(|id| chapter.node(*id).unwrap().role == Role::Image)
+            .expect("an image");
+        assert_eq!(chapter.semantics.style(image), Some(css));
+    }
+}
+
 /// §7.7 — `list_style` names the marker that decides the tag: the five
 /// that number their items make an `<ol>`, the bullets a `<ul>`.
 #[test]

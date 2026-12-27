@@ -77,6 +77,9 @@ pub struct ElementStart {
     /// an inline-flow replaced element (glyph image). Populated during
     /// import; inline images never get a block wrapper.
     pub render_inline: bool,
+    /// `fit_width: true`: an image held to the page it stands on. Populated
+    /// during import.
+    pub fit_width: bool,
     /// Whether the KFX content type is `$271 image`.
     pub is_image: bool,
     /// `$761 layout_hints` carried on the content element's own fields
@@ -155,6 +158,7 @@ impl ElementStart {
             container_layout: None,
             inline_style: Vec::new(),
             render_inline: false,
+            fit_width: false,
             is_image: false,
             layout_hints: Vec::new(),
             heading_level: None,

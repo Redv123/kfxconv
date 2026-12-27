@@ -204,6 +204,9 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         inline_style.push(("display".to_string(), "inline-block".to_string()));
     }
 
+    // `fit_width`: a picture held to the page it stands on.
+    let fit_width = get_field(fields, sym!(FitWidth)).and_then(|v| v.as_bool()) == Some(true);
+
     // Element-side `$761 layout_hints` / `$790 heading_level` — merged with
     // the named style's hints by the IR builder to settle the role.
     let (layout_hints, heading_level) =
@@ -235,6 +238,7 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         style_name, // Style name (for import lookup)
         inline_style,
         render_inline,
+        fit_width,
         is_image: kfx_type_id == KfxSymbol::Image as u32,
         layout_hints,
         heading_level,
@@ -713,7 +717,14 @@ where
                     for (k, v) in &elem.inline_style {
                         merged.set(k.clone(), v.clone());
                     }
-                    wrap = partition_image_style(merged);
+                    if elem.fit_width {
+                        fit_to_page(&mut merged, styles.writing_mode);
+                        // Its class would state both sides again.
+                        wrap = partition_image_style(merged.clone())
+                            .or(Some((CssDecl::new(), merged)));
+                    } else {
+                        wrap = partition_image_style(merged);
+                    }
                 }
 
                 // `anchor_node`: the wrapper where one exists, else the node.
