@@ -794,6 +794,64 @@ fn style_events_split_nested_spans_and_count_a_picture_once() {
     }
 }
 
+/// A strut as long as the page and the content beside it, both in the middle
+/// of the line, centre a page: store KFX keep them as inline containers.
+#[test]
+fn a_centred_page_keeps_its_strut_and_content_in_line() {
+    use KfxSymbol as S;
+    let layouts = |body: &str, strut: &str, wm: S| {
+        let css =
+            format!(
+            "i, .c {{ display: inline-block; vertical-align: middle }} .c {{ writing-mode: {} }}
+             i {{ {strut} }}",
+            if wm == S::VerticalRl { "vertical-rl" } else { "horizontal-tb" },
+        );
+        export_html_over(body, &css, wm, wm)
+            .0
+            .iter()
+            .filter(|e| e.kind == S::Container as u64)
+            .map(|e| {
+                assert_eq!(
+                    e.field(S::Render).and_then(|r| r.as_symbol()),
+                    Some(S::Inline as u64)
+                );
+                e.field(S::Layout).and_then(|l| l.as_symbol()).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let page = "<div><i></i><div class='c'><p>text</p></div></div>";
+    let across_vertical = "writing-mode: horizontal-tb; width: 100%";
+    assert_eq!(
+        layouts(page, across_vertical, S::VerticalRl),
+        [S::Vertical as u64, S::Horizontal as u64]
+    );
+    assert_eq!(
+        layouts(
+            page,
+            "writing-mode: vertical-rl; height: 100%",
+            S::HorizontalTb
+        ),
+        [S::Horizontal as u64, S::Vertical as u64]
+    );
+    // Any other inline-block is none of it.
+    for (body, strut) in [
+        (page, "writing-mode: horizontal-tb; width: 50%"),
+        (
+            "<div><i>x</i><div class='c'><p>text</p></div></div>",
+            across_vertical,
+        ),
+        (
+            "<div><i></i><div class='c'><p>a</p></div><p>b</p></div>",
+            across_vertical,
+        ),
+    ] {
+        assert!(
+            layouts(body, strut, S::VerticalRl).is_empty(),
+            "{body} {strut}"
+        );
+    }
+}
+
 /// A ruby's event carries the ruby's own style, or else the one around it.
 #[test]
 fn a_ruby_event_keeps_its_style() {

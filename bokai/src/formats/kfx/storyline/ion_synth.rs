@@ -298,6 +298,9 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                             .container_layout
                             .unwrap_or(ctx.container_layout_symbol() as u64);
                         fields.push((sym!(Layout), IonValue::Symbol(layout)));
+                        if elem.render_inline {
+                            fields.push((sym!(Render), IonValue::Symbol(KfxSymbol::Inline as u64)));
+                        }
                     } else if let Some(kfx_type) = schema().kfx_type_for_role(elem.role) {
                         fields.push((sym!(Type), IonValue::Symbol(kfx_type as u64)));
                     }

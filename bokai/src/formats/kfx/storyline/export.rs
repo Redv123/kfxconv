@@ -21,6 +21,79 @@ pub(super) fn needs_container_wrapper(style: &ComputedStyle) -> bool {
     has_top || has_bottom || has_left || has_right
 }
 
+/// The strut and the content of a block that centres its content on the page:
+/// two inline-blocks set `vertical-align: middle`, the strut empty, as long
+/// as the page across the lines, and written along the other axis. Store KFX
+/// keep the pair as `render: inline` containers. An HTML strut is a `<span>`,
+/// in a block of its own beside the content.
+fn page_centring(chapter: &Chapter, block: NodeId) -> Option<(NodeId, NodeId)> {
+    use crate::style::{Display, VerticalAlign, WritingMode};
+    let style_of = |id: NodeId| chapter.styles.get(chapter.node(id)?.style);
+    let mut children = chapter.children(block);
+    let (first, content) = (children.next()?, children.next()?);
+    if children.next().is_some() {
+        return None;
+    }
+    let mut inside = chapter.children(first);
+    let strut = match (inside.next(), inside.next()) {
+        (None, _) => first,
+        (Some(only), None)
+            if chapter.children(only).next().is_none() && chapter.semantics.id(first).is_none() =>
+        {
+            only
+        }
+        _ => return None,
+    };
+    let empty = |id| {
+        chapter
+            .node(id)
+            .is_some_and(|n| matches!(n.role, Role::Inline | Role::Container) && n.text.is_empty())
+    };
+    let (strut_style, content_style) = (style_of(strut)?, style_of(content)?);
+    let centred = |s: &ComputedStyle| {
+        s.display == Display::InlineBlock && s.vertical_align == VerticalAlign::Middle
+    };
+    let across = |mode| mode == WritingMode::HorizontalTb;
+    let length = if across(content_style.writing_mode) {
+        strut_style.height
+    } else {
+        strut_style.width
+    };
+    let holds_blocks = chapter.children(content).next().is_some()
+        && chapter.children(content).all(|c| {
+            chapter
+                .node(c)
+                .is_some_and(|n| !is_inline_like_role(n.role))
+        });
+    (empty(first)
+        && empty(strut)
+        && centred(strut_style)
+        && centred(content_style)
+        && length == Length::Percent(100.0)
+        && across(strut_style.writing_mode) != across(content_style.writing_mode)
+        && chapter.node(content)?.role == Role::Container
+        && holds_blocks)
+        .then_some((strut, content))
+}
+
+/// Make `elem` a `render: inline` container.
+fn set_in_line(elem: &mut ElementStart, layout: KfxSymbol) {
+    elem.render_inline = true;
+    elem.needs_container_wrapper = true;
+    elem.has_block_children = true;
+    elem.container_layout = Some(layout as u64);
+}
+
+/// The `layout` of a container written along `mode`: its children's
+/// block-progression axis, `horizontal` for vertical text (縦書き).
+fn container_layout(mode: crate::style::WritingMode) -> KfxSymbol {
+    use crate::style::WritingMode;
+    match mode {
+        WritingMode::VerticalRl | WritingMode::VerticalLr => KfxSymbol::Horizontal,
+        WritingMode::HorizontalTb => KfxSymbol::Vertical,
+    }
+}
+
 /// Whether text carrying `style` sets vertically, the axis tate-chu-yoko
 /// combines in.
 fn sets_vertically(chapter: &Chapter, style: crate::style::StyleId, ctx: &ExportContext) -> bool {
@@ -335,21 +408,24 @@ fn walk_node_for_export(
             .is_some_and(|n| !is_inline_like_role(n.role))
     });
 
-    // A `type: container`'s `layout` is its children's block-progression axis,
-    // keyed to the box's own resolved writing mode: `horizontal` for vertical
-    // text (縦書き), `vertical` for horizontal-tb.
-    if elem.needs_container_wrapper || node.role == Role::TableCell {
-        use crate::style::WritingMode;
-        let wm = chapter
+    // A `type: container` states a `layout`, keyed to the box's own resolved
+    // writing mode.
+    let layout = container_layout(
+        chapter
             .styles
             .get(node.style)
             .map(|s| ctx.rendered_writing_mode(s.writing_mode))
-            .unwrap_or_else(|| ctx.ir_document_writing_mode());
-        let layout = match wm {
-            WritingMode::VerticalRl | WritingMode::VerticalLr => KfxSymbol::Horizontal,
-            WritingMode::HorizontalTb => KfxSymbol::Vertical,
-        };
+            .unwrap_or_else(|| ctx.ir_document_writing_mode()),
+    );
+    if elem.needs_container_wrapper || node.role == Role::TableCell {
         elem.container_layout = Some(layout as u64);
+    }
+    if node
+        .parent
+        .and_then(|p| page_centring(chapter, p))
+        .is_some_and(|(_, content)| content == node_id)
+    {
+        set_in_line(&mut elem, layout);
     }
 
     // Attribute export through the schema
@@ -526,9 +602,34 @@ fn walk_node_for_export(
             }
         }
 
+        let mut children = chapter.children(node_id);
+        if let Some((strut, _)) = page_centring(chapter, node_id) {
+            children.next();
+            let mut elem = ElementStart::new(Role::Container);
+            elem.node_id = Some(strut);
+            elem.source_element = chapter.semantics.source_element(strut);
+            elem.style_symbol = block_style::style_block(
+                chapter,
+                strut,
+                false,
+                node.style,
+                Default::default(),
+                ctx,
+            )
+            .symbol;
+            let mode = chapter
+                .node(strut)
+                .and_then(|n| chapter.styles.get(n.style))
+                .map(|s| ctx.rendered_writing_mode(s.writing_mode))
+                .unwrap_or_default();
+            set_in_line(&mut elem, container_layout(mode));
+            stream.push(KfxToken::start_element(elem));
+            stream.push(KfxToken::EndElement);
+        }
+
         // Walk children, the column group excepted: its table's `column_format`
         // consumes it.
-        for child in chapter.children(node_id) {
+        for child in children {
             if chapter
                 .node(child)
                 .is_some_and(|n| n.role == Role::ColumnGroup)
