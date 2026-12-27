@@ -987,6 +987,13 @@ pub(super) fn flatten_inline_content(
     // `effective_state`: this node's merge of `state`, tracking both
     // `element_id` and `node_id` (for `GlobalNodeId` lookup).
     let has_id = chapter.semantics.id(node_id).is_some();
+    // A ruby with no class of its own keeps the style of the inline around it,
+    // whose background and borders it does not inherit.
+    let styles_run = match node.role {
+        Role::Inline | Role::Link => true,
+        Role::Ruby => state.style.is_none() || chapter.semantics.class(node_id).is_some(),
+        _ => false,
+    };
     let effective_state = InlineState {
         // Links: propagate down (newest wins if nested)
         link_to: chapter
@@ -1001,13 +1008,13 @@ pub(super) fn flatten_inline_content(
         },
         drop_cap: state.drop_cap || is_drop_cap_span(chapter, node_id),
         // Styles: innermost wins (child overrides parent).
-        style: if node.role == Role::Inline || node.role == Role::Link {
+        style: if styles_run {
             Some(node.style)
         } else {
             state.style
         },
         // `class_hint` follows `style`: the innermost inline's class.
-        class_hint: if node.role == Role::Inline || node.role == Role::Link {
+        class_hint: if styles_run {
             chapter.semantics.class(node_id).map(|s| s.to_string())
         } else {
             state.class_hint.clone()

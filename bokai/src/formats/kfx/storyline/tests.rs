@@ -794,6 +794,30 @@ fn style_events_split_nested_spans_and_count_a_picture_once() {
     }
 }
 
+/// A ruby's event carries the ruby's own style, or else the one around it.
+#[test]
+fn a_ruby_event_keeps_its_style() {
+    for body in [
+        "<p>a<ruby class='g'>遥<rt>はる</rt></ruby>b</p>",
+        "<p>a<span class='g'>x<ruby>遥<rt>はる</rt></ruby></span>b</p>",
+    ] {
+        let (out, ctx) = export_html_with(body, ".g { color: red }", KfxSymbol::HorizontalTb);
+        let events = out[0]
+            .field(KfxSymbol::StyleEvents)
+            .and_then(|e| e.as_list())
+            .unwrap();
+        let ruby = events
+            .iter()
+            .find(|e| struct_field(e, KfxSymbol::RubyName).is_some())
+            .unwrap();
+        let style = struct_field(ruby, KfxSymbol::Style)
+            .and_then(|s| s.as_symbol())
+            .and_then(|s| ctx.style_registry.style_by_symbol(s))
+            .unwrap();
+        assert!(style.get(KfxSymbol::TextColor).is_some(), "{body}");
+    }
+}
+
 #[test]
 fn test_empty_chapter_emits_empty_content_list() {
     let chapter = Chapter::new();
