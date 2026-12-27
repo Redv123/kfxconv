@@ -1,6 +1,6 @@
 # Cross-compilation to the Kindle. Host (macOS) builds read nothing here.
 #
-#   cargo build --release --target armv7-unknown-linux-musleabihf -p sidle-native
+#   ./build-bokai.sh armhf
 #
 # `link-self-contained=yes` links with rustc's bundled `rust-lld`, which the
 # active toolchain ships outside `PATH`:

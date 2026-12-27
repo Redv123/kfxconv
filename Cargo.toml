@@ -3,26 +3,12 @@ resolver = "3"
 members = [
     "bokai",
     "jxr",
-    "sidle/cli",
-    "sidle/core",
-    "sidle/native",
-    "sidle/render",
-    "sidle/server",
-    "sidle/desktop",
 ]
-# A bare `cargo build` or `cargo test` at the root covers bokai alone; the rest
-# take `-p <crate>` or `--workspace`.
+# A bare `cargo build` or `cargo test` at the root covers bokai alone; jxr takes
+# `-p jxr` or `--workspace`.
 default-members = ["bokai"]
 # jxr/fuzz is its own nightly-only cargo-fuzz workspace.
 exclude = ["jxr/fuzz"]
-
-# The sidle-* crates take this value through `version.workspace = true`.
-# bokai carries its own.
-[workspace.package]
-version = "0.1.16"
-# bokai sets its own GPL-3.0-or-later and takes nothing from here. GPLv3 §13
-# permits the combined work.
-license = "AGPL-3.0-or-later"
 
 [profile.dev]
 incremental = true

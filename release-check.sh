@@ -1,48 +1,37 @@
 #!/bin/sh
 
-# Which products a release covers, and whether a tag's claim holds.
-#   ./release-check.sh [<tag>]   sidle-vX.Y.Z | bokai-vX.Y.Z | the two joined
-#   by '+'; a bare vX.Y.Z is sidle. $GITHUB_OUTPUT, when set, takes the scope.
+# Whether bokai needs a release, and whether a tag's claim holds.
+#   ./release-check.sh [bokai-vX.Y.Z]   $GITHUB_OUTPUT, when set, takes the scope.
 set -eu
 
 cd "$(dirname "$0")"
 
-# device/extensions/bokai is bokai's, and SIDLE_PATHS excludes it. Cargo.lock,
-# rust-toolchain.toml and .github belong to neither.
-SIDLE_PATHS="sidle device build.sh :(exclude)device/extensions/bokai"
 BOKAI_PATHS="bokai jxr build-bokai.sh device/extensions/bokai"
 
-SIDLE_VERSION="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0}
-                      f && /^version *=/{gsub(/[" ]/,""); sub(/^version=/,""); print; exit}' Cargo.toml)"
 BOKAI_VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' bokai/Cargo.toml | head -1)"
-[ -n "$SIDLE_VERSION" ] || { echo "error: no version in Cargo.toml [workspace.package]" >&2; exit 1; }
 [ -n "$BOKAI_VERSION" ] || { echo "error: no version in bokai/Cargo.toml [package]" >&2; exit 1; }
 
 version_of() {
     case "$1" in
-    sidle) echo "$SIDLE_VERSION" ;;
     bokai) echo "$BOKAI_VERSION" ;;
     esac
 }
 
 paths_of() {
     case "$1" in
-    sidle) echo "$SIDLE_PATHS" ;;
     bokai) echo "$BOKAI_PATHS" ;;
     esac
 }
 
 manifest_of() {
     case "$1" in
-    sidle) echo "Cargo.toml [workspace.package]" ;;
     bokai) echo "bokai/Cargo.toml [package]" ;;
     esac
 }
 
-# build.sh and build-bokai.sh stamp config.xml from the manifest at build time.
+# build-bokai.sh stamps config.xml from the manifest at build time.
 config_drift() {
     case "$1" in
-    sidle) file="device/extensions/sidle/config.xml" ;;
     bokai) file="device/extensions/bokai/config.xml" ;;
     esac
     [ -f "$file" ] || return 0
@@ -58,8 +47,6 @@ tag_claims() {
     printf '%s\n' "$1" | tr '+' '\n' | while IFS= read -r part; do
         case "$part" in
         bokai-v[0-9]*) echo "bokai ${part#bokai-v}" ;;
-        sidle-v[0-9]*) echo "sidle ${part#sidle-v}" ;;
-        v[0-9]*) echo "sidle ${part#v}" ;;
         *) echo "unknown $part" ;;
         esac
     done
@@ -148,19 +135,15 @@ row() {
 TAG="${1:-}"
 
 printf '%-6s %-8s %-16s %s\n' product version "last tag" "changed since"
-row sidle
 row bokai
-config_drift sidle
 config_drift bokai
 echo
 
 if [ -z "$TAG" ]; then
-    verdict sidle
     verdict bokai
     if [ -n "${GITHUB_OUTPUT:-}" ]; then
         {
             echo "products="
-            echo "sidle_version=$SIDLE_VERSION"
             echo "bokai_version=$BOKAI_VERSION"
             echo "bokai_build=true"
             echo "bokai_check=true"
@@ -181,7 +164,7 @@ for claim in $CLAIMS; do
     claimed="${claim#* }"
     if [ "$product" = unknown ]; then
         echo "error: '$claimed' in tag '$TAG' names no product." >&2
-        echo "       expected sidle-vX.Y.Z, bokai-vX.Y.Z, or the two joined by '+'." >&2
+        echo "       expected bokai-vX.Y.Z." >&2
         FAILED=1
         continue
     fi
@@ -191,43 +174,18 @@ for claim in $CLAIMS; do
         FAILED=1
         continue
     fi
-    PRODUCTS="$PRODUCTS $product"
+    PRODUCTS="$product"
     echo "$TAG releases $product $claimed"
 done
 IFS="$OLD_IFS"
 [ "$FAILED" = 0 ] || exit 1
 
-# verdict reports the product $TAG leaves out.
-case " $PRODUCTS " in
-*" sidle "*) ;;
-*) verdict sidle ;;
-esac
-case " $PRODUCTS " in
-*" bokai "*) ;;
-*) verdict bokai ;;
-esac
-
-PRODUCTS="${PRODUCTS# }"
-case " $PRODUCTS " in
-*" bokai "*) BOKAI_BUILD=true ;;
-*) BOKAI_BUILD=false ;;
-esac
-# BOKAI_CHECK covers a sidle-only release whose tree holds a changed bokai.
-BOKAI_CHECK="$BOKAI_BUILD"
-if [ "$BOKAI_CHECK" = false ]; then
-    last="$(last_tag bokai)"
-    if [ -n "$last" ] && [ "$(changed_files "${last#* }" bokai)" != 0 ]; then
-        BOKAI_CHECK=true
-    fi
-fi
-
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
     {
         echo "products=$PRODUCTS"
-        echo "sidle_version=$SIDLE_VERSION"
         echo "bokai_version=$BOKAI_VERSION"
-        echo "bokai_build=$BOKAI_BUILD"
-        echo "bokai_check=$BOKAI_CHECK"
+        echo "bokai_build=true"
+        echo "bokai_check=true"
         echo "asset=bokai-v$BOKAI_VERSION-kindle"
     } >>"$GITHUB_OUTPUT"
 fi

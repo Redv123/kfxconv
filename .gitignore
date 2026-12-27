@@ -6,24 +6,14 @@ books/
 bench
 scripts/
 /target
-sidle/desktop/gen/
 convert/
 font/
 
 artifacts/
 
-# Per-install secret + binary. `device/server.conf.example` is the template;
-# real values fill in `etc/server.conf` at install time and stay out of git.
-device/extensions/sidle/etc/server.conf
-device/extensions/sidle/bin/sidle
-device/extensions/sidle/bin/sidle.build-ts
+# build-bokai.sh output.
 device/extensions/bokai/bin/bokai
 device/extensions/bokai/bin/bokai-armsf
-
-# build.sh staging: the sidle-server sidecar and on-device resources copied here
-# for `cargo tauri build` to fold into the bundle. Regenerated each build; never committed.
-sidle/desktop/binaries/
-sidle/desktop/resources/
 
 # Per-machine vendored 3rd-party binaries (not source). Previously the
 # bblanchon libpdfium cache; the PDF engine is now macOS PDFKit (no bundled
@@ -34,8 +24,7 @@ vendor/
 dist/
 
 # Kindle dictionaries whose headwords guide Japanese segmentation (see
-# sidle/core/src/library/convert.rs `sync_lookup_dictionary`). The user's own
-# purchased files: never committed.
+# bokai/src/text/ja_segment.rs). The user's own purchased files: never committed.
 /dictionaries/*.azw
 /dictionaries/*.azw3
 /dictionaries/*.mobi
