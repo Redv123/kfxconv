@@ -432,7 +432,10 @@ impl Tables {
             .map(|m| {
                 m.iter()
                     .filter(|(k, _)| *k != "style_name")
-                    .map(|(k, v)| (k.clone(), fmt(v)))
+                    .map(|(k, v)| match k.as_str() {
+                        "language" => (k.clone(), fmt(v).to_ascii_lowercase()),
+                        _ => (k.clone(), fmt(v)),
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -459,9 +462,6 @@ impl Tables {
                     props.entry(format!("{all}_{side}")).or_insert(v.clone());
                 }
             }
-        }
-        if let Some(l) = props.get_mut("language") {
-            l.make_ascii_lowercase();
         }
         props
     }
