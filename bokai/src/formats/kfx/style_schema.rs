@@ -2827,18 +2827,12 @@ fn parse_css_length_to_ir(s: &str) -> Option<ir_style::Length> {
     })
 }
 
-/// Import KFX style properties into an IR `ComputedStyle` starting at
-/// `doc_writing_mode`; a style's own `writing_mode` overrides it.
+/// Apply KFX style properties over `style`, what the element inherits.
 pub fn import_kfx_style(
     schema: &StyleSchema,
     props: &[(u64, IonValue)],
-    doc_writing_mode: ir_style::WritingMode,
+    mut style: ir_style::ComputedStyle,
 ) -> ir_style::ComputedStyle {
-    let mut style = ir_style::ComputedStyle {
-        writing_mode: doc_writing_mode,
-        ..ir_style::ComputedStyle::default()
-    };
-
     // `border_style` / `border_weight` / `border_color` state all four sides.
     let expanded: Vec<(u64, IonValue)> = props
         .iter()
@@ -2905,6 +2899,13 @@ mod tests {
 
     const WM: ir_style::WritingMode = ir_style::WritingMode::HorizontalTb;
 
+    fn on_axis(writing_mode: ir_style::WritingMode) -> ComputedStyle {
+        ComputedStyle {
+            writing_mode,
+            ..ComputedStyle::default()
+        }
+    }
+
     /// `{ value, unit }`.
     fn dim(value: IonValue, unit: KfxSymbol) -> IonValue {
         IonValue::Struct(vec![
@@ -2951,7 +2952,7 @@ mod tests {
                 let kfx = rule.transform.apply(&raw).expect(css).to_ion();
                 assert_eq!(rule.transform.inverse(&kfx).as_deref(), Some(css), "{key}");
                 let props = [(rule.kfx_symbol as u64, kfx)];
-                let back = import_kfx_style(StyleSchema::standard(), &props, WM);
+                let back = import_kfx_style(StyleSchema::standard(), &props, on_axis(WM));
                 assert_eq!(
                     extract_ir_field(&back, field, WM).as_deref(),
                     Some(css),
@@ -3105,7 +3106,7 @@ mod tests {
                 dim(IonValue::Float(0.45), KfxSymbol::Pt),
             ),
         ];
-        let s = import_kfx_style(StyleSchema::standard(), &props, WM);
+        let s = import_kfx_style(StyleSchema::standard(), &props, on_axis(WM));
         assert_eq!(s.border_style_top, ir_style::BorderStyle::Solid);
         assert_eq!(s.border_style_left, ir_style::BorderStyle::Solid);
         assert_eq!(s.border_width_bottom, Length::Px(1.0));
@@ -3126,7 +3127,7 @@ mod tests {
             ),
         ] {
             let props = vec![(field as u64, IonValue::Symbol(value as u64))];
-            let style = import_kfx_style(StyleSchema::standard(), &props, VerticalRl);
+            let style = import_kfx_style(StyleSchema::standard(), &props, on_axis(VerticalRl));
             assert_eq!(style.writing_mode, axis);
         }
     }

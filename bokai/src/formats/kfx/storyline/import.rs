@@ -1,6 +1,7 @@
 //! Import: KFX storyline Ion → `TokenStream` → IR.
 
 use super::*;
+use crate::style::{ComputedStyle, StyleId};
 
 /// Context for tokenization including anchor resolution.
 struct TokenizeContext<'a> {
@@ -554,24 +555,12 @@ fn clamp_events_to_run(events: &[SpanStart], start: usize, end: usize) -> Vec<Sp
 }
 
 /// A `span.role` node carrying `span`'s style and semantics.
-fn span_node(
-    chapter: &mut Chapter,
-    span: &SpanStart,
-    symbols: &SymbolTable,
-    styles: Styles<'_>,
-) -> NodeId {
+fn span_node(chapter: &mut Chapter, span: &SpanStart, symbols: &SymbolTable) -> NodeId {
     let node = chapter.alloc_node(Node::new(span.role));
     if let Some(style_sym) = span.style_symbol
         && let Some(style_name) = symbols.resolve_opt(style_sym)
     {
         chapter.semantics.set_class(node, style_name);
-        if let Some(kfx_props) = styles.get(style_name) {
-            let ir_style = kfx_style_to_ir(kfx_props, symbols, styles.writing_mode);
-            let style_id = chapter.styles.intern(ir_style);
-            if let Some(n) = chapter.node_mut(node) {
-                n.style = style_id;
-            }
-        }
     }
     apply_semantics_to_node(chapter, node, &span.semantics);
     node
@@ -585,7 +574,6 @@ fn wrap_in_spans(
     parent: NodeId,
     events: &[SpanStart],
     symbols: &SymbolTable,
-    styles: Styles<'_>,
 ) -> NodeId {
     let mut ordered: Vec<&SpanStart> = events.iter().filter(|e| e.role != Role::Ruby).collect();
     ordered.sort_by_key(|e| e.role != Role::Link);
@@ -598,7 +586,7 @@ fn wrap_in_spans(
             }
             linked = true;
         }
-        let node = span_node(chapter, event, symbols, styles);
+        let node = span_node(chapter, event, symbols);
         chapter.append_child(host, node);
         host = node;
     }
@@ -663,7 +651,7 @@ where
                     .last()
                     .map(|(n, _, _)| *n)
                     .unwrap_or_else(|| chapter.root());
-                let host = wrap_in_spans(&mut chapter, parent, &covering, symbols, styles);
+                let host = wrap_in_spans(&mut chapter, parent, &covering, symbols);
 
                 // Create the node: `Role::Image` for `elem.is_image`, whatever
                 // role override (`link_to`, a figure hint) the element carries.
@@ -746,17 +734,10 @@ where
                     anchor_node = wrapper;
                 } else {
                     chapter.append_child(attach_parent, node_id);
-                    // Apply the style `styles` holds, `style_name` becoming the
-                    // node's class.
+                    // `style_name` becomes the node's class, which
+                    // `resolve_styles` reads.
                     if let Some(style_name) = &elem.style_name {
                         chapter.semantics.set_class(node_id, style_name);
-                        if let Some(kfx_props) = styles.get(style_name) {
-                            let ir_style = kfx_style_to_ir(kfx_props, symbols, styles.writing_mode);
-                            let style_id = chapter.styles.intern(ir_style);
-                            if let Some(node) = chapter.node_mut(node_id) {
-                                node.style = style_id;
-                            }
-                        }
                     }
                     if !elem.inline_style.is_empty() {
                         let mut decl = CssDecl::new();
@@ -836,7 +817,6 @@ where
                             &text,
                             &elem.style_events,
                             symbols,
-                            styles,
                         );
                     }
                 }
@@ -901,7 +881,7 @@ where
                 };
                 match run_events {
                     Some(events) if !events.is_empty() => {
-                        build_text_with_spans(&mut chapter, parent, text, &events, symbols, styles);
+                        build_text_with_spans(&mut chapter, parent, text, &events, symbols);
                     }
                     _ => {
                         let range = chapter.append_text(text);
@@ -926,6 +906,7 @@ where
         stamp_offset_anchors(&mut chapter, &eid_nodes, table, &interleave_roots);
     }
 
+    resolve_styles(&mut chapter, symbols, styles);
     chapter
 }
 
@@ -1085,13 +1066,6 @@ pub fn apply_section_template(
 
     if let Some(style_name) = template_style {
         chapter.semantics.set_class(wrapper, style_name);
-        if let Some(kfx_props) = styles.get(style_name) {
-            let ir_style = kfx_style_to_ir(kfx_props, symbols, styles.writing_mode);
-            let style_id = chapter.styles.intern(ir_style);
-            if let Some(node) = chapter.node_mut(wrapper) {
-                node.style = style_id;
-            }
-        }
     }
     if !template_inline.is_empty() {
         let mut decl = CssDecl::new();
@@ -1116,6 +1090,8 @@ pub fn apply_section_template(
         r.first_child = None;
     }
     chapter.append_child(root, wrapper);
+    // The storyline now inherits from the template too.
+    resolve_styles(chapter, symbols, styles);
 
     // `template_eid`: the template container's own `$155 id`, leading the
     // chapter's element order.
@@ -1504,18 +1480,87 @@ pub(super) fn apply_semantics_to_node(
     }
 }
 
-/// Convert KFX style properties to an IR `ComputedStyle` through the schema's KFX
-/// symbol mappings and inverse transforms; a style declaring no writing mode takes
-/// `writing_mode`, the axis `document_data` states.
+/// Style every element from its class over what it inherits, as KFX lays it
+/// out: a property its style leaves out is its container's, down from the axis
+/// `document_data` states.
+fn resolve_styles(chapter: &mut Chapter, symbols: &SymbolTable, styles: Styles<'_>) {
+    let page = chapter.styles.intern(ComputedStyle {
+        writing_mode: styles.writing_mode,
+        ..ComputedStyle::default()
+    });
+    let mut resolved: HashMap<(StyleId, Option<String>), StyleId> = HashMap::new();
+    let mut stack: Vec<(NodeId, StyleId)> = chapter
+        .children(chapter.root())
+        .map(|c| (c, page))
+        .collect();
+    while let Some((id, parent)) = stack.pop() {
+        // A text leaf is drawn in its element's style.
+        if chapter.node(id).is_none_or(|n| n.role == Role::Text) {
+            continue;
+        }
+        let class = chapter.semantics.class(id).map(str::to_string);
+        // A page container without a style stays unstyled: it is no box.
+        if class.is_none() && parent == page {
+            stack.extend(chapter.children(id).map(|c| (c, page)));
+            continue;
+        }
+        let key = (parent, class);
+        let style = match resolved.get(&key) {
+            Some(style) => *style,
+            None => {
+                let from = chapter.styles.get(parent).cloned().unwrap_or_default();
+                let props = key.1.as_deref().and_then(|name| styles.get(name));
+                let style = kfx_style_to_ir(props.map_or(&[], Vec::as_slice), symbols, &from);
+                let style = chapter.styles.intern(style);
+                resolved.insert(key, style);
+                style
+            }
+        };
+        if let Some(node) = chapter.node_mut(id) {
+            node.style = style;
+        }
+        stack.extend(chapter.children(id).map(|c| (c, style)));
+    }
+}
+
+/// Convert KFX style properties to an IR `ComputedStyle` inside `parent`,
+/// through the schema's KFX symbol mappings and inverse transforms.
 fn kfx_style_to_ir(
     props: &[(u64, IonValue)],
     symbols: &SymbolTable,
-    writing_mode: crate::style::WritingMode,
-) -> crate::style::ComputedStyle {
+    parent: &ComputedStyle,
+) -> ComputedStyle {
+    use super::collapse::{font_size_abs_em, line_height_em};
     use crate::formats::kfx::style_schema::{StyleSchema, import_kfx_style};
+    use crate::style::Length;
 
     let schema = StyleSchema::standard();
-    let mut style = import_kfx_style(schema, props, writing_mode);
+    let mut style = import_kfx_style(schema, props, crate::style::inherit_from_parent(parent));
+    let states = |symbol: u64| get_field(props, symbol).is_some();
+    if states(sym!(FontSize)) && matches!(style.font_size, Length::Em(_) | Length::Percent(_)) {
+        style.font_size = Length::Em(font_size_abs_em(&style) * font_size_abs_em(parent));
+    }
+    // The schema reads 1lh as CSS `normal`; a box counts the element's own.
+    let own_lh = line_height_em(style.line_height) / line_height_em(Length::Auto);
+    for (symbol, length) in [
+        (sym!(MarginTop), &mut style.margin_top),
+        (sym!(MarginRight), &mut style.margin_right),
+        (sym!(MarginBottom), &mut style.margin_bottom),
+        (sym!(MarginLeft), &mut style.margin_left),
+        (sym!(PaddingTop), &mut style.padding_top),
+        (sym!(PaddingRight), &mut style.padding_right),
+        (sym!(PaddingBottom), &mut style.padding_bottom),
+        (sym!(PaddingLeft), &mut style.padding_left),
+    ] {
+        let in_lh = get_field(props, symbol)
+            .and_then(|v| v.as_struct())
+            .and_then(|fields| get_field(fields, sym!(Unit)))
+            .and_then(|unit| unit.as_symbol())
+            == Some(sym!(Lh));
+        if let (true, Length::Em(em)) = (in_lh, &mut *length) {
+            *em *= own_lh;
+        }
+    }
     // `background_image` names an `external_resource` by symbol, which the
     // schema's value transforms leave alone; `style` keeps that name.
     if let Some(name) = get_field(props, sym!(BackgroundImage))
@@ -1528,14 +1573,13 @@ fn kfx_style_to_ir(
 }
 
 /// Build text nodes with inline spans applied. `symbols` resolves a style
-/// symbol id to its name and `styles` maps that name to KFX properties.
+/// symbol id to its name.
 fn build_text_with_spans(
     chapter: &mut Chapter,
     parent: NodeId,
     text: &str,
     spans: &[SpanStart],
     symbols: &SymbolTable,
-    styles: Styles<'_>,
 ) {
     // `spans` may overlap: links partition the text and never nest, and a mark
     // survives inside one link's range or gap and drops across both.
@@ -1624,9 +1668,8 @@ fn build_text_with_spans(
             .then_with(|| (b.role == Role::Link).cmp(&(a.role == Role::Link)))
     });
 
-    let create_span_node = |chapter: &mut Chapter, span: &SpanStart| -> NodeId {
-        span_node(chapter, span, symbols, styles)
-    };
+    let create_span_node =
+        |chapter: &mut Chapter, span: &SpanStart| -> NodeId { span_node(chapter, span, symbols) };
 
     // `span_stack`: (node_id, char_end_offset, ruby annotation) per active
     // span, a `Role::Ruby` span's annotation becoming an `<rt>` when it closes.

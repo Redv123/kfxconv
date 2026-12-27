@@ -2137,3 +2137,62 @@ fn a_list_without_markers_is_plain_blocks() {
     assert_eq!(out[0].dim(S::PaddingLeft), None);
     assert_eq!(bare("")[0].dim(S::PaddingLeft), Some((4.688, S::Percent)));
 }
+
+/// A property a KFX style leaves out is its container's, and a box in `lh`
+/// counts the element's own line height.
+#[test]
+fn an_element_takes_what_its_style_leaves_out_from_its_container() {
+    use crate::style::{ComputedStyle, Length, TextAlign, WritingMode};
+    let dim = |value: f64, unit: u64| {
+        IonValue::Struct(vec![
+            (sym!(Value), IonValue::Float(value)),
+            (sym!(Unit), IonValue::Symbol(unit)),
+        ])
+    };
+    let by_name = HashMap::from([
+        (
+            "outer".to_string(),
+            vec![
+                (sym!(TextAlignment), IonValue::Symbol(sym!(Justify))),
+                (sym!(FontSize), dim(0.8, sym!(Rem))),
+                (sym!(LineHeight), dim(1.25, sym!(Lh))),
+                (sym!(MarginRight), dim(2.0, sym!(Lh))),
+            ],
+        ),
+        (
+            "inner".to_string(),
+            vec![(sym!(FontSize), dim(0.5, sym!(Em)))],
+        ),
+    ]);
+    let mut stream = TokenStream::new();
+    for name in [None, Some("outer"), Some("inner")] {
+        stream.push(KfxToken::start_element(ElementStart {
+            style_name: name.map(str::to_string),
+            ..ElementStart::new(Role::Container)
+        }));
+    }
+    for _ in 0..3 {
+        stream.end_element();
+    }
+    let styles = Styles {
+        by_name: Some(&by_name),
+        writing_mode: WritingMode::VerticalRl,
+    };
+    let chapter = build_ir_from_tokens(&stream, &shared_symbols(), styles, |_, _| None);
+
+    let nodes: Vec<_> = chapter.iter_dfs().skip(1).collect();
+    let style = |i: usize| {
+        let id = chapter.node(nodes[i]).unwrap().style;
+        chapter.styles.get(id).unwrap().clone()
+    };
+    // A container without a style, on the page, is no box.
+    assert_eq!(style(0), ComputedStyle::default());
+    assert_eq!(style(1).margin_right, Length::Em(3.0));
+    let inner = style(2);
+    assert_eq!(
+        (inner.text_align, inner.font_size, inner.line_height),
+        (TextAlign::Justify, Length::Em(0.4), Length::Em(1.5)),
+    );
+    assert_eq!(inner.margin_right, ComputedStyle::default().margin_right);
+    assert_eq!(inner.writing_mode, WritingMode::VerticalRl);
+}
