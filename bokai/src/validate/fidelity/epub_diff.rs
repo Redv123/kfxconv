@@ -168,7 +168,10 @@ fn read_tree(bytes: &[u8], label: &str) -> Result<BTreeMap<String, Vec<u8>>, Str
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("{label}: zip entry {i}: {e}"))?
+            .into_owned();
         let mut data = Vec::with_capacity(entry.size() as usize);
         entry
             .read_to_end(&mut data)

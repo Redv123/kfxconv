@@ -52,14 +52,14 @@ fn cascade_bucket(rule: &MatchedRule) -> u8 {
 fn parent_name(elem: ElementRef<'_>) -> Option<String> {
     let parent = elem.dom.get(elem.id)?.parent;
     let name = elem.dom.element_name(parent)?;
-    Some(name.as_ref().to_ascii_lowercase())
+    Some(str::to_ascii_lowercase(name))
 }
 
 /// An attribute of the `<table>` a cell belongs to.
 fn table_attr<'a>(cell: ElementRef<'a>, attr: &str) -> Option<&'a str> {
     let mut id = cell.dom.get(cell.id)?.parent;
     while let Some(name) = cell.dom.element_name(id) {
-        if name.as_ref().eq_ignore_ascii_case("table") {
+        if str::eq_ignore_ascii_case(name, "table") {
             return cell.dom.get_attr(id, attr);
         }
         id = cell.dom.get(id)?.parent;
@@ -386,7 +386,7 @@ impl RuleBuckets {
         out.extend_from_slice(&self.universal);
         // `by_local` keys are lowercase.
         if let Some(name) = elem.dom.element_name(elem.id) {
-            let name = name.as_ref();
+            let name = &**name;
             let bucket = if name.bytes().any(|b| b.is_ascii_uppercase()) {
                 self.by_local.get(name.to_ascii_lowercase().as_str())
             } else {

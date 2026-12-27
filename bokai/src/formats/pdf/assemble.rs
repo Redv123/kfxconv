@@ -130,7 +130,8 @@ pub fn svgs_to_pdf(svgs: &[String]) -> io::Result<Vec<u8>> {
 /// Returns `(rgb_bytes, width_px, height_px, svg_w, svg_h)` — the last two are
 /// the SVG's intrinsic size, for the PDF page's aspect ratio.
 fn rasterize(svg: &str, opt: &usvg::Options) -> io::Result<(Vec<u8>, u32, u32, f32, f32)> {
-    let tree = usvg::Tree::from_str(svg, opt).map_err(|e| invalid(format!("parse svg: {e}")))?;
+    let tree = usvg::Tree::from_str(svg, opt, &usvg::Resolvers::default())
+        .map_err(|e| invalid(format!("parse svg: {e}")))?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
     let long = sw.max(sh).max(1.0);

@@ -20,6 +20,7 @@ fn opf_text(epub: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(Cursor::new(epub)).expect("read epub zip");
     let name = zip
         .file_names()
+        .map(|n| n.unwrap())
         .find(|n| n.ends_with(".opf"))
         .expect("opf present")
         .to_string();
@@ -49,7 +50,7 @@ fn has_entry(epub: &[u8], suffix: &str) -> bool {
     zip::ZipArchive::new(Cursor::new(epub))
         .expect("read epub zip")
         .file_names()
-        .any(|n| n.ends_with(suffix))
+        .any(|n| n.unwrap().ends_with(suffix))
 }
 
 #[test]

@@ -205,7 +205,8 @@ fn test_normalized_export_contains_css_and_source_named_chapters() {
                 .by_index(i)
                 .expect("Failed to read ZIP entry")
                 .name()
-                .to_string(),
+                .unwrap()
+                .into_owned(),
         );
     }
 

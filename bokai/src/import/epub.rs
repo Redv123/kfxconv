@@ -248,7 +248,7 @@ impl EpubImporter {
             if file.is_dir() {
                 continue;
             }
-            let name = file.name().to_string();
+            let name = file.name()?.into_owned();
 
             zip_index.insert(
                 name.clone(),

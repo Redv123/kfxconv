@@ -2973,7 +2973,10 @@ fn aozora_dispatch(
         if !entry.is_file() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("zip entry: {e}"))?
+            .into_owned();
         let lower = name.to_ascii_lowercase();
         let mut buf = Vec::with_capacity(entry.size() as usize);
         entry

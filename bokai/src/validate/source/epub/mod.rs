@@ -9122,7 +9122,8 @@ mod tests {
             );
             let pkg = opf::parse(&opf).unwrap();
             let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
-            let zip_paths: HashSet<String> = zip.file_names().map(str::to_string).collect();
+            let zip_paths: HashSet<String> =
+                zip.file_names().map(|n| n.unwrap().into_owned()).collect();
             let mut r = Report::default();
             check_search_key_maps(&pkg, "OEBPS", &zip_paths, &mut zip, &HashSet::new(), &mut r);
             r
@@ -9868,7 +9869,7 @@ mod tests {
             let mut zout = ZipWriter::new(Cursor::new(&mut out));
             for i in 0..zin.len() {
                 let mut e = zin.by_index(i).unwrap();
-                let name = e.name().to_string();
+                let name = e.name().unwrap().into_owned();
                 let comp = e.compression();
                 let opts: SimpleFileOptions = SimpleFileOptions::default().compression_method(comp);
                 let mut buf = Vec::new();

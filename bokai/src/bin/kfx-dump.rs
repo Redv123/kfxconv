@@ -234,9 +234,12 @@ fn kfx_zip_containers(data: &[u8]) -> Vec<(String, Vec<u8>)> {
         let Ok(mut entry) = archive.by_index(i) else {
             continue;
         };
+        let Ok(name) = entry.name().map(|n| n.into_owned()) else {
+            continue;
+        };
         let mut bytes = Vec::new();
         if entry.read_to_end(&mut bytes).is_ok() && bytes.starts_with(b"CONT") {
-            out.push((entry.name().to_string(), bytes));
+            out.push((name, bytes));
         }
     }
     out

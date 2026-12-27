@@ -7,7 +7,7 @@ use crate::model::Role;
 /// Map an HTML element name to its semantic role, `None` for an element with
 /// no role of its own.
 pub fn element_to_role_known(local_name: &LocalName) -> Option<Role> {
-    Some(match local_name.as_ref() {
+    Some(match &**local_name {
         "div" | "section" | "article" | "nav" | "header" | "footer" | "main" | "address"
         | "details" | "summary" | "hgroup" | "center" => Role::Container,
 

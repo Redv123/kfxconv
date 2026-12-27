@@ -140,9 +140,9 @@ impl ArenaDom {
         let mut classes = Vec::new();
 
         for attr in &attrs {
-            if attr.name.local.as_ref() == "id" {
+            if &*attr.name.local == "id" {
                 id = Some(attr.value.clone());
-            } else if attr.name.local.as_ref() == "class" {
+            } else if &*attr.name.local == "class" {
                 classes = attr
                     .value
                     .split_whitespace()
@@ -182,7 +182,7 @@ impl ArenaDom {
                     continue;
                 }
 
-                let local = attr.name.local.as_ref();
+                let local = &*attr.name.local;
                 if local == "id" && existing_id.is_none() {
                     *existing_id = Some(attr.value.clone());
                     new_id = Some(attr.value.clone());
@@ -361,7 +361,7 @@ impl ArenaDom {
     pub fn find_by_tag(&self, tag: &str) -> Option<ArenaNodeId> {
         self.find(|node| {
             if let ArenaNodeData::Element { name, .. } = &node.data {
-                name.local.as_ref() == tag
+                &*name.local == tag
             } else {
                 false
             }
@@ -421,7 +421,7 @@ impl ArenaDom {
         self.get(id).and_then(|n| match &n.data {
             ArenaNodeData::Element { attrs, .. } => attrs
                 .iter()
-                .find(|a| a.name.local.as_ref() == attr_name)
+                .find(|a| &*a.name.local == attr_name)
                 .map(|a| a.value.as_str()),
             _ => None,
         })
@@ -491,7 +491,7 @@ mod tests {
 
         dom.append(dom.document(), div);
 
-        assert_eq!(dom.element_name(div).unwrap().as_ref(), "div");
+        assert_eq!(&**dom.element_name(div).unwrap(), "div");
         assert_eq!(dom.element_id(div), Some("main"));
         assert_eq!(dom.get_by_id("main"), Some(div));
     }

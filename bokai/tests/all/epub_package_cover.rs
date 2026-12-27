@@ -11,7 +11,7 @@ const REFLOWABLE: &str = "tests/fixtures/[小栗 虫太郎] 黒死館殺人事�
 fn zip_entries(epub: &[u8]) -> Vec<String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(epub)).expect("read the exported container");
     (0..zip.len())
-        .map(|i| zip.by_index(i).expect("zip entry").name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
         .collect()
 }
 

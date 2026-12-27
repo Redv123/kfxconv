@@ -352,7 +352,7 @@ fn unzip(epub: &[u8]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).expect("zip entry");
-        let name = entry.name().to_string();
+        let name = entry.name().unwrap().into_owned();
         let mut buf = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut buf).expect("read entry");
         out.push((name, String::from_utf8_lossy(&buf).into_owned()));

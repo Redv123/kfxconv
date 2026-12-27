@@ -67,14 +67,14 @@ ja-segment = ["dep:lindera"]
 [dependencies]
 quick-xml = "0.43"
 unicode-normalization = "0.1"
-zip = { version = "8.1", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 percent-encoding = "2.3"
 
 # SIMD-accelerated byte search.
 memchr = "2.7"
 bstr = { version = "1.11", default-features = false, features = ["alloc"] }
 
-html5ever = "0.39"
+html5ever = "0.40"
 cssparser = "0.36"
 selectors = "0.35"
 precomputed-hash = "0.1"
@@ -94,15 +94,15 @@ regex = { version = "1.11", optional = true }
 # SVG rasterization, behind `svg`: EPUB→KFX asset plates, the Aozora cover,
 # and `formats::pdf::assemble` page plates. `system-fonts` reaches host fonts
 # for `<text>`; `raster-images` renders `<image>` elements embedding PNG/JPEG.
-resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 
 # Base64 encoding for KFX raw media
-base64 = "0.22"
+base64 = "0.23"
 
 # Pure-Rust JPEG encoder, the single encoder in the crate: `formats::kfx::jxr`
 # and `image::jpeg` re-encode decoded JPEG-XR through it, and it writes the
 # Aozora cover and PDF page plates.
-jpeg-encoder = { version = "0.6", default-features = false }
+jpeg-encoder = { version = "0.7", default-features = false }
 
 # Pure-Rust multi-format image decoder. The EPUB→KFX path transcodes every
 # non-JPEG image (GIF, PNG, WebP, BMP) to JPEG through it before bundling.
@@ -137,7 +137,7 @@ sha1_smol = { version = "1.0", features = ["std"] }
 clap = { version = "4", features = ["derive"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-xml5ever = "0.39.0"
+xml5ever = "0.40"
 
 # Pure-Rust PDF parser, behind `pdf`: the PDF→KFX path reads page count,
 # per-page MediaBox dimensions, and /Info title+author. Structure only — the
@@ -149,7 +149,7 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
 # KDF/KPF SQLite reader for the `nbk` feature (Scribe notebooks). `bundled`
 # compiles SQLite from source; no host libsqlite3 takes part.
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 
 # macOS PDF engine for the PDF→KFX page-1 cover and selectable text layer:
 # Apple PDFKit over a Core Graphics bitmap context. See `render.rs`.

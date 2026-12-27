@@ -77,7 +77,8 @@ fn epub_keeps_the_document_and_leaves_the_text_to_its_stylesheet() {
     let mut all = String::new();
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).unwrap();
-        if file.name().ends_with("html") || file.name().ends_with(".css") {
+        let name = file.name().unwrap();
+        if name.ends_with("html") || name.ends_with(".css") {
             file.read_to_string(&mut all).unwrap();
         }
     }

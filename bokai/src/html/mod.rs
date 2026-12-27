@@ -118,15 +118,15 @@ pub(crate) fn extract_stylesheets_from_dom(dom: &ArenaDom) -> (Vec<String>, Vec<
             && let ArenaNodeData::Element { name, attrs, .. } = &node.data
         {
             let applies = dom.get_attr(id, "media").is_none_or(media_applies);
-            match name.local.as_ref() {
+            match &*name.local {
                 "link" if applies => {
                     let is_stylesheet = attrs
                         .iter()
-                        .any(|a| a.name.local.as_ref() == "rel" && a.value == "stylesheet");
+                        .any(|a| &*a.name.local == "rel" && a.value == "stylesheet");
                     if is_stylesheet
                         && let Some(href) = attrs
                             .iter()
-                            .find(|a| a.name.local.as_ref() == "href")
+                            .find(|a| &*a.name.local == "href")
                             .map(|a| a.value.clone())
                     {
                         linked.push(href);

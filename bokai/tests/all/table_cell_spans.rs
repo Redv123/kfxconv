@@ -23,7 +23,7 @@ fn unzip(bytes: &[u8]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).expect("entry");
-        let name = f.name().to_string();
+        let name = f.name().unwrap().into_owned();
         let mut body = String::new();
         if std::io::Read::read_to_string(&mut f, &mut body).is_ok() {
             out.push((name, body));

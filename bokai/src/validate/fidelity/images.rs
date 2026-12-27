@@ -422,7 +422,7 @@ pub fn extract_images_from_epub(epub_bytes: &[u8]) -> Result<Vec<EpubImage>, Str
     // Every zip entry name, the set each `<img src>` is checked against: an
     // emitted `<img>` whose bytes were never bundled is absent from it.
     let zip_entries: HashSet<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        .filter_map(|i| Some(archive.by_index(i).ok()?.name().ok()?.into_owned()))
         .collect();
 
     let mut images = Vec::new();

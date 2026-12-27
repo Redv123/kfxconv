@@ -62,10 +62,10 @@ impl EpubPackage {
         let mut entries = Vec::with_capacity(archive.len());
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).map_err(io::Error::other)?;
-            if file.name().ends_with('/') {
+            let name = file.name().map_err(io::Error::other)?.into_owned();
+            if name.ends_with('/') {
                 continue; // directory entry — implied by member paths
             }
-            let name = file.name().to_string();
             let method = file.compression();
             let mut data = Vec::with_capacity(usize::try_from(file.size()).unwrap_or(0));
             file.read_to_end(&mut data)?;
@@ -3379,7 +3379,7 @@ pub(crate) mod tests {
 
         let mut archive = ZipArchive::new(Cursor::new(&out)).expect("open output");
         let first = archive.by_index(0).expect("first member");
-        assert_eq!(first.name(), MIMETYPE_NAME, "mimetype is first");
+        assert_eq!(first.name().unwrap(), MIMETYPE_NAME, "mimetype is first");
         assert_eq!(
             first.compression(),
             CompressionMethod::Stored,

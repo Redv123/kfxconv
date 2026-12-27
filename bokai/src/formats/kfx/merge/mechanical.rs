@@ -28,12 +28,15 @@ pub fn merge_kfx_zip_reader<R: Read + Seek>(reader: R, keep_ebook: bool) -> io::
         let entry = archive
             .by_index(i)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        let name = entry
+            .name()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         if entry.is_file()
-            && Path::new(entry.name())
+            && Path::new(&*name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx"))
         {
-            kfx_names.push(entry.name().to_string());
+            kfx_names.push(name.into_owned());
         }
     }
     kfx_names.sort();

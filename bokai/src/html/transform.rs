@@ -87,7 +87,7 @@ impl<'a> TransformContext<'a> {
                 && let ArenaNodeData::Element { attrs, .. } = &node.data
             {
                 for attr in attrs {
-                    if attr.name.local.as_ref() == "lang" && !attr.value.is_empty() {
+                    if &*attr.name.local == "lang" && !attr.value.is_empty() {
                         return Some(attr.value.clone());
                     }
                 }
@@ -133,7 +133,7 @@ impl<'a> TransformContext<'a> {
             && let ArenaNodeData::Element { attrs, .. } = &node.data
         {
             for attr in attrs {
-                if attr.name.local.as_ref() == "id" && !attr.value.is_empty() {
+                if &*attr.name.local == "id" && !attr.value.is_empty() {
                     self.chapter.semantics.set_id(NodeId::ROOT, &attr.value);
                     break;
                 }
@@ -372,7 +372,7 @@ impl<'a> TransformContext<'a> {
 
                 // A `lang` attribute sets `computed.language`.
                 for attr in attrs {
-                    if attr.name.local.as_ref() == "lang" && !attr.value.is_empty() {
+                    if &*attr.name.local == "lang" && !attr.value.is_empty() {
                         computed.language = Some(attr.value.to_string());
                         break;
                     }
@@ -431,8 +431,8 @@ impl<'a> TransformContext<'a> {
 
                 // Store semantic attributes
                 for attr in attrs {
-                    let attr_name = attr.name.local.as_ref();
-                    let attr_ns = attr.name.ns.as_ref();
+                    let attr_name = &*attr.name.local;
+                    let attr_ns = &*attr.name.ns;
                     match attr_name {
                         // `href` on `Role::Image` is an SVG `<image>`'s source, `xlink:href` included.
                         "href" if role == Role::Image => {
@@ -447,12 +447,12 @@ impl<'a> TransformContext<'a> {
                         "title" => self.chapter.semantics.set_title(ir_id, &attr.value),
                         // `lang` is also `xml:lang`'s local name.
                         "lang" => self.chapter.semantics.set_lang(ir_id, &attr.value),
-                        "start" if name.local.as_ref() == "ol" => {
+                        "start" if &*name.local == "ol" => {
                             if let Ok(start) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_list_start(ir_id, start);
                             }
                         }
-                        "value" if name.local.as_ref() == "li" => {
+                        "value" if &*name.local == "li" => {
                             if let Ok(value) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_list_start(ir_id, value);
                             }
@@ -473,18 +473,18 @@ impl<'a> TransformContext<'a> {
                         "datetime" => {
                             self.chapter.semantics.set_datetime(ir_id, &attr.value);
                         }
-                        "rowspan" if matches!(name.local.as_ref(), "td" | "th") => {
+                        "rowspan" if matches!(&*name.local, "td" | "th") => {
                             if let Ok(span) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_row_span(ir_id, span);
                             }
                         }
-                        "colspan" if matches!(name.local.as_ref(), "td" | "th") => {
+                        "colspan" if matches!(&*name.local, "td" | "th") => {
                             if let Ok(span) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_col_span(ir_id, span);
                             }
                         }
                         // `span` on `col` / `colgroup`: the number of columns the entry describes.
-                        "span" if matches!(name.local.as_ref(), "col" | "colgroup") => {
+                        "span" if matches!(&*name.local, "col" | "colgroup") => {
                             if let Ok(span) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_col_span(ir_id, span);
                             }
@@ -492,7 +492,7 @@ impl<'a> TransformContext<'a> {
                         // `class` is stored verbatim.
                         "class" => {
                             self.chapter.semantics.set_class(ir_id, &attr.value);
-                            if matches!(name.local.as_ref(), "code" | "pre") {
+                            if matches!(&*name.local, "code" | "pre") {
                                 for class in attr.value.split_whitespace() {
                                     if let Some(lang) = class.strip_prefix("language-") {
                                         self.chapter.semantics.set_language(ir_id, lang);
@@ -510,7 +510,7 @@ impl<'a> TransformContext<'a> {
                 }
 
                 // Mark th elements as header cells
-                if name.local.as_ref() == "th" {
+                if &*name.local == "th" {
                     self.chapter.semantics.set_header_cell(ir_id, true);
                 }
 
@@ -740,7 +740,7 @@ fn svg_box(dom: &ArenaDom, image: ArenaNodeId) -> (Length, Length) {
     let mut svg = image;
     while let Some(parent) = dom.get(svg).map(|n| n.parent) {
         svg = parent;
-        if dom.element_name(svg).is_some_and(|n| n.as_ref() == "svg") {
+        if dom.element_name(svg).is_some_and(|n| &**n == "svg") {
             break;
         }
     }

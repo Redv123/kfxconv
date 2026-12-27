@@ -229,29 +229,24 @@ mod tests {
         buf
     }
 
-    /// Whether the stock `zip` reader can resolve the first entry's local
-    /// header (the exact step that fails on the malformed input).
-    fn first_entry_resolves(bytes: &[u8]) -> bool {
-        match zip::ZipArchive::new(Cursor::new(bytes.to_vec())) {
-            Ok(mut a) => a.by_index(0).is_ok(),
-            Err(_) => false,
-        }
+    /// The first entry's name and data offset, as the stock `zip` reader
+    /// resolves them through the local header.
+    fn first_entry(bytes: &[u8]) -> Option<(String, Option<u64>)> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+        let entry = archive.by_index(0).ok()?;
+        Some((entry.name().ok()?.into_owned(), entry.data_start()))
     }
 
     #[test]
-    fn repairs_spurious_zip64_for_the_zip_crate() {
+    fn spurious_zip64_reads_the_same_before_and_after_repair() {
+        // Past the 30-byte local header, the name and its 28-byte extra field.
+        let expected = Some(("m".to_string(), Some(59)));
         let bad = craft_malformed_zip();
-        assert!(
-            !first_entry_resolves(&bad),
-            "stock reader should choke on the bogus per-entry ZIP64 fields"
-        );
+        assert_eq!(first_entry(&bad), expected, "the bogus offset is ignored");
 
         let fixed = neutralize_spurious_zip64(&bad).expect("should repair");
         assert_eq!(fixed.len(), bad.len(), "repair must be offset-preserving");
-        assert!(
-            first_entry_resolves(&fixed),
-            "the repaired archive must read cleanly"
-        );
+        assert_eq!(first_entry(&fixed), expected, "the repaired archive");
     }
 
     #[test]

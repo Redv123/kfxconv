@@ -99,10 +99,10 @@ fn zip_bundles_kfx(zip_bytes: &[u8]) -> bool {
         return false;
     };
     (0..archive.len()).any(|i| {
-        archive
-            .by_index(i)
-            .map(|f| f.name().to_ascii_lowercase().ends_with(".kfx"))
-            .unwrap_or(false)
+        archive.by_index(i).is_ok_and(|f| {
+            f.name()
+                .is_ok_and(|n| n.to_ascii_lowercase().ends_with(".kfx"))
+        })
     })
 }
 

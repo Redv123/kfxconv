@@ -1,7 +1,7 @@
 //! SVG rasterization for KFX bundling (EPUB→KFX).
 
 #[cfg(feature = "svg")]
-use std::sync::{Arc, OnceLock};
+use std::sync::LazyLock;
 
 #[cfg(feature = "svg")]
 use resvg::tiny_skia;
@@ -19,17 +19,11 @@ const MAX_DIM: f32 = 1920.0;
 #[cfg(feature = "svg")]
 const SCALE: f32 = 4.0;
 
-/// Cache the system-font scan.
+/// The system fonts, scanned once when an SVG's text first needs one.
 #[cfg(feature = "svg")]
-pub fn cached_fontdb() -> Arc<usvg::fontdb::Database> {
-    static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    FONTDB
-        .get_or_init(|| {
-            let mut db = usvg::fontdb::Database::new();
-            db.load_system_fonts();
-            Arc::new(db)
-        })
-        .clone()
+pub fn system_fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
+    &FONTS
 }
 
 /// Quick sniff: do these bytes look like an SVG document? Checks for an `<svg`
@@ -45,11 +39,11 @@ pub(crate) fn rasterize(data: &[u8]) -> Option<image::DynamicImage> {
     if !looks_like_svg(data) {
         return None;
     }
-    let opts = usvg::Options {
-        fontdb: cached_fontdb(),
-        ..usvg::Options::default()
+    let resolvers = usvg::Resolvers {
+        font: system_fonts(),
+        ..usvg::Resolvers::default()
     };
-    let tree = usvg::Tree::from_data(data, &opts).ok()?;
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default(), &resolvers).ok()?;
     let size = tree.size(); // usvg guarantees finite, > 0
     let scale = SCALE.min(MAX_DIM / size.width().max(size.height()));
     let w = (size.width() * scale).round().max(1.0) as u32;

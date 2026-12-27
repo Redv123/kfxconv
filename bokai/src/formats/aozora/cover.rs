@@ -5,7 +5,7 @@ use std::io;
 use resvg::tiny_skia;
 use resvg::usvg;
 
-use crate::image::svg::cached_fontdb;
+use crate::image::svg::system_fonts;
 
 const COVER_W: u32 = 1050;
 const COVER_H: u32 = 1500;
@@ -216,17 +216,17 @@ fn escape_xml(s: &str) -> String {
 // =========================================================================
 
 fn rasterize_to_jpeg(svg: &str) -> io::Result<Vec<u8>> {
-    // usvg 0.47's `Options` owns the fontdb (Arc-wrapped). Reuse the
-    // process-wide cached scan (`crate::image::svg::cached_fontdb`) —
-    // cloning the Arc is constant-time.
     let opts = usvg::Options {
         // Default `font-family` if SVG names none. The HTML tool always
         // names a font stack, but set a sane default for robustness.
         font_family: "Hiragino Mincho ProN".to_string(),
-        fontdb: cached_fontdb(),
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_str(svg, &opts)
+    let resolvers = usvg::Resolvers {
+        font: system_fonts(),
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_str(svg, &opts, &resolvers)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("svg parse: {e}")))?;
 
     let mut pixmap =

@@ -388,10 +388,7 @@ impl<'a> selectors::Element for ElementRef<'a> {
         match pc {
             NonTSPseudoClass::Link => {
                 // Check if this is an <a> with href
-                let is_anchor = self
-                    .dom
-                    .element_name(self.id)
-                    .is_some_and(|n| n.as_ref() == "a");
+                let is_anchor = self.dom.element_name(self.id).is_some_and(|n| &**n == "a");
                 is_anchor && self.dom.get_attr(self.id, "href").is_some()
             }
             // Other pseudo-classes don't apply in static context
@@ -408,10 +405,7 @@ impl<'a> selectors::Element for ElementRef<'a> {
     }
 
     fn is_link(&self) -> bool {
-        let is_anchor = self
-            .dom
-            .element_name(self.id)
-            .is_some_and(|n| n.as_ref() == "a");
+        let is_anchor = self.dom.element_name(self.id).is_some_and(|n| &**n == "a");
         is_anchor && self.dom.get_attr(self.id, "href").is_some()
     }
 
