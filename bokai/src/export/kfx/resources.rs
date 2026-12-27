@@ -13,8 +13,14 @@ const JXR_DEFAULT_QP: crate::jxr::QpSet = crate::jxr::QpSet {
 
 /// The cover image's bytes as the JPEG §13.3 asks for: an SVG rasterizes and a
 /// JPEG-XR decodes through the codec `crate::image` lacks, both landing on the
-/// same JFIF path. `None` means the bytes stand as they are.
-pub(super) fn cover_jpeg_for_kfx(data: &[u8]) -> Option<Vec<u8>> {
+/// same JFIF path. `ColorMode::Grayscale` drops the color. `None` means the bytes
+/// stand as they are.
+pub(super) fn cover_jpeg_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
+    if mode == crate::jxr::ColorMode::Grayscale {
+        let color = cover_jpeg_for_kfx(data, crate::jxr::ColorMode::Color);
+        let jpeg = color.as_deref().unwrap_or(data);
+        return gray_jpeg(jpeg).or(color);
+    }
     #[cfg(feature = "svg")]
     if let Some(img) = crate::image::svg::rasterize(data) {
         return crate::image::jpeg::encode_as_jpeg(&img);
@@ -45,15 +51,64 @@ pub(super) fn reject_unrasterizable_svg(_href: &str, _data: &[u8]) -> io::Result
     Ok(())
 }
 
-/// Prepare a media asset's bytes for KFX bundling: in `ColorMode::Color`, a
-/// JPEG stays JPEG (stripped of APP1–APP15/COM metadata) rather than being
-/// re-encoded as JPEG-XR; `ColorMode::Grayscale` and non-JPEG rasters encode
-/// as JPEG-XR, and an SVG rasterizes onto the same path.
+/// Quality of a page re-encoded as a one-component JPEG, that of `encode_as_jpeg`.
+pub(super) const GRAY_JPEG_QUALITY: u8 = 90;
+
+/// A JPEG without its color: the luma it already holds, bit for bit, or a
+/// re-encode where that can't be cut out (progressive, CMYK).
+fn gray_jpeg(data: &[u8]) -> Option<Vec<u8>> {
+    use crate::image::jpeg_luma::{Chroma, to_luma};
+    to_luma(data, Chroma::Discard).or_else(|| {
+        let img = ::image::load_from_memory(data).ok()?;
+        crate::image::jpeg::encode_as_gray_jpeg(&img, GRAY_JPEG_QUALITY)
+    })
+}
+
+/// Encode a decoded page as JPEG: one component for a page without color or in
+/// `ColorMode::Grayscale`, at `gray_quality`.
+pub(super) fn encode_page_jpeg(
+    img: &::image::DynamicImage,
+    mode: crate::jxr::ColorMode,
+    gray_quality: u8,
+) -> Option<Vec<u8>> {
+    if mode == crate::jxr::ColorMode::Grayscale || crate::image::jpeg::is_neutral(img) {
+        crate::image::jpeg::encode_as_gray_jpeg(img, gray_quality)
+    } else {
+        crate::image::jpeg::encode_as_jpeg(img)
+    }
+}
+
+/// Prepare a media asset's bytes for KFX bundling. A JPEG stays JPEG, stripped of
+/// APP1–APP15/COM metadata, and of its chroma when that is all zero or `mode` is
+/// `ColorMode::Grayscale`. Other rasters encode as JPEG-XR, and an SVG rasterizes
+/// onto the same path.
 pub(super) fn encode_asset_for_kfx(data: &[u8], mode: crate::jxr::ColorMode) -> Vec<u8> {
-    if mode == crate::jxr::ColorMode::Color
-        && crate::image::ImageFormat::sniff(data) == Some(crate::image::ImageFormat::Jpeg)
-    {
-        return crate::image::jpeg::sanitize_for_kfx(data).unwrap_or_else(|| data.to_vec());
+    use crate::image::jpeg_luma::{Chroma, to_luma};
+    use crate::jxr::ColorMode;
+    match crate::image::ImageFormat::sniff(data) {
+        Some(crate::image::ImageFormat::Jpeg) => {
+            let gray = if mode == ColorMode::Grayscale {
+                gray_jpeg(data)
+            } else {
+                to_luma(data, Chroma::MustBeNeutral).filter(|gray| gray.len() < data.len())
+            };
+            return gray
+                .or_else(|| crate::image::jpeg::sanitize_for_kfx(data))
+                .unwrap_or_else(|| data.to_vec());
+        }
+        // A stored plate: `Grayscale` rewrites a color one, a gray one stands.
+        Some(crate::image::ImageFormat::Jxr) => {
+            if mode == ColorMode::Grayscale
+                && let Ok((jpeg, format, _)) = crate::formats::kfx::jxr::transcode(data, "plate")
+                && format == "jpg"
+                && ::image::load_from_memory(&jpeg).is_ok_and(|img| img.color().has_color())
+                && let Some(gray) = gray_jpeg(&jpeg)
+            {
+                return gray;
+            }
+            return data.to_vec();
+        }
+        _ => {}
     }
     if let Some(jxr) = encode_jxr_asset(data, mode) {
         return jxr;

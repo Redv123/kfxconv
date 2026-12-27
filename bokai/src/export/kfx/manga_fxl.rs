@@ -10,6 +10,8 @@ use super::*;
 /// page; `yj_thumbnails_present`). Aspect is preserved within this box.
 const MANGA_THUMB_W: u32 = 270;
 const MANGA_THUMB_H: u32 = 384;
+/// Quality of a black-and-white page's thumbnail.
+const GRAY_THUMB_QUALITY: u8 = 75;
 
 /// True when the book is emitted as a fixed-layout image manga: the metadata
 /// marks it fixed-layout AND every spine page is a single image. Anything else
@@ -269,7 +271,7 @@ pub(super) fn image_fxl_to_kfx(
     }
     // `standalone_cover` is the cover's own JPEG copy, emitted beside the page
     // resources under `MANGA_COVER_RSRC`. When page 0 is already a JPEG cover
-    // (as in `ColorMode::Color` JPEG manga), `e0` itself serves as the cover.
+    // (as in JPEG manga), `e0` itself serves as the cover.
     let page0_is_jpeg = encs.first().is_some_and(|e| {
         crate::image::ImageFormat::sniff(&e.img) == Some(crate::image::ImageFormat::Jpeg)
     });
@@ -289,9 +291,10 @@ pub(super) fn image_fxl_to_kfx(
                 ctx.symbols.get_or_intern(MANGA_COVER_THUMB);
                 ctx.symbols
                     .get_or_intern(&format!("resource/{MANGA_COVER_THUMB}"));
-                let (thumb, tw, th) = make_cover_thumbnail(&raw).unwrap_or((Vec::new(), 0, 0));
+                let (thumb, tw, th) =
+                    make_cover_thumbnail(&raw, color_mode).unwrap_or((Vec::new(), 0, 0));
                 Some(MangaEnc {
-                    img: cover_jpeg_for_kfx(&raw).unwrap_or(raw.clone()),
+                    img: cover_jpeg_for_kfx(&raw, color_mode).unwrap_or(raw.clone()),
                     w,
                     h,
                     thumb,
@@ -713,11 +716,8 @@ fn split_spread_image(
     let build = |x: u32, cw: u32| -> Option<MangaEnc> {
         let half = img.crop_imm(x, 0, cw, h);
         let (thumb, tw, th) = manga_thumbnail_of(&half, mode).unwrap_or((Vec::new(), 0, 0));
-        let encoded = if mode == crate::jxr::ColorMode::Color {
-            crate::image::jpeg::encode_as_jpeg(&half).or_else(|| encode_dynimg_jxr(&half, mode))?
-        } else {
-            encode_dynimg_jxr(&half, mode)?
-        };
+        let encoded = encode_page_jpeg(&half, mode, GRAY_JPEG_QUALITY)
+            .or_else(|| encode_dynimg_jxr(&half, mode))?;
         Some(MangaEnc {
             img: encoded,
             w: cw,
@@ -737,7 +737,7 @@ fn split_spread_image(
 }
 
 /// Downscale a page image to a thumbnail (aspect preserved, within
-/// [`MANGA_THUMB_W`]×[`MANGA_THUMB_H`]) and JXR-encode it. `None` for an
+/// [`MANGA_THUMB_W`]×[`MANGA_THUMB_H`]) and JPEG-encode it. `None` for an
 /// undecodable raster or a rejected encode; the page ships without one.
 fn make_manga_thumbnail(data: &[u8], mode: crate::jxr::ColorMode) -> Option<(Vec<u8>, u32, u32)> {
     manga_thumbnail_of(&::image::load_from_memory(data).ok()?, mode)
@@ -745,11 +745,12 @@ fn make_manga_thumbnail(data: &[u8], mode: crate::jxr::ColorMode) -> Option<(Vec
 
 /// A cover's downscaled thumbnail, JPEG-encoded like the cover itself. The
 /// library-gallery and sleep-screen thumbnailer reads JPEG only.
-fn make_cover_thumbnail(data: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+fn make_cover_thumbnail(data: &[u8], mode: crate::jxr::ColorMode) -> Option<(Vec<u8>, u32, u32)> {
     let img = ::image::load_from_memory(data).ok()?;
     let thumb = img.thumbnail(MANGA_THUMB_W, MANGA_THUMB_H);
     let (tw, th) = (thumb.width(), thumb.height());
-    Some((crate::image::jpeg::encode_as_jpeg(&thumb)?, tw, th))
+    let bytes = encode_page_jpeg(&thumb, mode, GRAY_JPEG_QUALITY)?;
+    Some((bytes, tw, th))
 }
 
 /// [`make_manga_thumbnail`] over a decoded image.
@@ -759,11 +760,8 @@ fn manga_thumbnail_of(
 ) -> Option<(Vec<u8>, u32, u32)> {
     let thumb = img.thumbnail(MANGA_THUMB_W, MANGA_THUMB_H);
     let (tw, th) = (thumb.width(), thumb.height());
-    let bytes = if mode == crate::jxr::ColorMode::Color {
-        crate::image::jpeg::encode_as_jpeg(&thumb).or_else(|| encode_dynimg_jxr(&thumb, mode))?
-    } else {
-        encode_dynimg_jxr(&thumb, mode)?
-    };
+    let bytes = encode_page_jpeg(&thumb, mode, GRAY_THUMB_QUALITY)
+        .or_else(|| encode_dynimg_jxr(&thumb, mode))?;
     Some((bytes, tw, th))
 }
 

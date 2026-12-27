@@ -68,6 +68,11 @@ enum Command {
         #[arg(long = "writing-mode")]
         writing_mode: Option<String>,
 
+        /// Turn color pictures black-and-white in KFX output, the cover included, for a
+        /// smaller book on a grayscale Kindle.
+        #[arg(long)]
+        grayscale: bool,
+
         /// Skip the native EPUB validator pass on EPUB output, which prints its error-level
         /// findings and never fails the conversion.
         #[cfg(feature = "validate")]
@@ -781,6 +786,7 @@ fn main() -> ExitCode {
             #[cfg(feature = "pdf")]
             ppd,
             writing_mode,
+            grayscale,
             #[cfg(feature = "validate")]
             no_validate,
             max_workers,
@@ -817,6 +823,7 @@ fn main() -> ExitCode {
                         &merge_mode,
                         ppd,
                         writing_mode.as_deref(),
+                        grayscale,
                         validate_epub,
                         max_workers,
                     )
@@ -2181,6 +2188,7 @@ fn convert(
     merge_mode: &str,
     ppd: Option<&str>,
     writing_mode: Option<&str>,
+    grayscale: bool,
     validate: bool,
     max_workers: usize,
 ) -> Result<(), String> {
@@ -2245,6 +2253,18 @@ fn convert(
             "{:?} cannot be used as output format. Supported: epub, kfx, md/txt",
             output_format
         ));
+    }
+
+    // A `.kfx-zip` merge and a wrapped PDF carry their pictures over as they are.
+    if grayscale
+        && (output_format != Format::Kfx
+            || std::path::Path::new(input).extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("kfx-zip") || ext.eq_ignore_ascii_case("pdf")
+            }))
+    {
+        return Err(
+            "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
+        );
     }
 
     let to_stdout = output == Some("-");
@@ -2361,6 +2381,9 @@ fn convert(
         }
     };
     book.set_max_workers(max_workers);
+    if grayscale {
+        book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
+    }
 
     // Force the writing mode via a metadata override (EPUB → KFX) — the same
     // `Book::set_metadata` hook an embedding caller uses to bake its own edited

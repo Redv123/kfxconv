@@ -833,9 +833,10 @@ impl Book {
         self.max_workers
     }
 
-    /// Choose how raster images encode into a KFX export: `Grayscale` as `8bppGray` JXR,
-    /// `Color` as `24bppRGB` JXR, collapsing one whose channels all match to grayscale
-    /// and leaving the cover JPEG.
+    /// Choose whether a KFX export keeps the color of its raster images, the cover included.
+    /// A JPEG stays JPEG in both modes: `Grayscale` keeps its luma alone, `Color` does so
+    /// only where the chroma is all zero. Other rasters encode as JXR, `8bppGray` or
+    /// `24bppRGB`, `Color` collapsing one whose channels all match to grayscale.
     pub fn set_image_color_mode(&mut self, mode: crate::jxr::ColorMode) {
         self.image_color_mode = mode;
     }

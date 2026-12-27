@@ -1650,7 +1650,8 @@ mod resource_export_tests {
         let jxr =
             encode_jxr_asset(png.get_ref(), crate::jxr::ColorMode::Grayscale).expect("plate → JXR");
 
-        let cover = cover_jpeg_for_kfx(&jxr).expect("a JPEG-XR cover transcodes");
+        let cover = cover_jpeg_for_kfx(&jxr, crate::jxr::ColorMode::Color)
+            .expect("a JPEG-XR cover transcodes");
         assert_eq!(
             crate::image::ImageFormat::sniff(&cover),
             Some(crate::image::ImageFormat::Jpeg)
@@ -1744,23 +1745,88 @@ mod resource_export_tests {
     }
 
     #[test]
-    fn color_mode_preserves_jpeg_while_grayscale_encodes_jxr() {
-        let img =
-            ::image::DynamicImage::ImageRgb8(::image::ImageBuffer::from_fn(16, 16, |x, _| {
-                ::image::Rgb([(x * 16) as u8, 128, 64])
-            }));
-        let jpg = crate::image::jpeg::encode_as_jpeg(&img).expect("encode test JPEG");
-        let color_out = encode_asset_for_kfx(&jpg, crate::jxr::ColorMode::Color);
+    fn a_jpeg_loses_its_chroma_without_touching_its_luma() {
+        use crate::jxr::ColorMode;
+        use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
+        // Sizes off the MCU grid, over every way a page's luma is laid out.
+        let (w, h) = (75u32, 53u32);
+        let pixels = |color: bool| -> Vec<u8> {
+            (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let v = (x * x * 7 + y * 31 + (x * y) % 61) as u8;
+                    if color {
+                        [v, 255 - v, (y * 4) as u8]
+                    } else {
+                        [v; 3]
+                    }
+                })
+                .collect()
+        };
+        let encode = |color: bool, sampling, restart, progressive| {
+            let mut out = Vec::new();
+            let mut e = Encoder::new(&mut out, 85);
+            e.set_sampling_factor(sampling);
+            e.set_progressive(progressive);
+            if restart {
+                e.set_restart_interval(3);
+            }
+            e.encode(&pixels(color), w as u16, h as u16, ColorType::Rgb)
+                .unwrap();
+            out
+        };
+        // The luma plane as stored, ahead of any conversion to RGB.
+        let luma = |jpeg: &[u8]| {
+            use ::image::ImageDecoder;
+            let d = ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).unwrap();
+            let gray = d.color_type() == ::image::ColorType::L8;
+            (gray, ::image::load_from_memory(jpeg).unwrap().to_rgb8())
+        };
+        use SamplingFactor::{F_1_1, F_2_1, F_2_2};
+        for (sampling, restart) in [(F_1_1, false), (F_2_1, true), (F_2_2, false), (F_2_2, true)] {
+            let gray = encode(false, sampling, restart, false);
+            let color = encode(true, sampling, restart, false);
+
+            let out = encode_asset_for_kfx(&gray, ColorMode::Color);
+            assert!(out.len() < gray.len());
+            let ((one, got), (_, want)) = (luma(&out), luma(&gray));
+            assert!(one, "a neutral page is stored as one component");
+            assert_eq!(got, want, "every sample decodes as before");
+
+            let kept = encode_asset_for_kfx(&color, ColorMode::Color);
+            assert_eq!(luma(&kept), luma(&color), "a color page keeps its color");
+
+            for out in [
+                encode_asset_for_kfx(&color, ColorMode::Grayscale),
+                cover_jpeg_for_kfx(&color, ColorMode::Grayscale).unwrap(),
+            ] {
+                let ((one, got), (_, rgb)) = (luma(&out), luma(&color));
+                assert!(one, "grayscale mode drops the color");
+                // Luma of the decoded RGB, off by what clamping and rounding cost.
+                let mean = got
+                    .pixels()
+                    .zip(rgb.pixels())
+                    .map(|(g, p)| {
+                        let y = 0.299 * f32::from(p[0])
+                            + 0.587 * f32::from(p[1])
+                            + 0.114 * f32::from(p[2]);
+                        (y - f32::from(g[0])).abs()
+                    })
+                    .sum::<f32>()
+                    / (w * h) as f32;
+                assert!(mean < 3.0, "gray is the page's luma, off by {mean}");
+            }
+        }
+        // Progressive scans are out of the transcoder's reach: a neutral one
+        // stands, grayscale mode re-encodes.
+        let progressive = encode(true, F_1_1, false, true);
+        assert!(!luma(&encode_asset_for_kfx(&progressive, ColorMode::Color)).0);
+        assert!(luma(&encode_asset_for_kfx(&progressive, ColorMode::Grayscale)).0);
+        // A truncated scan is carried over as it came.
+        let cut = &encode(false, F_2_2, false, false)[..900];
         assert_eq!(
-            crate::image::ImageFormat::sniff(&color_out),
-            Some(crate::image::ImageFormat::Jpeg),
-            "ColorMode::Color must keep JPEG without re-encoding to JXR"
-        );
-        let gray_out = encode_asset_for_kfx(&jpg, crate::jxr::ColorMode::Grayscale);
-        assert_eq!(
-            crate::image::ImageFormat::sniff(&gray_out),
-            Some(crate::image::ImageFormat::Jxr),
-            "ColorMode::Grayscale must still encode JPEG-XR"
+            encode_asset_for_kfx(cut, ColorMode::Color),
+            crate::image::jpeg::sanitize_for_kfx(cut).unwrap_or(cut.to_vec())
         );
     }
 
@@ -1805,7 +1871,7 @@ mod resource_export_tests {
     fn svg_cover_rasterizes_to_jpeg() {
         // 20×10 CSS px SVG, left half black on a transparent background.
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect x="0" y="0" width="10" height="10" fill="black"/></svg>"#;
-        let out = cover_jpeg_for_kfx(svg).expect("svg cover encodes");
+        let out = cover_jpeg_for_kfx(svg, crate::jxr::ColorMode::Color).expect("svg cover encodes");
         assert_eq!(
             &out[0..3],
             &[0xFF, 0xD8, 0xFF],

@@ -534,8 +534,8 @@ fn build_kfx_container(
     }
 
     // 2j. Resource fragments: external_resource (metadata) + bcRawMedia (bytes)
-    // each. Interior images take `encode_asset_for_kfx` (JXR plates, JPEG on an
-    // undecodable input); the cover stays JPEG for the sleep-screen thumbnailer.
+    // each. Interior images take `encode_asset_for_kfx` (a JPEG stays one, other
+    // rasters become JXR plates); the cover stays JPEG for the sleep-screen thumbnailer.
     let cover_filename = cover_path.as_ref().and_then(|c| {
         std::path::Path::new(c)
             .file_name()
@@ -589,8 +589,9 @@ fn build_kfx_container(
             let bundled = if is_cover {
                 // The cover stays JPEG whatever the source holds: the
                 // sleep-screen thumbnailer does not read JPEG-XR.
-                cover_jpeg_for_kfx(&data).unwrap_or(data)
-            } else if stored_format.as_deref() == Some("jxr")
+                cover_jpeg_for_kfx(&data, color_mode).unwrap_or(data)
+            } else if color_mode == crate::jxr::ColorMode::Color
+                && stored_format.as_deref() == Some("jxr")
                 && crate::util::detect_media_format(&href, &data) == crate::util::MediaFormat::Jxr
             {
                 data

@@ -7,7 +7,7 @@ use image::{DynamicImage, ImageReader};
 /// Minimal JFIF APP0 segment (18 bytes including marker): version 1.01,
 /// no units, 1×1 density, no thumbnail. Injected when a JPEG arrives
 /// without an existing JFIF APP0 (e.g. EXIF-only camera/Photoshop output).
-const JFIF_APP0: [u8; 18] = [
+pub(super) const JFIF_APP0: [u8; 18] = [
     0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
     0x00, 0x00,
 ];
@@ -153,6 +153,38 @@ pub(crate) fn encode_as_jpeg(img: &DynamicImage) -> Option<Vec<u8>> {
         .encode(&rgb_bytes, width, height, jpeg_encoder::ColorType::Rgb)
         .ok()?;
     Some(out)
+}
+
+/// Encode as a one-component JPEG of the image's BT.601 luma, alpha flattened
+/// onto white.
+pub(crate) fn encode_as_gray_jpeg(img: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
+    let width = u16::try_from(img.width()).ok()?;
+    let height = u16::try_from(img.height()).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let luma: Vec<u8> = flatten_to_rgb(img)
+        .chunks_exact(3)
+        .map(|p| {
+            let [r, g, b] = [p[0], p[1], p[2]].map(u32::from);
+            ((r * 299 + g * 587 + b * 114 + 500) / 1000) as u8
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
+    encoder.set_optimized_huffman_tables(true);
+    encoder
+        .encode(&luma, width, height, jpeg_encoder::ColorType::Luma)
+        .ok()?;
+    Some(out)
+}
+
+/// Whether no pixel holds color.
+pub(crate) fn is_neutral(img: &DynamicImage) -> bool {
+    !img.color().has_color()
+        || flatten_to_rgb(img)
+            .chunks_exact(3)
+            .all(|p| p[0] == p[1] && p[1] == p[2])
 }
 
 /// Composite an image's alpha channel over white, returning an opaque RGB8
