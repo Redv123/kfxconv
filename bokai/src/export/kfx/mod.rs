@@ -146,7 +146,9 @@ fn build_kfx_container(
 
     let container_id = generate_container_id(&book.metadata().title);
     let silent_fonts = fonts_drawing_nothing(book);
-    let mut ctx = ExportContext::for_book(survey_book(book, &silent_fonts));
+    let mut media_paths = media_assets(book);
+    media_paths.retain(|p| !silent_fonts.contains(p));
+    let mut ctx = ExportContext::for_book(survey_book(book, &silent_fonts, &media_paths));
 
     // PASS 1: SURVEY — fill ctx.symbols, ctx.position_map, ctx.chapter_fragments.
     // No Ion generation.
@@ -325,14 +327,12 @@ fn build_kfx_container(
     ctx.nav_container_symbols.page_list = ctx.symbols.get_or_intern("page_list");
 
     // 1e. Register resource paths and create short names
-    for asset_path in &asset_paths {
-        if is_media_asset(asset_path) && !silent_fonts.contains(asset_path) {
-            let href = asset_path.to_string_lossy().to_string();
-            ctx.resource_registry.register(&href, &mut ctx.symbols);
-            // Create and intern the short name (e.g., "e0")
-            let short_name = ctx.resource_registry.get_or_create_name(&href);
-            ctx.symbols.get_or_intern(&short_name);
-        }
+    for asset_path in &media_paths {
+        let href = asset_path.to_string_lossy().to_string();
+        ctx.resource_registry.register(&href, &mut ctx.symbols);
+        // Create and intern the short name (e.g., "e0")
+        let short_name = ctx.resource_registry.get_or_create_name(&href);
+        ctx.symbols.get_or_intern(&short_name);
     }
 
     // After Pass 1 ctx.symbols is complete and ctx.position_map holds every EID.
@@ -502,12 +502,9 @@ fn build_kfx_container(
         .values()
         .flat_map(|names| names.iter().cloned())
         .collect();
-    let bundle_paths: Vec<std::path::PathBuf> = asset_paths
+    let bundle_paths: Vec<std::path::PathBuf> = media_paths
         .iter()
         .filter(|p| {
-            if !is_media_asset(p) || silent_fonts.contains(*p) {
-                return false;
-            }
             if is_font_asset(p)
                 || cover_filename.as_deref() == p.file_name().and_then(|s| s.to_str())
             {

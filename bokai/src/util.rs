@@ -160,8 +160,8 @@ pub fn decode_text<'a>(bytes: &'a [u8], hint_encoding: Option<&str>) -> Cow<'a, 
 
 // ============================================================================
 
-/// `(width, height)` read from the header bytes of PNG, JPEG, GIF, BMP and
-/// JPEG-XR data. `None` for any other format.
+/// `(width, height)` read from the header bytes of PNG, JPEG, GIF, BMP, WebP
+/// and JPEG-XR data. `None` for any other format.
 pub fn extract_image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 24 {
         return None;
@@ -198,6 +198,13 @@ pub fn extract_image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         let width = i32::from_le_bytes([data[18], data[19], data[20], data[21]]);
         let height = i32::from_le_bytes([data[22], data[23], data[24], data[25]]);
         return Some((width.unsigned_abs(), height.unsigned_abs()));
+    }
+
+    if data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        use ::image::ImageDecoder;
+        return ::image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(data))
+            .ok()
+            .map(|webp| webp.dimensions());
     }
 
     // JPEG XR / HD Photo (II-BC): IMAGE_WIDTH/IMAGE_HEIGHT in the TIFF IFD.

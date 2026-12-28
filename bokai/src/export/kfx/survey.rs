@@ -171,10 +171,11 @@ pub(super) fn stated_writing_mode(book: &Book) -> Option<KfxSymbol> {
 }
 
 /// Read the [`BookSurvey`] of a reflowable book, whose fonts but `silent_fonts` go
-/// into the export.
+/// into the export. `media` lists its pictures and fonts.
 pub(super) fn survey_book(
     book: &mut Book,
     silent_fonts: &HashSet<std::path::PathBuf>,
+    media: &[std::path::PathBuf],
 ) -> BookSurvey {
     let html_source = !book.requires_normalized_export();
     // A device-recognized tag, Amazon's own shape (`zh-tw`).
@@ -223,22 +224,24 @@ pub(super) fn survey_book(
             .filter_map(|e| Some((e.id, e.viewport?)))
             .collect(),
         image_dimensions: if html_source {
-            image_dimensions(book)
+            image_dimensions(book, media)
         } else {
             HashMap::new()
         },
     }
 }
 
-/// The pixel size of every picture the book holds, by href.
-fn image_dimensions(book: &mut Book) -> HashMap<String, (u32, u32)> {
-    let assets = book.list_assets().to_vec();
-    assets
+/// The size of every picture in `media`, in its own pixels, by href.
+fn image_dimensions(book: &mut Book, media: &[std::path::PathBuf]) -> HashMap<String, (u32, u32)> {
+    media
         .iter()
-        .filter(|p| is_media_asset(p) && !is_font_asset(p))
+        .filter(|p| !is_font_asset(p))
         .filter_map(|p| {
             let bytes = book.load_asset(p).ok()?;
-            let dims = crate::util::extract_image_dimensions(&bytes)?;
+            let dims = crate::util::extract_image_dimensions(&bytes);
+            #[cfg(feature = "svg")]
+            let dims = dims.or_else(|| crate::image::svg::natural_size(&bytes));
+            let dims = dims?;
             Some((p.to_string_lossy().to_string(), dims))
         })
         .collect()

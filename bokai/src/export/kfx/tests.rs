@@ -7,6 +7,16 @@ fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookDat
 /// The KFX of a one-chapter Japanese EPUB: `metadata` goes into its OPF,
 /// `spine` onto the `<spine>` tag, and `body` is the chapter.
 fn kfx_from_epub(metadata: &str, spine: &str, body: &str) -> crate::formats::kfx::loader::BookData {
+    kfx_from_epub_holding(&[], metadata, spine, body)
+}
+
+/// [`kfx_from_epub`] with `files` beside the chapter.
+fn kfx_from_epub_holding(
+    files: &[(&str, &[u8])],
+    metadata: &str,
+    spine: &str,
+    body: &str,
+) -> crate::formats::kfx::loader::BookData {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -40,6 +50,10 @@ fn kfx_from_epub(metadata: &str, spine: &str, body: &str) -> crate::formats::kfx
             r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>{body}</body></html>"#
         ),
     );
+    for (name, data) in files {
+        zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    }
     let epub = zip.finish().unwrap().into_inner();
     let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
     let mut kfx = std::io::Cursor::new(Vec::new());
@@ -1624,6 +1638,36 @@ mod resource_export_tests {
         assert!(!sink.is_empty(), "should have written KFX bytes");
     }
 
+    /// A picture is known by its bytes where its name does not tell.
+    #[test]
+    fn every_picture_a_page_shows_is_bundled_whatever_its_name() {
+        let encoded = |format| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            ::image::DynamicImage::new_rgb8(8, 8)
+                .write_to(&mut out, format)
+                .unwrap();
+            out.into_inner()
+        };
+        let png = encoded(::image::ImageFormat::Png);
+        let bmp = encoded(::image::ImageFormat::Bmp);
+        let jpeg = crate::image::jpeg::encode_as_jpeg(&::image::DynamicImage::new_rgb8(8, 8));
+        let jpeg = jpeg.unwrap();
+        let files: [(&str, &[u8]); 6] = [
+            ("a.png", &png),
+            ("b.bmp", &bmp),
+            ("c.jfif", &jpeg),
+            ("d.jpe", &jpeg),
+            ("e", &png),
+            ("f.dat", b"not a picture"),
+        ];
+        let body: String = files
+            .iter()
+            .map(|(name, _)| format!("<p>Text.</p><p><img src='{name}'/></p>"))
+            .collect();
+        let book = kfx_from_epub_holding(&files, "", "", &body);
+        assert_eq!(book.raw_media.len(), 5);
+    }
+
     #[test]
     fn test_kfx_cover_jpeg_interiors_jxr() {
         // EPUB→KFX re-encodes interior raster plates as grayscale JXR and keeps
@@ -1652,8 +1696,8 @@ mod resource_export_tests {
         for (name, format) in [
             ("a.png", ::image::ImageFormat::Png),
             ("a.bmp", ::image::ImageFormat::Bmp),
+            ("a.webp", ::image::ImageFormat::WebP),
         ] {
-            assert!(is_media_asset(std::path::Path::new(name)), "{name} bundles");
             let mut source = std::io::Cursor::new(Vec::new());
             img.write_to(&mut source, format).unwrap();
             // A block image's width comes from the source's dims.

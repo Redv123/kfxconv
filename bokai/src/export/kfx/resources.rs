@@ -463,13 +463,24 @@ pub(super) fn detect_format_symbol(href: &str, data: &[u8]) -> u64 {
     format_to_kfx_symbol(format)
 }
 
-/// Check if a path is a media asset (image, font, etc.)
-pub(super) fn is_media_asset(path: &std::path::Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    matches!(
-        ext.to_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "svg" | "webp" | "ttf" | "otf" | "woff" | "woff2"
-    )
+/// The pictures and fonts of `book`. A file whose extension says nothing is read
+/// and judged by its bytes: left out, the picture a page shows is lost in silence.
+pub(super) fn media_assets(book: &mut Book) -> Vec<std::path::PathBuf> {
+    let mut assets = book.list_assets().to_vec();
+    assets.retain(|path| {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        match ext.to_lowercase().as_str() {
+            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "svg" | "webp" => true,
+            "ttf" | "otf" | "woff" | "woff2" => true,
+            "html" | "htm" | "xhtml" | "xml" | "opf" | "ncx" | "css" | "js" | "json" | "txt"
+            | "smil" | "pls" | "mp3" | "m4a" | "mp4" | "m4v" => false,
+            _ => book.load_asset(path).is_ok_and(|data| {
+                crate::image::ImageFormat::sniff(&data).is_some()
+                    || crate::image::svg::looks_like_svg(&data)
+            }),
+        }
+    });
+    assets
 }
 
 /// Check if a path is a font asset. Fonts are always bundled: `@font-face`

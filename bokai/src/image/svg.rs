@@ -157,6 +157,51 @@ pub(crate) fn looks_like_svg(data: &[u8]) -> bool {
     memchr::memmem::find(head, b"<svg").is_some()
 }
 
+/// The box Kindle Previewer fills with an SVG picture whose size is a percentage:
+/// its 512px page less the 8px margins of an unstyled HTML body.
+#[cfg(feature = "svg")]
+const PERCENT_BASE: f32 = 496.0;
+
+/// The size in px an SVG picture takes where nothing else sizes it, as Kindle
+/// Previewer reads it: the size the root states, or that of its `viewBox` where
+/// either side is missing.
+///
+/// Previewer reads an `em` as about 1px. Such a size is taken as SVG has it.
+#[cfg(feature = "svg")]
+pub(crate) fn natural_size(data: &[u8]) -> Option<(u32, u32)> {
+    if !looks_like_svg(data) {
+        return None;
+    }
+    let tree =
+        usvg::Tree::from_data(data, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let stated = (tree.size().width(), tree.size().height());
+    let text = std::str::from_utf8(data).ok()?;
+    let options = usvg::roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let doc = usvg::roxmltree::Document::parse_with_options(text, options).ok()?;
+    let root = doc.root_element();
+    let view_box = root.attribute("viewBox").and_then(|v| {
+        let mut sides = v
+            .split([' ', ',', '\t', '\n', '\r'])
+            .filter(|n| !n.is_empty())
+            .skip(2)
+            .map(|n| n.parse::<f32>().ok().filter(|n| *n > 0.0));
+        Some((sides.next()??, sides.next()??))
+    });
+    let (w, h) = match (root.attribute("width"), root.attribute("height"), view_box) {
+        (Some(width), Some(_), Some((w, h))) if width.trim_end().ends_with('%') => {
+            let share: f32 = width.trim().trim_end_matches('%').parse().ok()?;
+            let width = PERCENT_BASE * share / 100.0;
+            (width, width * h / w)
+        }
+        (Some(_), Some(_), _) | (_, _, None) => stated,
+        (_, _, Some(view_box)) => view_box,
+    };
+    Some((w.round().max(1.0) as u32, h.round().max(1.0) as u32))
+}
+
 /// Rasterize an SVG to an opaque RGB image, flattened over white. `language` is
 /// the book's, which picks the faces its text is drawn in.
 #[cfg(feature = "svg")]
@@ -250,6 +295,29 @@ mod tests {
             let img = rasterize(svg.as_bytes(), "ja").unwrap().to_luma8();
             assert!(img.pixels().any(|p| p.0[0] < 64), "the glyph is drawn");
         }
+    }
+
+    /// Kindle Previewer 4.0.6 writes the width of each as a share of 512px.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn natural_size_is_the_stated_one_or_the_view_box() {
+        for (attrs, size) in [
+            ("width='300' height='200' viewBox='0 0 600 400'", (300, 200)),
+            ("width='200' height='100'", (200, 100)),
+            ("width='2in' height='1in' viewBox='0 0 200 100'", (192, 96)),
+            ("viewBox='0 0 200 100'", (200, 100)),
+            ("width='200' viewBox='0,0,400,200'", (400, 200)),
+            ("height='100' viewBox='0 0 400 200'", (400, 200)),
+            ("width='50%' viewBox='0 0 200 100'", (200, 100)),
+            (
+                "width='100%' height='100%' viewBox='0 0 200 100'",
+                (496, 248),
+            ),
+        ] {
+            let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' {attrs}/>");
+            assert_eq!(natural_size(svg.as_bytes()), Some(size), "{attrs}");
+        }
+        assert_eq!(natural_size(b"GIF89a not svg"), None);
     }
 
     #[cfg(feature = "svg")]
