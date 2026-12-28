@@ -76,15 +76,15 @@ fn nearest_dictionaries_dir(start: &Path) -> Option<PathBuf> {
 fn default_sidle_dictionaries_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        return std::env::var_os("HOME")
+        std::env::var_os("HOME")
             .filter(|p| !p.is_empty())
-            .map(|h| PathBuf::from(h).join("Library/Application Support/Sidle/dictionaries"));
+            .map(|h| PathBuf::from(h).join("Library/Application Support/Sidle/dictionaries"))
     }
     #[cfg(target_os = "windows")]
     {
-        return std::env::var_os("APPDATA")
+        std::env::var_os("APPDATA")
             .filter(|p| !p.is_empty())
-            .map(|a| PathBuf::from(a).join("Sidle").join("dictionaries"));
+            .map(|a| PathBuf::from(a).join("Sidle").join("dictionaries"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
