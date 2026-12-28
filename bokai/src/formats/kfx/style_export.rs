@@ -371,7 +371,8 @@ impl ExportContext {
         inline: crate::formats::kfx::collapse::InlineBox,
     ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
         // An unstyled block still states its size when the book's dominant
-        // size is not the reader's 1rem (see `scale_font_size`). HTML gives
+        // size is not the reader's 1rem (see `scale_font_size`), and its line
+        // height when `normal` is not the 1lh of the body text. HTML gives
         // each element its computed style, so in a vertical HTML source the
         // default style is one that states `horizontal-tb`.
         let states_axis = self.survey.html_source
@@ -380,6 +381,7 @@ impl ExportContext {
             && parent_id == StyleId::DEFAULT
             && !is_link
             && !states_axis
+            && !self.normal_line_differs()
             && (self.survey.font_scale - 1.0).abs() < 1e-6
         {
             return None;
@@ -403,9 +405,43 @@ impl ExportContext {
         let parent = (parent_id != StyleId::DEFAULT)
             .then(|| style_pool.get(parent_id))
             .flatten();
-        let built = self.build_ir_style_inner(ir_style, parent, is_link, inline);
+        let mut built = self.build_ir_style_inner(ir_style, parent, is_link, inline);
+        // A block with no parent to differ from inherits the 1lh of the
+        // document, the body text's line height.
+        if parent.is_none()
+            && !is_link
+            && ir_style.display != crate::style::Display::Inline
+            && ir_style.line_height == crate::style::Length::Auto
+            && self.normal_line_differs()
+        {
+            self.state_line_height(&mut built, ir_style);
+        }
         self.ir_style_memo.insert(key, built.clone());
         Some(built)
+    }
+
+    /// Whether `line-height: normal` is another height than the body text's,
+    /// which the export makes 1lh. A KFX source leaves 1lh unstated itself.
+    fn normal_line_differs(&self) -> bool {
+        let normal = line_height_lh(
+            &crate::style::ComputedStyle::default(),
+            self.survey.normal_line_em,
+        );
+        self.survey.html_source && normal != self.survey.body_line_height_lh
+    }
+
+    fn state_line_height(
+        &self,
+        kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+        ir_style: &crate::style::ComputedStyle,
+    ) {
+        kfx_style.set(
+            KfxSymbol::LineHeight,
+            KfxValue::Dimensioned {
+                value: line_height_lh(ir_style, self.survey.normal_line_em),
+                unit: KfxSymbol::Lh,
+            },
+        );
     }
 
     /// The default style's symbol, recorded as cited. Every element resolving
@@ -450,6 +486,28 @@ impl ExportContext {
         let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
         self.state_foreign_language(&mut style, parent, style_pool);
         // An empty style resolves to the default one.
+        self.style_registry
+            .register_with_hint(style, None, &mut self.symbols)
+    }
+
+    /// The default style for loose text of a `<body>` styled `body`: with no
+    /// container to inherit from, it states the body's line height where that
+    /// is not the 1lh of the book's text.
+    pub fn default_body_text_style(
+        &mut self,
+        body: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) -> u64 {
+        let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
+        self.state_foreign_language(&mut style, body, style_pool);
+        let default = crate::style::ComputedStyle::default();
+        let ir_style = style_pool.get(body).unwrap_or(&default);
+        if self.survey.html_source
+            && line_height_lh(ir_style, self.survey.normal_line_em)
+                != self.survey.body_line_height_lh
+        {
+            self.state_line_height(&mut style, ir_style);
+        }
         self.style_registry
             .register_with_hint(style, None, &mut self.symbols)
     }

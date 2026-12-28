@@ -312,13 +312,31 @@ impl StyleRegistry {
     /// multiplies again, so even its narrowest step draws far looser than a
     /// store book. Every other `line_height` keeps its ratio to `dominant`.
     /// Block-axis margins and padding in `lh` count the element's own line
-    /// height, so they grow by the same factor and keep their length in em.
-    pub fn normalize_line_heights_to_lh(&mut self, dominant: f64) {
-        if !(dominant.is_finite() && dominant > 0.0) || dominant == 1.0 {
+    /// height, so they change by the inverse factor and keep their length in
+    /// em. No line comes out lower than `floor`: Kindle Previewer stops an
+    /// EPUB's at 0.6lh.
+    pub fn normalize_line_heights_to_lh(&mut self, dominant: f64, floor: f64) {
+        if !(dominant.is_finite() && dominant > 0.0) {
             return;
         }
         let round = |v: f64| (v * 1e5).round() / 1e5;
+        let in_lh = |style: &ComputedStyle, sym| match style.get(sym) {
+            Some(KfxValue::Dimensioned {
+                value,
+                unit: KfxSymbol::Lh,
+            }) => Some(*value),
+            _ => None,
+        };
         for (_, _, _, style) in self.styles.values_mut() {
+            let line = in_lh(style, KfxSymbol::LineHeight);
+            let raised = line
+                .map(|v| v / dominant)
+                .filter(|v| *v > 0.0 && *v < floor)
+                .map_or(1.0, |v| floor / v);
+            let factor = dominant / raised;
+            if factor == 1.0 {
+                continue;
+            }
             for sym in [
                 KfxSymbol::LineHeight,
                 KfxSymbol::MarginTop,
@@ -330,15 +348,11 @@ impl StyleRegistry {
                 KfxSymbol::PaddingLeft,
                 KfxSymbol::PaddingRight,
             ] {
-                if let Some(KfxValue::Dimensioned {
-                    value,
-                    unit: KfxSymbol::Lh,
-                }) = style.get(sym).cloned()
-                {
+                if let Some(value) = in_lh(style, sym) {
                     let scaled = if sym == KfxSymbol::LineHeight {
-                        value / dominant
+                        value / factor
                     } else {
-                        value * dominant
+                        value * factor
                     };
                     style.set(
                         sym,

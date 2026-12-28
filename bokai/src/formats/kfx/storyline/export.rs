@@ -372,7 +372,8 @@ fn walk_node_for_export(
                 // Wrap in a synthetic Paragraph, the element holding the run's
                 // style_events.
                 let mut wrapper = ElementStart::new(Role::Paragraph);
-                wrapper.style_symbol = Some(ctx.default_text_style(node.style, &chapter.styles));
+                wrapper.style_symbol =
+                    Some(ctx.default_body_text_style(node.style, &chapter.styles));
                 stream.push(KfxToken::start_element(wrapper));
                 walk_node_for_export(
                     chapter,

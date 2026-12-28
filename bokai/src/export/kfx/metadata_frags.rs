@@ -6,8 +6,9 @@ use super::*;
 /// storyline element carries a style reference.
 pub(super) fn build_style_fragments(ctx: &mut ExportContext) -> Vec<KfxFragment> {
     // The body's line height becomes 1lh, the reader's own spacing.
+    let floor = if ctx.survey.html_source { 0.6 } else { 0.0 };
     ctx.style_registry
-        .normalize_line_heights_to_lh(ctx.survey.body_line_height_lh);
+        .normalize_line_heights_to_lh(ctx.survey.body_line_height_lh, floor);
 
     // Drain the registry into Ion fragments, stamping the book's content
     // language on each. Cloned first to free the second `ctx` borrow.

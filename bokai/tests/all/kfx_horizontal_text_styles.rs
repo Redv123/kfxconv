@@ -550,8 +550,8 @@ fn horizontal_margins_are_a_percentage_of_the_page() {
 }
 
 /// The line height most of the text is set in is 1lh, `normal` body text that
-/// states none included, and the others keep their ratio to it. A margin
-/// keeps its length.
+/// states none included, and the others keep their ratio to it, `normal` text
+/// beside a body that states its own too. A margin keeps its length.
 #[test]
 fn the_body_line_height_is_the_readers_own() {
     let lh = |v: f64| Some((v, "lh".to_string()));
@@ -571,6 +571,33 @@ fn the_body_line_height_is_the_readers_own() {
         assert_eq!(ex.length("h", "line_height"), lh(heading), "{css}");
         assert_eq!(ex.length("g", "margin_top"), lh(1.25), "{css}");
     }
+
+    let css = "p { line-height: 1.5 } .w { line-height: 2 }";
+    let body = r#"<h2 class="h">題</h2>散文<div class="d">塊<div class="in">内</div></div>
+        <div class="w"><h3 class="k">包</h3></div>
+        <p class="g">正文正文<i class="i">正文</i>正文正文正文</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    for (class, want) in [
+        ("h", lh(0.8)),
+        ("d", lh(0.8)),
+        ("in", None),
+        ("w", lh(1.33334)),
+        ("k", None),
+        ("g", lh(1.0)),
+        ("i", None),
+    ] {
+        assert_eq!(ex.length(class, "line_height"), want, ".{class}");
+    }
+    let texts = ex.texts();
+    let loose = texts.iter().find(|t| t.text == "散文").expect("loose text");
+    assert_eq!(ex.length(&loose.fields["style"], "line_height"), lh(0.8));
+
+    // No line goes under 0.6lh, and the margin beside it keeps its 1.5em.
+    let css = "p { line-height: 3 } .h { font-size: 1em; margin-top: 1.5em }";
+    let body = r#"<p>正文</p><h2 class="h">題</h2><p>正文正文正文正文</p>"#;
+    let ex = Exported::new(css, &[("c1.xhtml", body)]);
+    assert_eq!(ex.length("h", "line_height"), lh(0.6));
+    assert_eq!(ex.length("h", "margin_top"), lh(2.08333));
 }
 
 /// An indent counts in percent under an ancestor's left margin too, the
