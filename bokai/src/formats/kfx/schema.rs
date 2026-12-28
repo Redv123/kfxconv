@@ -8,7 +8,6 @@ use crate::formats::kfx::transforms::{
 };
 use crate::formats::kfx::yj_properties::list_style_numbers_items;
 use crate::model::{LandmarkType, Role};
-use crate::style::{ComputedStyle, FontStyle, FontWeight};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -42,16 +41,6 @@ pub enum Strategy {
         kfx_type: KfxSymbol,
     },
 
-    /// Apply a style modifier without creating a new node.
-    ///
-    /// Usage: Bold, italic wrappers in style_events.
-    Style {
-        /// The style modification to apply.
-        modifier: StyleModifier,
-        /// KFX type symbol for export.
-        kfx_type: KfxSymbol,
-    },
-
     /// Dynamic role based on attribute presence.
     ///
     /// Usage: Format spans that become Link when link_to is present.
@@ -62,14 +51,6 @@ pub enum Strategy {
         trigger_attr: KfxSymbol,
         /// Role to use when trigger attribute is present.
         trigger_role: Role,
-        /// KFX type symbol for export.
-        kfx_type: KfxSymbol,
-    },
-
-    /// Pass-through: process children without creating a node.
-    ///
-    /// Usage: Wrapper elements that have no semantic meaning.
-    Transparent {
         /// KFX type symbol for export.
         kfx_type: KfxSymbol,
     },
@@ -94,9 +75,7 @@ impl Strategy {
         match self {
             Strategy::Structure { kfx_type, .. } => *kfx_type,
             Strategy::StructureWithModifier { kfx_type, .. } => *kfx_type,
-            Strategy::Style { kfx_type, .. } => *kfx_type,
             Strategy::Dynamic { kfx_type, .. } => *kfx_type,
-            Strategy::Transparent { kfx_type } => *kfx_type,
             Strategy::StructureWithSemanticType { kfx_type, .. } => *kfx_type,
         }
     }
@@ -117,31 +96,6 @@ pub enum ModifierEffect {
     HeadingLevel,
     /// Attribute presence switches to ordered list.
     ListOrdered,
-}
-
-/// Style modifications that can be applied without creating nodes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StyleModifier {
-    Bold,
-    Italic,
-    Underline,
-    Strikethrough,
-    Superscript,
-    Subscript,
-}
-
-impl StyleModifier {
-    /// Apply this modifier to a ComputedStyle.
-    pub fn apply(&self, style: &mut ComputedStyle) {
-        match self {
-            StyleModifier::Bold => style.font_weight = FontWeight::BOLD,
-            StyleModifier::Italic => style.font_style = FontStyle::Italic,
-            StyleModifier::Underline => style.text_decoration_underline = true,
-            StyleModifier::Strikethrough => style.text_decoration_line_through = true,
-            StyleModifier::Superscript => style.vertical_align = crate::style::VerticalAlign::Super,
-            StyleModifier::Subscript => style.vertical_align = crate::style::VerticalAlign::Sub,
-        }
-    }
 }
 
 /// Semantic attribute targets for attribute mapping.
@@ -768,8 +722,6 @@ impl KfxSchema {
                 }
             }
 
-            Strategy::Style { .. } => Role::Inline, // Style strategies don't create structure
-            Strategy::Transparent { .. } => Role::Container,
             Strategy::StructureWithSemanticType { role, .. } => *role,
         }
     }
@@ -851,12 +803,6 @@ impl KfxSchema {
         attrs
     }
 
-    /// True for a role export writes as a style_event: `Link` and `Inline`.
-    /// Every other role takes a nested container.
-    pub fn is_inline_role(&self, role: Role) -> bool {
-        matches!(role, Role::Link | Role::Inline)
-    }
-
     // =========================================================================
 
     /// Convert a KFX landmark symbol ID to IR LandmarkType.
@@ -892,12 +838,6 @@ pub fn schema() -> &'static KfxSchema {
 }
 
 // ============================================================================
-
-/// Default element role when no rule matches.
-pub const DEFAULT_ELEMENT_ROLE: Role = Role::Container;
-
-/// Default span role when no rule matches.
-pub const DEFAULT_SPAN_ROLE: Role = Role::Inline;
 
 // ============================================================================
 
@@ -943,7 +883,7 @@ mod tests {
     fn test_resolve_unknown_element() {
         let schema = KfxSchema::new();
         let role = schema.resolve_element_role(9999, |_| None);
-        assert_eq!(role, DEFAULT_ELEMENT_ROLE);
+        assert_eq!(role, Role::Container);
     }
 
     #[test]
@@ -961,7 +901,7 @@ mod tests {
     fn test_resolve_generic_span() {
         let schema = KfxSchema::new();
         let role = schema.resolve_span_role(|_| false);
-        assert_eq!(role, DEFAULT_SPAN_ROLE);
+        assert_eq!(role, Role::Inline);
     }
 
     #[test]
@@ -1027,17 +967,6 @@ mod tests {
         let schema = KfxSchema::new();
         let strategy = schema.export_strategy(Role::Paragraph).unwrap();
         assert_eq!(strategy.kfx_type(), KfxSymbol::Text);
-    }
-
-    #[test]
-    fn test_style_modifier_apply() {
-        let mut style = ComputedStyle::default();
-        StyleModifier::Bold.apply(&mut style);
-        assert!(style.is_bold());
-
-        let mut style = ComputedStyle::default();
-        StyleModifier::Italic.apply(&mut style);
-        assert!(style.is_italic());
     }
 
     #[test]

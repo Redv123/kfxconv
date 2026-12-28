@@ -29,27 +29,6 @@ pub fn sanitize_for_kfx(data: &[u8]) -> Option<Vec<u8>> {
     encode_as_jpeg(&img)
 }
 
-/// Decode any raster image and re-encode it as a baseline RGB JPEG, with the
-/// pixel dimensions — the `/DeviceRGB` + `/DCTDecode` a PDF Image XObject
-/// declares. Alpha flattens onto white. `None` past JPEG's 65535px limit.
-pub fn to_baseline_rgb_jpeg(data: &[u8], quality: u8) -> Option<(Vec<u8>, u32, u32)> {
-    let reader = ImageReader::new(std::io::Cursor::new(data))
-        .with_guessed_format()
-        .ok()?;
-    let img = reader.decode().ok()?;
-    let (w, h) = (img.width(), img.height());
-    let rgb = flatten_to_rgb(&img);
-    let (w16, h16) = (u16::try_from(w).ok()?, u16::try_from(h).ok()?);
-    if w16 == 0 || h16 == 0 {
-        return None;
-    }
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, quality)
-        .encode(&rgb, w16, h16, jpeg_encoder::ColorType::Rgb)
-        .ok()?;
-    Some((out, w, h))
-}
-
 /// Walk a JPEG, drop APP1–APP15 and COM segments, and ensure a JFIF APP0 sits
 /// right after SOI. Image data (SOS + entropy-coded scan) is copied verbatim.
 /// `None` for non-JPEG, malformed, or JFIF-clean input.

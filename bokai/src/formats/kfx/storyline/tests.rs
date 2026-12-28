@@ -1241,10 +1241,10 @@ fn ornament_hr_exports_its_background_and_suppressed_rule() {
 
     let _ = build_storyline_ion(&chapter, &mut ctx);
 
-    let (_, style) = ctx
+    let style = ctx
         .style_registry
         .styles()
-        .find(|(_, s)| s.get(KfxSymbol::BackgroundImage).is_some())
+        .find(|s| s.get(KfxSymbol::BackgroundImage).is_some())
         .expect("the ornament's style carries a background_image");
     assert_eq!(
         style.get(KfxSymbol::BackgroundImage),

@@ -320,7 +320,6 @@ fn is_name_char(c: char) -> bool {
 #[derive(Debug, Clone)]
 pub struct XPath {
     expr: Expr,
-    source: String,
 }
 
 struct Parser<'a> {
@@ -741,14 +740,7 @@ impl XPath {
         if !matches!(parser.peek(), Tok::Eof) {
             return Err(parser.err(&format!("trailing {:?}", parser.peek())));
         }
-        Ok(XPath {
-            expr,
-            source: source.to_string(),
-        })
-    }
-
-    pub fn source(&self) -> &str {
-        &self.source
+        Ok(XPath { expr })
     }
 
     /// Reinterpret the expression as an XSLT **match pattern**, which is what a

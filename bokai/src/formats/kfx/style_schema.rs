@@ -94,19 +94,6 @@ impl KfxValue {
 pub enum ColorFormat {
     /// Pack as 0xRRGGBB integer
     PackedInt,
-    /// Struct with r, g, b fields
-    RgbStruct,
-}
-
-/// Defines where a style property can be applied in KFX.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum StyleContext {
-    /// Can apply to text spans (color, bold, italic)
-    InlineSafe,
-    /// Requires a structural container (margins, alignment)
-    BlockOnly,
-    /// Can apply anywhere
-    Any,
 }
 
 /// Identifies which IR struct field a property comes from.
@@ -211,9 +198,6 @@ pub struct StylePropertyRule {
 
     /// How to convert the raw value
     pub transform: ValueTransform,
-
-    /// Where this property can be applied
-    pub context: StyleContext,
 }
 
 /// The master schema for style property mappings.
@@ -251,11 +235,6 @@ impl StyleSchema {
     #[cfg(test)]
     pub fn get_first(&self, ir_key: &str) -> Option<&StylePropertyRule> {
         self.rules.get(ir_key).and_then(|v| v.first())
-    }
-
-    /// Every rule flattened, in `ir_key` order.
-    pub fn rules(&self) -> impl Iterator<Item = &StylePropertyRule> {
-        self.rules.values().flatten()
     }
 
     /// The rules carrying an IR field mapping, in `ir_key` order.
@@ -297,7 +276,6 @@ impl StyleSchema {
                 ("lighter".into(), KfxValue::Symbol(KfxSymbol::Light)),
                 ("bolder".into(), KfxValue::Symbol(KfxSymbol::Bold)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -309,7 +287,6 @@ impl StyleSchema {
                 ("oblique".into(), KfxValue::Symbol(KfxSymbol::Oblique)),
                 ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -317,7 +294,6 @@ impl StyleSchema {
             ir_field: Some(IrField::FontSize),
             kfx_symbol: KfxSymbol::FontSize,
             transform: ValueTransform::FontSize,
-            context: StyleContext::Any,
         });
 
         // font-variant: small-caps -> glyph_transform: small_caps
@@ -329,7 +305,6 @@ impl StyleSchema {
                 ("small-caps".into(), KfxValue::Symbol(KfxSymbol::SmallCaps)),
                 ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -344,7 +319,6 @@ impl StyleSchema {
                 ("start".into(), KfxValue::Symbol(KfxSymbol::Start)),
                 ("end".into(), KfxValue::Symbol(KfxSymbol::End)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -352,7 +326,6 @@ impl StyleSchema {
             ir_field: Some(IrField::TextIndent),
             kfx_symbol: KfxSymbol::TextIndent,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -360,7 +333,6 @@ impl StyleSchema {
             ir_field: Some(IrField::LineHeight),
             kfx_symbol: KfxSymbol::LineHeight,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         // text-decoration: underline -> underline: solid
@@ -374,7 +346,6 @@ impl StyleSchema {
                 ("false".into(), KfxValue::Symbol(KfxSymbol::None)),
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // text-decoration: line-through -> strikethrough: solid
@@ -388,7 +359,6 @@ impl StyleSchema {
                 ("false".into(), KfxValue::Symbol(KfxSymbol::None)),
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // `PreserveUnit` keeps each margin's CSS unit.
@@ -398,7 +368,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MarginTop),
             kfx_symbol: KfxSymbol::MarginTop,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -406,7 +375,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MarginBottom),
             kfx_symbol: KfxSymbol::MarginBottom,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -414,7 +382,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MarginLeft),
             kfx_symbol: KfxSymbol::MarginLeft,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -422,7 +389,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MarginRight),
             kfx_symbol: KfxSymbol::MarginRight,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -430,7 +396,6 @@ impl StyleSchema {
             ir_field: Some(IrField::PaddingTop),
             kfx_symbol: KfxSymbol::PaddingTop,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -438,7 +403,6 @@ impl StyleSchema {
             ir_field: Some(IrField::PaddingBottom),
             kfx_symbol: KfxSymbol::PaddingBottom,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -446,7 +410,6 @@ impl StyleSchema {
             ir_field: Some(IrField::PaddingLeft),
             kfx_symbol: KfxSymbol::PaddingLeft,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -454,7 +417,6 @@ impl StyleSchema {
             ir_field: Some(IrField::PaddingRight),
             kfx_symbol: KfxSymbol::PaddingRight,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -464,7 +426,6 @@ impl StyleSchema {
             transform: ValueTransform::ParseColor {
                 output_format: ColorFormat::PackedInt,
             },
-            context: StyleContext::InlineSafe,
         });
 
         // text_background_color: for inline text spans
@@ -475,7 +436,6 @@ impl StyleSchema {
             transform: ValueTransform::ParseColor {
                 output_format: ColorFormat::PackedInt,
             },
-            context: StyleContext::InlineSafe,
         });
 
         // fill_color: for block container backgrounds
@@ -486,7 +446,6 @@ impl StyleSchema {
             transform: ValueTransform::ParseColor {
                 output_format: ColorFormat::PackedInt,
             },
-            context: StyleContext::BlockOnly,
         });
 
         // The three rules below place the `background_image` resource.
@@ -502,7 +461,6 @@ impl StyleSchema {
                 ("repeat-x".into(), KfxValue::Symbol(KfxSymbol::RepeatX)),
                 ("repeat-y".into(), KfxValue::Symbol(KfxSymbol::RepeatY)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -510,7 +468,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BackgroundPositionX),
             kfx_symbol: KfxSymbol::BackgroundPositionx,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -518,7 +475,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BackgroundPositionY),
             kfx_symbol: KfxSymbol::BackgroundPositiony,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -526,7 +482,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BackgroundSizeX),
             kfx_symbol: KfxSymbol::BackgroundSizex,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -534,7 +489,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BackgroundSizeY),
             kfx_symbol: KfxSymbol::BackgroundSizey,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         // vertical-align → baseline_style, an inline box's place on its line.
@@ -555,7 +509,6 @@ impl StyleSchema {
                 ),
                 ("baseline".into(), KfxValue::Symbol(KfxSymbol::TextBaseline)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // A table cell's vertical-align → yj.vertical_align, the cell
@@ -569,7 +522,6 @@ impl StyleSchema {
                 ("middle".into(), KfxValue::Symbol(KfxSymbol::Center)),
                 ("bottom".into(), KfxValue::Symbol(KfxSymbol::Bottom)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // CSS writing-mode → KFX writing_mode symbol, a block-level property
@@ -592,7 +544,6 @@ impl StyleSchema {
                     KfxValue::Symbol(KfxSymbol::VerticalLr),
                 ),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // CSS line-break → KFX line_break ($780) kinsoku strictness.
@@ -606,7 +557,6 @@ impl StyleSchema {
                 ("strict".into(), KfxValue::Symbol(KfxSymbol::Strict)),
                 ("loose".into(), KfxValue::Symbol(KfxSymbol::Loose)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // CSS text-emphasis-style → KFX text_emphasis_style symbol. The CSS
@@ -653,7 +603,6 @@ impl StyleSchema {
                     KfxValue::Symbol(KfxSymbol::OpenSesame),
                 ),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // text-emphasis-color → KFX text_emphasis_color (packed-int colour).
@@ -664,7 +613,6 @@ impl StyleSchema {
             transform: ValueTransform::ParseColor {
                 output_format: ColorFormat::PackedInt,
             },
-            context: StyleContext::InlineSafe,
         });
 
         // text-combine-upright → KFX text_combine (縦中横), inline-safe.
@@ -676,7 +624,6 @@ impl StyleSchema {
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
                 ("all".into(), KfxValue::Symbol(KfxSymbol::All)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // text-orientation → KFX text_orientation, the glyph orientation of a
@@ -695,7 +642,6 @@ impl StyleSchema {
                     KfxValue::Symbol(KfxSymbol::Sideways),
                 ),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         // text-align-last → KFX text_alignment_last. Kindle's own conversions
@@ -712,7 +658,6 @@ impl StyleSchema {
                 ("center".into(), KfxValue::Symbol(KfxSymbol::Center)),
                 ("justify".into(), KfxValue::Symbol(KfxSymbol::Justify)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -720,7 +665,6 @@ impl StyleSchema {
             ir_field: Some(IrField::LetterSpacing),
             kfx_symbol: KfxSymbol::Letterspacing,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -728,7 +672,6 @@ impl StyleSchema {
             ir_field: Some(IrField::WordSpacing),
             kfx_symbol: KfxSymbol::Wordspacing,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -741,7 +684,6 @@ impl StyleSchema {
                 ("lowercase".into(), KfxValue::Symbol(KfxSymbol::Lowercase)),
                 ("capitalize".into(), KfxValue::Symbol(KfxSymbol::Titlecase)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -753,7 +695,6 @@ impl StyleSchema {
                 ("manual".into(), KfxValue::Symbol(KfxSymbol::Manual)),
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -764,7 +705,6 @@ impl StyleSchema {
                 ("nowrap".into(), KfxValue::Bool(true)),
                 ("normal".into(), KfxValue::Bool(false)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // text-decoration-style → underline
@@ -779,7 +719,6 @@ impl StyleSchema {
                 ("double".into(), KfxValue::Symbol(KfxSymbol::Double)),
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -792,7 +731,6 @@ impl StyleSchema {
                 ("false".into(), KfxValue::Symbol(KfxSymbol::None)),
                 ("none".into(), KfxValue::Symbol(KfxSymbol::None)),
             ]),
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -802,7 +740,6 @@ impl StyleSchema {
             transform: ValueTransform::ParseColor {
                 output_format: ColorFormat::PackedInt,
             },
-            context: StyleContext::InlineSafe,
         });
 
         schema.register(StylePropertyRule {
@@ -810,7 +747,6 @@ impl StyleSchema {
             ir_field: Some(IrField::Width),
             kfx_symbol: KfxSymbol::Width,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -818,7 +754,6 @@ impl StyleSchema {
             ir_field: Some(IrField::Height),
             kfx_symbol: KfxSymbol::Height,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -826,7 +761,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MaxWidth),
             kfx_symbol: KfxSymbol::MaxWidth,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -834,7 +768,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MinHeight),
             kfx_symbol: KfxSymbol::MinHeight,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -842,7 +775,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MinWidth),
             kfx_symbol: KfxSymbol::MinWidth,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -850,7 +782,6 @@ impl StyleSchema {
             ir_field: Some(IrField::MaxHeight),
             kfx_symbol: KfxSymbol::MaxHeight,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -862,7 +793,6 @@ impl StyleSchema {
                 ("left".into(), KfxValue::Symbol(KfxSymbol::Left)),
                 ("right".into(), KfxValue::Symbol(KfxSymbol::Right)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // box_align: derived from margin-left: auto + margin-right: auto
@@ -874,7 +804,6 @@ impl StyleSchema {
                 "center".into(),
                 KfxValue::Symbol(KfxSymbol::Center),
             )]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -889,7 +818,6 @@ impl StyleSchema {
                 // Legacy CSS2 page-break-* values
                 ("page".into(), KfxValue::Symbol(KfxSymbol::Always)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -903,7 +831,6 @@ impl StyleSchema {
                 ("column".into(), KfxValue::Symbol(KfxSymbol::Column)),
                 ("page".into(), KfxValue::Symbol(KfxSymbol::Always)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -914,7 +841,6 @@ impl StyleSchema {
                 ("auto".into(), KfxValue::Symbol(KfxSymbol::Auto)),
                 ("avoid".into(), KfxValue::Symbol(KfxSymbol::Avoid)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // yj_break_before / yj_break_after
@@ -927,7 +853,6 @@ impl StyleSchema {
                 ("always".into(), KfxValue::Symbol(KfxSymbol::Always)),
                 ("avoid".into(), KfxValue::Symbol(KfxSymbol::Avoid)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -939,7 +864,6 @@ impl StyleSchema {
                 ("always".into(), KfxValue::Symbol(KfxSymbol::Always)),
                 ("avoid".into(), KfxValue::Symbol(KfxSymbol::Avoid)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // Border style transform (shared by all sides)
@@ -960,7 +884,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderStyleTop),
             kfx_symbol: KfxSymbol::BorderStyleTop,
             transform: border_style_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -968,7 +891,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderStyleRight),
             kfx_symbol: KfxSymbol::BorderStyleRight,
             transform: border_style_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -976,7 +898,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderStyleBottom),
             kfx_symbol: KfxSymbol::BorderStyleBottom,
             transform: border_style_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -984,7 +905,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderStyleLeft),
             kfx_symbol: KfxSymbol::BorderStyleLeft,
             transform: border_style_transform,
-            context: StyleContext::BlockOnly,
         });
 
         // Border widths keep their CSS units.
@@ -995,7 +915,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderWidthTop),
             kfx_symbol: KfxSymbol::BorderWeightTop,
             transform: border_width_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1003,7 +922,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderWidthRight),
             kfx_symbol: KfxSymbol::BorderWeightRight,
             transform: border_width_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1011,7 +929,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderWidthBottom),
             kfx_symbol: KfxSymbol::BorderWeightBottom,
             transform: border_width_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1019,7 +936,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderWidthLeft),
             kfx_symbol: KfxSymbol::BorderWeightLeft,
             transform: border_width_transform,
-            context: StyleContext::BlockOnly,
         });
 
         // Border colors
@@ -1032,7 +948,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderColorTop),
             kfx_symbol: KfxSymbol::BorderColorTop,
             transform: border_color_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1040,7 +955,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderColorRight),
             kfx_symbol: KfxSymbol::BorderColorRight,
             transform: border_color_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1048,7 +962,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderColorBottom),
             kfx_symbol: KfxSymbol::BorderColorBottom,
             transform: border_color_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1056,7 +969,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderColorLeft),
             kfx_symbol: KfxSymbol::BorderColorLeft,
             transform: border_color_transform,
-            context: StyleContext::BlockOnly,
         });
 
         // Border radii keep their CSS units.
@@ -1067,7 +979,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderRadiusTopLeft),
             kfx_symbol: KfxSymbol::BorderRadiusTopLeft,
             transform: border_radius_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1075,7 +986,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderRadiusTopRight),
             kfx_symbol: KfxSymbol::BorderRadiusTopRight,
             transform: border_radius_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1083,7 +993,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderRadiusBottomLeft),
             kfx_symbol: KfxSymbol::BorderRadiusBottomLeft,
             transform: border_radius_transform.clone(),
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1091,7 +1000,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderRadiusBottomRight),
             kfx_symbol: KfxSymbol::BorderRadiusBottomRight,
             transform: border_radius_transform,
-            context: StyleContext::BlockOnly,
         });
 
         schema.register(StylePropertyRule {
@@ -1102,7 +1010,6 @@ impl StyleSchema {
                 ("outside".into(), KfxValue::Symbol(KfxSymbol::Outside)),
                 ("inside".into(), KfxValue::Symbol(KfxSymbol::Inside)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // list-style-type → list_style (symbol values)
@@ -1127,7 +1034,6 @@ impl StyleSchema {
                     ])
                     .collect(),
             ),
-            context: StyleContext::BlockOnly,
         });
 
         // font-family → font_family, a string
@@ -1137,7 +1043,6 @@ impl StyleSchema {
             ir_field: Some(IrField::FontFamily),
             kfx_symbol: KfxSymbol::FontFamily,
             transform: ValueTransform::Identity,
-            context: StyleContext::InlineSafe,
         });
 
         // lang → language, a string
@@ -1146,7 +1051,6 @@ impl StyleSchema {
             ir_field: Some(IrField::Language),
             kfx_symbol: KfxSymbol::Language,
             transform: ValueTransform::Identity,
-            context: StyleContext::Any,
         });
 
         // Visibility
@@ -1159,7 +1063,6 @@ impl StyleSchema {
                 ("hidden".into(), KfxValue::Symbol(KfxSymbol::Hide)),
                 ("collapse".into(), KfxValue::Symbol(KfxSymbol::Hide)),
             ]),
-            context: StyleContext::Any,
         });
 
         // Box-sizing → sizing_bounds
@@ -1177,7 +1080,6 @@ impl StyleSchema {
                     KfxValue::Symbol(KfxSymbol::BorderBounds),
                 ),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // clear → yj.float_clear
@@ -1191,7 +1093,6 @@ impl StyleSchema {
                 ("right".into(), KfxValue::Symbol(KfxSymbol::Right)),
                 ("both".into(), KfxValue::Symbol(KfxSymbol::Both)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // orphans → keep_lines_together: { first: N }
@@ -1203,7 +1104,6 @@ impl StyleSchema {
                 field: KfxSymbol::First,
                 min_value: Some(1),
             },
-            context: StyleContext::BlockOnly,
         });
 
         // widows → keep_lines_together: { last: N }
@@ -1215,7 +1115,6 @@ impl StyleSchema {
                 field: KfxSymbol::Last,
                 min_value: Some(1),
             },
-            context: StyleContext::BlockOnly,
         });
 
         // word-break → word_break
@@ -1228,7 +1127,6 @@ impl StyleSchema {
                 ("normal".into(), KfxValue::Symbol(KfxSymbol::Normal)),
                 ("break-all".into(), KfxValue::Symbol(KfxSymbol::BreakAll)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // border-collapse → table_border_collapse (boolean: true=collapse, false=separate)
@@ -1240,7 +1138,6 @@ impl StyleSchema {
                 ("separate".into(), KfxValue::Bool(false)),
                 ("collapse".into(), KfxValue::Bool(true)),
             ]),
-            context: StyleContext::BlockOnly,
         });
 
         // border-spacing → border_spacing_vertical
@@ -1249,7 +1146,6 @@ impl StyleSchema {
             ir_field: Some(IrField::BorderSpacing),
             kfx_symbol: KfxSymbol::BorderSpacingVertical,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         // border-spacing → border_spacing_horizontal (same value to both)
@@ -1258,7 +1154,6 @@ impl StyleSchema {
             ir_field: None,
             kfx_symbol: KfxSymbol::BorderSpacingHorizontal,
             transform: ValueTransform::PreserveUnit,
-            context: StyleContext::BlockOnly,
         });
 
         schema
@@ -1305,9 +1200,7 @@ impl ValueTransform {
             ValueTransform::ParseColor { output_format } => {
                 let color = parse_css_color(raw)?;
                 match output_format {
-                    ColorFormat::PackedInt | ColorFormat::RgbStruct => {
-                        Some(KfxValue::Integer(pack_argb(color)))
-                    }
+                    ColorFormat::PackedInt => Some(KfxValue::Integer(pack_argb(color))),
                 }
             }
 
@@ -1603,6 +1496,7 @@ fn border_colour_css(c: Option<ir_style::Color>) -> Option<String> {
         .map(|c| c.to_css_string())
 }
 
+#[cfg(test)]
 pub fn extract_ir_field(
     ir_style: &ir_style::ComputedStyle,
     field: IrField,
@@ -2215,11 +2109,6 @@ impl StyleSchema {
             .flatten()
             .filter(|r| r.kfx_symbol as u64 == kfx_symbol)
             .collect()
-    }
-
-    /// Look up the first schema rule for a KFX symbol (`ir_key` order).
-    pub fn get_by_kfx_symbol(&self, kfx_symbol: u64) -> Option<&StylePropertyRule> {
-        self.get_all_by_kfx_symbol(kfx_symbol).into_iter().next()
     }
 }
 
@@ -2881,14 +2770,6 @@ pub fn import_kfx_style(
     }
 
     style
-}
-
-/// True for a style KFX export emits as a block container.
-pub fn is_block_display(style: &ir_style::ComputedStyle) -> bool {
-    matches!(
-        style.display,
-        ir_style::Display::Block | ir_style::Display::InlineBlock
-    )
 }
 
 #[cfg(test)]

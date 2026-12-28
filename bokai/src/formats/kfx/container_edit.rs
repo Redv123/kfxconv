@@ -16,12 +16,6 @@ pub enum EntityEdit {
     /// Replace with a fresh Ion value; the harness re-wraps it in an ENTY
     /// header (`create_entity_data`).
     Ion(IonValue),
-    /// Replace raw-media bytes (an image or font — stored without Ion encoding;
-    /// `create_raw_media_data`).
-    RawMedia(Vec<u8>),
-    /// Replace with ENTY-wrapped bytes, framing included.
-    /// [`Ion`](Self::Ion) and [`RawMedia`](Self::RawMedia) frame their own.
-    Bytes(Vec<u8>),
 }
 
 /// Parse `kfx_bytes`, call `edit` once per entity in index-table order, and
@@ -38,8 +32,6 @@ pub fn edit_container(
         match action {
             EntityEdit::Keep => {}
             EntityEdit::Ion(v) => pkg.set_ion(i, &v)?,
-            EntityEdit::RawMedia(b) => pkg.set_media(i, &b)?,
-            EntityEdit::Bytes(b) => pkg.set_raw(i, b)?,
         }
     }
     Ok(pkg.into_bytes())
@@ -49,7 +41,6 @@ pub fn edit_container(
 mod tests {
     use super::*;
     use crate::formats::kfx::loader;
-    use crate::formats::kfx::symbols::KfxSymbol;
 
     const FIXTURE: &str = "tests/fixtures/[小栗 虫太郎] 黒死館殺人事件 (2012).kfx";
 
@@ -92,50 +83,6 @@ mod tests {
             crate::formats::kfx::converts_to_epub(&out),
             "passthrough container must still convert to EPUB"
         );
-    }
-
-    /// A targeted `RawMedia` edit changes exactly one resource and leaves the
-    /// rest untouched — the minimal surgical-swap the harness exists for.
-    #[test]
-    fn raw_media_edit_swaps_one_resource() {
-        let kfx = std::fs::read(FIXTURE).expect("read fixture");
-        let before = loader::load(&kfx).expect("load original");
-        // Pick any raw-media resource; find the entity id that resolves to it.
-        let (target_name, _) = before
-            .raw_media
-            .iter()
-            .next()
-            .expect("fixture has raw media");
-        let new_bytes = vec![0xFF, 0xD8, 0xFF, 0xD9]; // tiny stand-in payload
-
-        let out = edit_container(&kfx, |view| {
-            if view.is_type(KfxSymbol::Bcrawmedia)
-                && before.symbols.resolve(view.id() as u64) == *target_name
-            {
-                Ok(EntityEdit::RawMedia(new_bytes.clone()))
-            } else {
-                Ok(EntityEdit::Keep)
-            }
-        })
-        .expect("edit_container");
-
-        let after = loader::load(&out).expect("rewritten container must re-load");
-        assert_eq!(
-            after.raw_media.get(target_name).map(Vec::as_slice),
-            Some(new_bytes.as_slice()),
-            "target resource holds the new bytes"
-        );
-        assert_eq!(
-            before.raw_media.len(),
-            after.raw_media.len(),
-            "no resources added or dropped by a targeted swap"
-        );
-        // Every other resource is untouched.
-        for (k, v) in &before.raw_media {
-            if k != target_name {
-                assert_eq!(after.raw_media.get(k), Some(v), "{k} must be untouched");
-            }
-        }
     }
 
     #[test]

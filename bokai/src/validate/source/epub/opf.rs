@@ -83,9 +83,6 @@ pub struct OpfLink {
     /// Whitespace-separated `rel` keywords (deduped, order lost — matches how
     /// epubcheck's vocab parser treats them as a set). Empty if absent.
     pub rel: Vec<String>,
-    /// Whitespace-separated `properties` keywords (order lost, like `rel`). Empty
-    /// if absent. Feeds the undeclared-prefix check (OPF-028).
-    pub properties: Vec<String>,
     /// The `media-type` attribute, if present.
     pub media_type: Option<String>,
     /// True if this `<link>` is a child of `<metadata>` (vs a collection link).
@@ -333,7 +330,6 @@ pub fn parse(content: &str) -> io::Result<Package> {
                         pkg.links.push(OpfLink {
                             href,
                             rel,
-                            properties,
                             media_type: attr(&e, "media-type"),
                             in_metadata,
                         });

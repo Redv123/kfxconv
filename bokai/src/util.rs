@@ -283,24 +283,6 @@ impl MediaFormat {
             MediaFormat::Binary => "application/octet-stream",
         }
     }
-
-    /// Check if this format represents an image.
-    pub fn is_image(self) -> bool {
-        matches!(
-            self,
-            MediaFormat::Jpeg
-                | MediaFormat::Png
-                | MediaFormat::Gif
-                | MediaFormat::Svg
-                | MediaFormat::WebP
-                | MediaFormat::Jxr
-        )
-    }
-
-    /// Check if this format represents a font.
-    pub fn is_font(self) -> bool {
-        matches!(self, MediaFormat::Ttf | MediaFormat::Otf)
-    }
 }
 
 /// The `MediaFormat` of `data`, read from its magic bytes, falling back to the
@@ -594,18 +576,6 @@ mod tests {
         assert_eq!(MediaFormat::Svg.mime_type(), "image/svg+xml");
         assert_eq!(MediaFormat::Ttf.mime_type(), "font/ttf");
         assert_eq!(MediaFormat::Binary.mime_type(), "application/octet-stream");
-    }
-
-    #[test]
-    fn test_media_format_classification() {
-        assert!(MediaFormat::Jpeg.is_image());
-        assert!(MediaFormat::Png.is_image());
-        assert!(!MediaFormat::Ttf.is_image());
-        assert!(!MediaFormat::Binary.is_image());
-
-        assert!(MediaFormat::Ttf.is_font());
-        assert!(MediaFormat::Otf.is_font());
-        assert!(!MediaFormat::Jpeg.is_font());
     }
 
     #[test]

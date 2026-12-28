@@ -1,7 +1,7 @@
 //! EPUB emission: the exporter plus everything it writes with.
 
-pub mod dom;
-pub mod dom_synth;
+pub(crate) mod dom;
+pub(crate) mod dom_synth;
 pub mod nav;
 pub(crate) mod normalize;
 pub mod opf;

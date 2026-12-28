@@ -8,6 +8,7 @@ use crate::font::{Face, Outlines};
 use crate::text::{draws_nothing, is_emoji_presentation};
 
 /// Whether a Kindle face maps `c` to a glyph.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub fn draws(c: char) -> bool {
     let c = u32::from(c);
     RANGES
@@ -26,6 +27,7 @@ pub fn draws(c: char) -> bool {
 /// Whether a Kindle draws the grapheme cluster `cluster` as written: it asks
 /// for no emoji presentation, and each of its characters is whitespace, has no
 /// glyph of its own, or is one a Kindle face draws.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub fn draws_cluster(cluster: &str) -> bool {
     !is_emoji_presentation(cluster)
         && cluster
@@ -51,6 +53,7 @@ pub fn draws_from(data: &[u8]) -> bool {
 
 /// Inclusive code point ranges, ascending and disjoint.
 #[rustfmt::skip]
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub const RANGES: &[(u32, u32)] = &[
     (0x0, 0x0), (0x8, 0xA), (0xD, 0xD), (0x1D, 0x1D),
     (0x20, 0x7F), (0xA0, 0x377), (0x37A, 0x37E), (0x384, 0x38A),

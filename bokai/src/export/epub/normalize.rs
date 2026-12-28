@@ -8,7 +8,7 @@ use crate::import::ChapterId;
 use crate::model::{AnchorTarget, Book, Chapter, NodeId, Role};
 use crate::style::{CssDecl, StyleId, StylePool, parse_inline_decl};
 
-use super::synth::{generate_css, synthesize_xhtml_document_with_links};
+use super::synth::{generate_css, synthesize_xhtml_document};
 
 /// Collects styles from all chapters into a unified pool.
 #[derive(Debug)]
@@ -439,7 +439,7 @@ pub fn normalize_book_with(
             let title = extract_chapter_title(ir).unwrap_or_else(|| source_path.clone());
 
             // Synthesize XHTML document
-            let result = synthesize_xhtml_document_with_links(
+            let result = synthesize_xhtml_document(
                 ir,
                 &remapped_class_list,
                 &title,

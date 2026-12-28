@@ -1,12 +1,12 @@
 //! EPUB-3 standalone validator. Catches format-level defects that corrupt
 //! downstream KFX conversion or that strict readers (Apple Books) reject.
 
-pub mod css;
-pub mod messages;
-pub mod opf;
-pub mod overlay;
-pub mod vocab;
-pub mod xml;
+pub(crate) mod css;
+pub(crate) mod messages;
+pub(crate) mod opf;
+pub(crate) mod overlay;
+pub(crate) mod vocab;
+pub(crate) mod xml;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;

@@ -10,17 +10,16 @@ mod node;
 mod notes;
 mod position;
 mod resolved;
-pub mod role_map;
+pub(crate) mod role_map;
 pub mod search;
 pub mod section_tree;
 mod semantic;
 mod text;
-pub mod toc_shape;
+pub(crate) mod toc_shape;
 
 pub use book::{
     Book, CollectionInfo, Contributor, Format, GlyphPicture, Landmark, LandmarkType, Metadata,
-    OrientationLock, PageSpread, Panel, PanelRect, PeriodicalKind, Resource, TocEntry, join_names,
-    roles_agree, sort_key_survives,
+    OrientationLock, PageSpread, Panel, PanelRect, PeriodicalKind, Resource, TocEntry,
 };
 
 pub use chapter::{Chapter, ChapterId, ChapterSummary, ChildIter, DfsIter};
@@ -41,5 +40,3 @@ pub use resolved::ResolvedLinks;
 pub use font::FontFace;
 
 pub use section_tree::{ContentBlock, SectionNode, SectionTree, extract_section_tree};
-
-pub use toc_shape::{TocNode, TocTree, merge_by_document_order, nest_by_label_indent};

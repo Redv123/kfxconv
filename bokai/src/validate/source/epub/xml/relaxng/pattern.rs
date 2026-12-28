@@ -294,12 +294,9 @@ impl Arena {
     }
 
     /// How many patterns are interned — the grammar's compiled size.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.patterns.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty()
     }
 }
 

@@ -7,7 +7,7 @@ mod epub;
 mod kfx;
 mod mobi;
 #[cfg(feature = "pdf")]
-pub mod pdf;
+pub(crate) mod pdf;
 
 pub use azw3::Azw3Importer;
 pub use epub::EpubImporter;

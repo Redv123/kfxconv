@@ -2,7 +2,6 @@
 //!
 //! Handles the binary format for KFX containers and entities.
 
-use super::fragment::{FragmentData, KfxFragment};
 use super::ion::{IonValue, IonWriter};
 use super::symbols::KfxSymbol;
 
@@ -215,14 +214,6 @@ pub fn serialize_annotated_ion(annotation_id: u64, value: &IonValue) -> Vec<u8> 
     writer.write_bvm();
     writer.write_value(&annotated);
     writer.into_bytes()
-}
-
-/// Serialize a fragment to entity data.
-pub fn serialize_fragment(fragment: &KfxFragment) -> Vec<u8> {
-    match &fragment.data {
-        FragmentData::Ion(value) => create_entity_data(value),
-        FragmentData::Raw(bytes) => create_raw_media_data(bytes),
-    }
 }
 
 /// Generate a container ID (`CR!` + 28 uppercase alphanumerics), seeded from

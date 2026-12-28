@@ -6,4 +6,4 @@ pub(crate) mod jpeg_luma;
 pub mod media_type;
 pub mod svg;
 
-pub use media_type::{ImageFormat, media_type_of};
+pub use media_type::ImageFormat;

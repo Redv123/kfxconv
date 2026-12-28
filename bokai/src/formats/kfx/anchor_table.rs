@@ -44,13 +44,6 @@ impl AnchorTable {
         Some(self.anchor_id(name))
     }
 
-    /// Forget every anchor registered on `eid`: [`Self::id_at`] reports none
-    /// there, and a nav or guide entry naming one is dropped. Call after
-    /// content emission, which reads the table to stamp its ids.
-    pub fn forget_element(&mut self, eid: i64) {
-        self.position_anchors.remove(&eid);
-    }
-
     /// Heading level (1..=6) registered at `(eid, offset)` by the `$798`
     /// headings nav, or `None`.
     pub fn heading_level_at(&self, eid: i64, offset: i64) -> Option<u8> {
@@ -68,30 +61,6 @@ impl AnchorTable {
             .unwrap_or_default();
         offsets.sort_unstable();
         offsets
-    }
-
-    /// The `<a href>` for an anchor, read against the `html-id → file` map the
-    /// emitted DOM builds: an internal anchor resolves only where its target
-    /// id was stamped. `None` for an unstamped anchor or a blank URI.
-    pub fn resolve_uri_stamped(
-        &self,
-        anchor_name: &str,
-        stamped_id_to_file: &HashMap<String, String>,
-    ) -> Option<String> {
-        // External URI (real http link); a blank placeholder is unresolvable.
-        if let Some(uri) = self.anchor_uri.get(anchor_name) {
-            return if uri.is_empty() {
-                None
-            } else {
-                Some(uri.clone())
-            };
-        }
-        // Internal position anchor — resolve to the file the stamped id is
-        // actually in (not the structural guess).
-        let &(eid, offset) = self.name_to_position.get(anchor_name)?;
-        let frag = self.id_at(eid, offset)?;
-        let file = stamped_id_to_file.get(&frag)?;
-        Some(format!("{file}#{frag}"))
     }
 
     /// Register one `$266 anchor` entity's fields under `name`: a `$186 uri`
@@ -435,23 +404,5 @@ mod tests {
         // Non-ASCII chars sanitize to `_`, which is a valid id start.
         assert_eq!(fix_html_id("日本"), "__");
         assert_eq!(fix_html_id("_x"), "_x");
-    }
-
-    #[test]
-    fn resolve_uri_stamped_rules() {
-        let mut t = AnchorTable::default();
-        let pos = position_anchor(7, 0);
-        t.register_anchor_fields("n1", pos.as_struct().unwrap());
-        let mut stamped: HashMap<String, String> = HashMap::new();
-        // Not stamped → None.
-        assert_eq!(t.resolve_uri_stamped("n1", &stamped), None);
-        stamped.insert("n1".to_string(), "ch1.xhtml".to_string());
-        assert_eq!(
-            t.resolve_uri_stamped("n1", &stamped).as_deref(),
-            Some("ch1.xhtml#n1")
-        );
-        // Blank external URI → None.
-        t.anchor_uri.insert("blank".to_string(), String::new());
-        assert_eq!(t.resolve_uri_stamped("blank", &stamped), None);
     }
 }

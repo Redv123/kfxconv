@@ -4,15 +4,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Cursor, Read, Write};
-use std::ops::Range;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::formats::epub::nav_doc::{render_landmarks_nav, render_nav_doc, render_toc_nav};
-use crate::formats::epub::spine_repair::flatten_declared;
 use crate::formats::epub::structure::{
-    basename, dir_of, rebase_toc, relativize, resolve_href, spine_documents, split_fragment,
+    dir_of, rebase_toc, relativize, resolve_href, spine_documents, split_fragment,
 };
 use crate::formats::epub::{
     OpfData, neutralize_spurious_zip64, parse_container_xml, parse_ncx, parse_opf, parse_opf_guide,
@@ -221,28 +219,6 @@ impl Changes {
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.added.is_empty() && self.removed.is_empty()
     }
-}
-
-pub fn read_member(bytes: &[u8], name: &str) -> io::Result<Option<Vec<u8>>> {
-    match read_member_inner(bytes, name) {
-        Ok(found) => Ok(found),
-        Err(first) => match neutralize_spurious_zip64(bytes) {
-            Some(repaired) => read_member_inner(&repaired, name),
-            None => Err(first),
-        },
-    }
-}
-
-fn read_member_inner(bytes: &[u8], name: &str) -> io::Result<Option<Vec<u8>>> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(io::Error::other)?;
-    let mut file = match archive.by_name(name) {
-        Ok(file) => file,
-        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-        Err(e) => return Err(io::Error::other(e)),
-    };
-    let mut data = Vec::with_capacity(usize::try_from(file.size()).unwrap_or(0));
-    file.read_to_end(&mut data)?;
-    Ok(Some(data))
 }
 
 /// The compression method the writer emits for a parsed member: `Stored` stays
@@ -740,34 +716,13 @@ pub enum MemberRole {
     Other,
 }
 
-impl MemberRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            MemberRole::Text => "text",
-            MemberRole::Style => "style",
-            MemberRole::Image => "image",
-            MemberRole::Font => "font",
-            MemberRole::Audio => "audio",
-            MemberRole::Video => "video",
-            MemberRole::Nav => "nav",
-            MemberRole::Ncx => "ncx",
-            MemberRole::Opf => "opf",
-            MemberRole::Container => "container",
-            MemberRole::Other => "other",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Member {
     pub path: String,
     pub id: Option<String>,
-    pub media_type: Option<String>,
     pub role: MemberRole,
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub spine_index: Option<usize>,
-    pub label: Option<String>,
-    pub size: usize,
-    pub text: bool,
 }
 
 pub fn members(pkg: &EpubPackage) -> io::Result<Vec<Member>> {
@@ -788,10 +743,6 @@ pub fn members(pkg: &EpubPackage) -> io::Result<Vec<Member>> {
             let abs = format!("{opf_base}{}", percent_decode(href));
             spine_index.entry(abs).or_insert(i);
         }
-    }
-    let mut labels: HashMap<String, String> = HashMap::new();
-    for (label, href) in flatten_declared(pkg, &opf, &opf_base) {
-        labels.entry(basename(&href)).or_insert(label);
     }
     let nav_path = opf
         .nav_href
@@ -816,16 +767,11 @@ pub fn members(pkg: &EpubPackage) -> io::Result<Vec<Member>> {
                 nav_path.as_deref(),
                 ncx_path.as_deref(),
             );
-            let text = is_text(role, media_type.as_deref(), path);
             Member {
                 path: path.to_string(),
                 id,
-                media_type,
                 role,
                 spine_index: spine_index.get(path).copied(),
-                label: labels.get(&basename(path)).cloned(),
-                size: pkg.get(path).map_or(0, <[u8]>::len),
-                text,
             }
         })
         .collect())
@@ -882,32 +828,6 @@ fn role_of(
             "mp4" | "webm" | "m4v" => MemberRole::Video,
             _ => MemberRole::Other,
         },
-    }
-}
-
-fn is_text(role: MemberRole, media_type: Option<&str>, path: &str) -> bool {
-    match role {
-        MemberRole::Text
-        | MemberRole::Style
-        | MemberRole::Nav
-        | MemberRole::Ncx
-        | MemberRole::Opf
-        | MemberRole::Container => true,
-        MemberRole::Font | MemberRole::Audio | MemberRole::Video => false,
-        MemberRole::Image => {
-            media_type.is_some_and(|m| m.contains("svg")) || path.ends_with(".svg")
-        }
-        MemberRole::Other => {
-            let mt = media_type.unwrap_or("").to_ascii_lowercase();
-            mt.starts_with("text/")
-                || mt.contains("xml")
-                || mt.contains("json")
-                || mt.contains("javascript")
-                || matches!(
-                    path.rsplit('.').next().unwrap_or(""),
-                    "xml" | "txt" | "js" | "json" | "smil" | "pls"
-                )
-        }
     }
 }
 
@@ -2031,7 +1951,7 @@ pub fn merge_with_next(pkg: &mut EpubPackage, path: &str) -> io::Result<Changes>
     Ok(changes)
 }
 
-fn member_text(pkg: &EpubPackage, path: &str) -> io::Result<String> {
+pub(crate) fn member_text(pkg: &EpubPackage, path: &str) -> io::Result<String> {
     let bytes = pkg
         .get(path)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no member {path}")))?;
@@ -2851,451 +2771,6 @@ pub(crate) fn html5_doctype(text: &str) -> String {
     format!("{}<!DOCTYPE html>{}", &text[..start], &text[end..])
 }
 
-/// One grapheme cluster of a book's text: how often it occurs and the content
-/// documents it occurs in, in spine order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextCluster {
-    pub text: String,
-    pub count: usize,
-    pub documents: Vec<String>,
-}
-
-/// A face to embed in a book and the grapheme clusters it is to draw.
-#[derive(Debug, Clone)]
-pub struct FaceEmbed {
-    /// The family the face is declared under, numbered where the book's stylesheets name it.
-    pub family: String,
-    /// The member's file name, such as `NotoSansKhojki-Subset.ttf`.
-    pub file_name: String,
-    /// The font file.
-    pub data: Vec<u8>,
-    /// The clusters the face draws.
-    pub clusters: Vec<String>,
-}
-
-/// Elements whose text is not body text, or which a `span` cannot enter.
-const NOT_BODY_TEXT: &[&str] = &["head", "script", "style", "svg", "math", "textarea"];
-
-/// The grapheme clusters of the spine's body text that `drawn` rejects and no face the book
-/// ships covers (only faces `face_draws` accepts), in order of first appearance. Character
-/// references count as their characters; attribute values and `NOT_BODY_TEXT` do not.
-pub fn uncovered_clusters(
-    pkg: &EpubPackage,
-    drawn: impl Fn(&str) -> bool,
-    face_draws: impl Fn(&crate::font::Face) -> bool,
-) -> io::Result<Vec<TextCluster>> {
-    let all = members(pkg)?;
-    let fonts: Vec<&[u8]> = all
-        .iter()
-        .filter(|m| m.role == MemberRole::Font)
-        .filter_map(|m| pkg.get(&m.path))
-        .collect();
-    let faces: Vec<crate::font::Face> = fonts
-        .iter()
-        .flat_map(|data| {
-            (0..crate::font::Face::count(data))
-                .filter_map(move |i| crate::font::Face::parse(data, i))
-        })
-        .filter(|face| face_draws(face))
-        .collect();
-    let mut verdicts: HashMap<String, bool> = HashMap::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut out: Vec<TextCluster> = Vec::new();
-    for doc in content_documents(&all) {
-        let text = member_text(pkg, &doc)?;
-        for_each_cluster(&text, |cluster, _| {
-            let uncovered = match verdicts.get(cluster) {
-                Some(&uncovered) => uncovered,
-                None => {
-                    let uncovered =
-                        !drawn(cluster) && !faces.iter().any(|f| f.covers_cluster(cluster));
-                    verdicts.insert(cluster.to_string(), uncovered);
-                    uncovered
-                }
-            };
-            if !uncovered {
-                return;
-            }
-            match seen.get(cluster) {
-                Some(&i) => {
-                    out[i].count += 1;
-                    if out[i].documents.last() != Some(&doc) {
-                        out[i].documents.push(doc.clone());
-                    }
-                }
-                None => {
-                    seen.insert(cluster.to_string(), out.len());
-                    out.push(TextCluster {
-                        text: cluster.to_string(),
-                        count: 1,
-                        documents: vec![doc.clone()],
-                    });
-                }
-            }
-        });
-    }
-    Ok(out)
-}
-
-/// The book's font members whose data `draws` rejects.
-pub fn fonts_drawing_nothing(
-    pkg: &EpubPackage,
-    draws: impl Fn(&[u8]) -> bool,
-) -> io::Result<Vec<String>> {
-    Ok(members(pkg)?
-        .into_iter()
-        .filter(|m| m.role == MemberRole::Font)
-        .filter(|m| pkg.get(&m.path).is_some_and(|data| !draws(data)))
-        .map(|m| m.path)
-        .collect())
-}
-
-/// Remove the font members `fonts` from the book, with their manifest items
-/// and every stylesheet `@font-face` rule whose `url()` sources all name them.
-/// Rules that set the families stay: a family no face declares falls back.
-pub fn remove_fonts(pkg: &mut EpubPackage, fonts: &[String]) -> io::Result<Changes> {
-    let mut changes = Changes::default();
-    for m in members(pkg)? {
-        if m.role != MemberRole::Style {
-            continue;
-        }
-        let Some(bytes) = pkg.get(&m.path) else {
-            continue;
-        };
-        let css = decode_text(bytes, extract_xml_encoding(bytes)).into_owned();
-        let spans = font_faces_of(&css, &source::scan(&css), &dir_of(&m.path), fonts);
-        if spans.is_empty() {
-            continue;
-        }
-        pkg.replace(&m.path, cut(&css, &spans).into_bytes());
-        changes.touch(&m.path);
-    }
-    for font in fonts {
-        if !pkg.remove(font) {
-            continue;
-        }
-        remove_manifest_item(pkg, font)?;
-        changes.drop(font);
-        let name = font.rsplit('/').next().unwrap_or(font);
-        changes.note(format!("{name} removed"));
-    }
-    if !changes.removed.is_empty() {
-        changes.touch(&pkg.opf_path()?);
-    }
-    Ok(changes)
-}
-
-/// The spans of the `@font-face` rules among `items`, of a stylesheet in
-/// `dir`, whose `url()` sources all name members of `fonts`.
-fn font_faces_of(css: &str, items: &[Item], dir: &str, fonts: &[String]) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    for item in items {
-        match &item.kind {
-            Kind::Block { name, inner, .. } if name.eq_ignore_ascii_case("font-face") => {
-                let urls: Vec<String> = source::block_items(&css[inner.0..inner.1])
-                    .into_iter()
-                    .filter_map(|it| match it {
-                        BlockItem::Decl(name, value) if name.eq_ignore_ascii_case("src") => {
-                            Some(value)
-                        }
-                        _ => None,
-                    })
-                    .flat_map(|value| crate::html::css_urls(&value))
-                    .collect();
-                let named = |url: &String| {
-                    let path = url.split(['?', '#']).next().unwrap_or(url);
-                    fonts.contains(&resolve_href(dir, path))
-                };
-                if !urls.is_empty() && urls.iter().all(named) {
-                    spans.push((item.start, item.end));
-                }
-            }
-            Kind::Group { body, .. } => spans.extend(font_faces_of(css, body, dir, fonts)),
-            _ => {}
-        }
-    }
-    spans
-}
-
-/// Embed `faces` as font members declared in a new stylesheet, each run of their clusters in
-/// body text wrapped in a `span` whose class sets the face's family, normal weight and normal
-/// style `!important`. A face whose clusters never occur stays out.
-pub fn embed_fonts(pkg: &mut EpubPackage, faces: &[FaceEmbed]) -> io::Result<Changes> {
-    let mut changes = Changes::default();
-    let opf_path = pkg.opf_path()?;
-    let opf_dir = dir_of(&opf_path);
-    let opf_raw = pkg.opf_bytes()?;
-    let opf = parse_opf(&decode_text(opf_raw, extract_xml_encoding(opf_raw)))
-        .map_err(io::Error::other)?;
-    let epub2 = opf.version.starts_with('2');
-    let all = members(pkg)?;
-    let declared: String = all
-        .iter()
-        .filter(|m| m.role == MemberRole::Style)
-        .map(|m| text_of(pkg, &m.path))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-
-    let mut families: Vec<String> = Vec::with_capacity(faces.len());
-    let mut classes: Vec<String> = Vec::with_capacity(faces.len());
-    let mut by_cluster: HashMap<&str, usize> = HashMap::new();
-    for (i, face) in faces.iter().enumerate() {
-        let taken = |name: &str| {
-            let lower = name.to_lowercase();
-            declared.contains(&lower) || families.iter().any(|f| f.to_lowercase() == lower)
-        };
-        let family = (1..)
-            .map(|n| match n {
-                1 => face.family.clone(),
-                n => format!("{} {n}", face.family),
-            })
-            .find(|f| !taken(f))
-            .unwrap_or_else(|| face.family.clone());
-        let base = class_for(&family);
-        let class = (1..)
-            .map(|n| match n {
-                1 => base.clone(),
-                n => format!("{base}-{n}"),
-            })
-            .find(|c| !declared.contains(&format!(".{c}")) && !classes.contains(c))
-            .unwrap_or(base);
-        families.push(family);
-        classes.push(class);
-        for cluster in &face.clusters {
-            by_cluster.entry(cluster.as_str()).or_insert(i);
-        }
-    }
-
-    let mut used = vec![0usize; faces.len()];
-    let mut rewritten: Vec<(String, String)> = Vec::new();
-    for doc in content_documents(&all) {
-        let text = member_text(pkg, &doc)?;
-        let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
-        for_each_cluster(&text, |cluster, range| {
-            let Some(&face) = by_cluster.get(cluster) else {
-                return;
-            };
-            used[face] += 1;
-            match runs.last_mut() {
-                Some((last, f)) if *f == face && last.end == range.start => last.end = range.end,
-                _ => runs.push((range, face)),
-            }
-        });
-        if runs.is_empty() {
-            continue;
-        }
-        let mut out = String::with_capacity(text.len() + 48 * runs.len());
-        let mut at = 0;
-        for (range, face) in runs {
-            out.push_str(&text[at..range.start]);
-            out.push_str("<span class=\"");
-            out.push_str(&classes[face]);
-            out.push_str("\">");
-            out.push_str(&text[range.clone()]);
-            out.push_str("</span>");
-            at = range.end;
-        }
-        out.push_str(&text[at..]);
-        rewritten.push((doc, out));
-    }
-    if rewritten.is_empty() {
-        changes.note("none of the clusters occurs in body text; nothing embedded");
-        return Ok(changes);
-    }
-
-    let font_dir = all
-        .iter()
-        .find(|m| m.role == MemberRole::Font)
-        .map(|m| dir_of(&m.path))
-        .unwrap_or_else(|| format!("{opf_dir}fonts/"));
-    let css_dir = all
-        .iter()
-        .find(|m| m.role == MemberRole::Style)
-        .map(|m| dir_of(&m.path))
-        .unwrap_or_else(|| opf_dir.clone());
-    let sheet = free_path(pkg, &format!("{css_dir}embedded-fonts.css"));
-    let sheet_dir = dir_of(&sheet);
-    let mut css = String::new();
-    for (i, face) in faces.iter().enumerate() {
-        if used[i] == 0 {
-            continue;
-        }
-        let path = free_path(pkg, &format!("{font_dir}{}", face.file_name));
-        let media_type = font_media_type(&path, epub2);
-        pkg.set(&path, face.data.clone());
-        add_manifest_item(pkg, &path, media_type)?;
-        changes.add(&path, media_type);
-        let family = css_string(&families[i]);
-        let url = css_string(&relativize(&sheet_dir, &path).replace(' ', "%20"));
-        css.push_str(&format!(
-            "@font-face {{\n  font-family: \"{family}\";\n  font-style: normal;\n  font-weight: normal;\n  src: url(\"{url}\");\n}}\n\nspan.{} {{\n  font-family: \"{family}\" !important;\n  font-style: normal !important;\n  font-weight: normal !important;\n}}\n\n",
-            classes[i]
-        ));
-        changes.note(format!(
-            "{} embedded for {} occurrence{}",
-            families[i],
-            used[i],
-            if used[i] == 1 { "" } else { "s" }
-        ));
-    }
-    pkg.set(&sheet, css.into_bytes());
-    add_manifest_item(pkg, &sheet, "text/css")?;
-    changes.add(&sheet, "text/css");
-
-    for (doc, text) in rewritten {
-        let href = relativize(&dir_of(&doc), &sheet).replace(' ', "%20");
-        pkg.set(&doc, link_stylesheet(&text, &href).into_bytes());
-        changes.touch(&doc);
-    }
-    changes.touch(&opf_path);
-    Ok(changes)
-}
-
-/// The spine's XHTML documents, in reading order.
-fn content_documents(all: &[Member]) -> Vec<String> {
-    let mut docs: Vec<(usize, &str)> = all
-        .iter()
-        .filter(|m| matches!(m.role, MemberRole::Text | MemberRole::Nav))
-        .filter_map(|m| m.spine_index.map(|i| (i, m.path.as_str())))
-        .collect();
-    docs.sort_unstable();
-    docs.into_iter().map(|(_, p)| p.to_string()).collect()
-}
-
-/// Calls `f` with each grapheme cluster of an XHTML document's body text and
-/// the byte range of `text` it was read from.
-fn for_each_cluster(text: &str, mut f: impl FnMut(&str, Range<usize>)) {
-    use unicode_segmentation::UnicodeSegmentation;
-    let mut outside = 0usize;
-    for tok in tokens(text) {
-        match tok {
-            Tok::Tag {
-                name,
-                closing,
-                self_closing,
-                ..
-            } => {
-                let local = name.rsplit(':').next().unwrap_or(&name);
-                if !self_closing && NOT_BODY_TEXT.contains(&local) {
-                    outside = if closing {
-                        outside.saturating_sub(1)
-                    } else {
-                        outside + 1
-                    };
-                }
-            }
-            Tok::Text { start, end } if outside == 0 => {
-                let (resolved, origin) = resolve_references(&text[start..end]);
-                for (at, cluster) in resolved.grapheme_indices(true) {
-                    let first = origin[at].start;
-                    let last = origin[at + cluster.len() - 1].end;
-                    f(cluster, start + first..start + last);
-                }
-            }
-            Tok::Text { .. } => {}
-        }
-    }
-}
-
-/// The text of a run of raw XHTML text: character references resolved, and
-/// comments, processing instructions, CDATA sections and declarations left
-/// out. Beside it, for each byte, the range of `raw` it was read from.
-fn resolve_references(raw: &str) -> (String, Vec<Range<usize>>) {
-    let mut text = String::with_capacity(raw.len());
-    let mut origin = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        let rest = &raw[i..];
-        if rest.starts_with('<') {
-            let skip = if rest.starts_with("<!--") {
-                rest.find("-->").map(|e| e + 3)
-            } else if rest.starts_with("<![CDATA[") {
-                rest.find("]]>").map(|e| e + 3)
-            } else if rest.starts_with("<?") {
-                rest.find("?>").map(|e| e + 2)
-            } else {
-                rest.find('>').map(|e| e + 1)
-            };
-            i += skip.unwrap_or(rest.len());
-            continue;
-        }
-        if rest.starts_with('&')
-            && let Some(semi) = rest[1..].find(';').filter(|n| *n <= 32)
-            && let Some(value) = super::parser::resolve_entity(&rest[1..1 + semi])
-        {
-            let unit = i..i + semi + 2;
-            origin.extend(std::iter::repeat_n(unit, value.len()));
-            text.push_str(&value);
-            i += semi + 2;
-            continue;
-        }
-        let Some(c) = rest.chars().next() else {
-            break;
-        };
-        origin.extend(std::iter::repeat_n(i..i + c.len_utf8(), c.len_utf8()));
-        text.push(c);
-        i += c.len_utf8();
-    }
-    (text, origin)
-}
-
-/// `text` with a stylesheet link to `href` at the end of its `head`, or in a
-/// new `head` before `body`.
-fn link_stylesheet(text: &str, href: &str) -> String {
-    let link = format!(
-        "<link href=\"{}\" rel=\"stylesheet\" type=\"text/css\"/>",
-        escape_attr(href)
-    );
-    let lower = text.to_ascii_lowercase();
-    if let Some(at) = lower.find("</head>") {
-        return format!("{}{link}{}", &text[..at], &text[at..]);
-    }
-    match lower.find("<body") {
-        Some(at) => format!("{}<head>{link}</head>{}", &text[..at], &text[at..]),
-        None => text.to_string(),
-    }
-}
-
-/// A class name for `family`: `font-` and its letters and digits, lowercase,
-/// runs of anything else as one hyphen.
-fn class_for(family: &str) -> String {
-    let mut out = String::from("font");
-    let mut separated = true;
-    for c in family.chars() {
-        if c.is_ascii_alphanumeric() {
-            if separated {
-                out.push('-');
-                separated = false;
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            separated = true;
-        }
-    }
-    if out == "font" {
-        out.push_str("-embedded");
-    }
-    out
-}
-
-/// The content of a double-quoted CSS string holding `s`.
-fn css_string(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// The media type of a font member, as EPUB 3 names it or as EPUB 2 readers
-/// know it.
-fn font_media_type(path: &str, epub2: bool) -> &'static str {
-    let otf = path.to_ascii_lowercase().ends_with(".otf");
-    match (otf, epub2) {
-        (false, false) => "font/ttf",
-        (true, false) => "font/otf",
-        (false, true) => "application/x-font-ttf",
-        (true, true) => "application/vnd.ms-opentype",
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -3460,21 +2935,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn read_member_matches_the_full_parse() {
-        let epub = read_fixture();
-        let pkg = EpubPackage::parse(&epub).expect("parse");
-        let css = read_member(&epub, "OEBPS/style.css")
-            .expect("read")
-            .expect("present");
-        assert_eq!(pkg.get("OEBPS/style.css"), Some(css.as_slice()));
-        assert!(
-            read_member(&epub, "OEBPS/missing.css")
-                .expect("read")
-                .is_none()
-        );
-    }
-
-    #[test]
     fn parse_rejects_non_zip() {
         assert!(EpubPackage::parse(b"not a zip at all").is_err());
     }
@@ -3627,14 +3087,11 @@ pub(crate) mod tests {
         assert_eq!(by_path("OEBPS/cover.jpg").role, MemberRole::Image);
         assert_eq!(by_path("OEBPS/stray.bin").role, MemberRole::Other);
         assert!(by_path("OEBPS/stray.bin").id.is_none());
-        assert!(!by_path("OEBPS/cover.jpg").text);
-        assert!(by_path("OEBPS/style.css").text);
-        assert_eq!(by_path("OEBPS/style.css").size, 15);
         assert_eq!(by_path("OEBPS/style.css").id.as_deref(), Some("css"));
     }
 
     #[test]
-    fn spine_documents_are_numbered_in_reading_order_and_labelled() {
+    fn spine_documents_are_numbered_in_reading_order() {
         let pkg = fixture();
         let list = members(&pkg).expect("members");
         let mut spine: Vec<&Member> = list.iter().filter(|m| m.spine_index.is_some()).collect();
@@ -3645,9 +3102,7 @@ pub(crate) mod tests {
         );
         assert_eq!(spine[0].spine_index, Some(0));
         assert_eq!(spine[1].spine_index, Some(1));
-        assert_eq!(spine[0].label.as_deref(), Some("One"));
-        assert_eq!(spine[1].label, None);
-        assert!(spine.iter().all(|m| m.role == MemberRole::Text && m.text));
+        assert!(spine.iter().all(|m| m.role == MemberRole::Text));
     }
 
     #[test]
@@ -4011,100 +3466,6 @@ pub(crate) mod tests {
         assert!(errors(&after) < errors(&before));
     }
 
-    const GLYPH_DOC: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>😀 a</title><link href=\"../styles/main.css\" rel=\"stylesheet\" type=\"text/css\"/></head><body><p class=\"x\" title=\"😀\">Hi 😀😀 and &#x1F600; then 👋🏽 or 👋.</p><p>\u{1121C}b<!-- 😀 --></p><script>var s = \"😀\";</script><svg xmlns=\"http://www.w3.org/2000/svg\"><text>😀</text></svg></body></html>";
-
-    pub(crate) fn glyph_book() -> EpubPackage {
-        package_from(&[
-            (
-                "OEBPS/content.opf",
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"uid\">\n  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"uid\">urn:uuid:7b1c3a52-5f0e-4a36-9b7e-2f4c1d9e8a10</dc:identifier><dc:title>Glyphs</dc:title><dc:language>en</dc:language><meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta></metadata>\n  <manifest>\n    <item href=\"nav.xhtml\" id=\"nav\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n    <item href=\"text/a.xhtml\" id=\"a\" media-type=\"application/xhtml+xml\" properties=\"svg scripted\"/>\n    <item href=\"text/b.xhtml\" id=\"b\" media-type=\"application/xhtml+xml\"/>\n    <item href=\"styles/main.css\" id=\"css\" media-type=\"text/css\"/>\n  </manifest>\n  <spine>\n    <itemref idref=\"a\"/>\n    <itemref idref=\"b\"/>\n  </spine>\n</package>\n",
-            ),
-            (
-                "OEBPS/nav.xhtml",
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Contents</title></head><body><nav epub:type=\"toc\"><ol><li><a href=\"text/a.xhtml\">A</a></li><li><a href=\"text/b.xhtml\">B</a></li></ol></nav></body></html>",
-            ),
-            ("OEBPS/text/a.xhtml", GLYPH_DOC),
-            (
-                "OEBPS/text/b.xhtml",
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>b</title></head><body><p>plain</p></body></html>",
-            ),
-            ("OEBPS/styles/main.css", "p { margin: 0 }\n"),
-        ])
-    }
-
-    fn ascii_only(cluster: &str) -> bool {
-        cluster.is_ascii()
-    }
-
-    pub(crate) fn glyph_faces() -> Vec<FaceEmbed> {
-        vec![
-            FaceEmbed {
-                family: "Test Emoji".to_string(),
-                file_name: "TestEmoji.ttf".to_string(),
-                data: crate::font::tests::face_covering(&['😀', '👋', '\u{1F3FD}']),
-                clusters: vec!["😀".to_string(), "👋🏽".to_string()],
-            },
-            FaceEmbed {
-                family: "Test Khojki".to_string(),
-                file_name: "TestKhojki.ttf".to_string(),
-                data: crate::font::tests::face_covering(&['\u{1121C}']),
-                clusters: vec!["\u{1121C}".to_string()],
-            },
-            FaceEmbed {
-                family: "Unused".to_string(),
-                file_name: "Unused.ttf".to_string(),
-                data: crate::font::tests::face_covering(&['Ω']),
-                clusters: vec!["Ω".to_string()],
-            },
-        ]
-    }
-
-    fn any_face(_: &crate::font::Face) -> bool {
-        true
-    }
-
-    #[test]
-    fn fonts_that_draw_nothing_are_found_and_removed() {
-        let mut pkg = glyph_book();
-        pkg.set(
-            "OEBPS/fonts/Inert-Colour.ttf",
-            crate::font::tests::color_face(16),
-        );
-        add_manifest_item(&mut pkg, "OEBPS/fonts/Inert-Colour.ttf", "font/ttf").unwrap();
-        pkg.set(
-            "OEBPS/fonts/drawn.ttf",
-            crate::font::tests::face_covering(&['\u{1121C}']),
-        );
-        add_manifest_item(&mut pkg, "OEBPS/fonts/drawn.ttf", "font/ttf").unwrap();
-        let sheet = "OEBPS/styles/fonts.css";
-        pkg.set(
-            sheet,
-            b"@font-face {\n  font-family: \"Inert\";\n  src: url(\"../fonts/Inert-Colour.ttf?v=1\") format(\"truetype\");\n}\n@font-face {\n  font-family: \"Drawn\";\n  src: url(../fonts/drawn.ttf);\n}\n@font-face {\n  font-family: \"Both\";\n  src: url(../fonts/Inert-Colour.ttf), url(../fonts/drawn.ttf);\n}\nspan.inert { font-family: \"Inert\"; }\n"
-                .to_vec(),
-        );
-        add_manifest_item(&mut pkg, sheet, "text/css").unwrap();
-
-        let inert =
-            fonts_drawing_nothing(&pkg, crate::formats::kfx::device_glyphs::draws_from).unwrap();
-        assert_eq!(inert, vec!["OEBPS/fonts/Inert-Colour.ttf".to_string()]);
-
-        let changes = remove_fonts(&mut pkg, &inert).unwrap();
-        assert_eq!(
-            changes.removed,
-            vec!["OEBPS/fonts/Inert-Colour.ttf".to_string()]
-        );
-        assert_eq!(changes.notes, vec!["Inert-Colour.ttf removed".to_string()]);
-        assert!(pkg.get("OEBPS/fonts/Inert-Colour.ttf").is_none());
-        assert!(pkg.get("OEBPS/fonts/drawn.ttf").is_some());
-        let opf = text(&pkg, "OEBPS/content.opf");
-        assert!(!opf.contains("Inert-Colour.ttf") && opf.contains("drawn.ttf"));
-        assert_eq!(
-            text(&pkg, sheet),
-            "@font-face {\n  font-family: \"Drawn\";\n  src: url(../fonts/drawn.ttf);\n}\n@font-face {\n  font-family: \"Both\";\n  src: url(../fonts/Inert-Colour.ttf), url(../fonts/drawn.ttf);\n}\nspan.inert { font-family: \"Inert\"; }\n"
-        );
-        assert!(changes.changed.contains(&sheet.to_string()));
-    }
-
     #[test]
     fn a_cut_rule_takes_one_of_the_blank_lines_around_it() {
         let css = "a {}\n\nb {\n  x: y;\n}\n\nc {}\n";
@@ -4121,146 +3482,5 @@ pub(crate) mod tests {
         assert_eq!(cut("a {}\r\n\r\nb {}\r\n", &[(0, 4)]), "b {}\r\n");
         assert_eq!(cut("a {} b {}\n", &[(5, 9)]), "a {} \n");
         assert_eq!(cut("a {}\nb {}\nc {}\n", &[(5, 9)]), "a {}\nc {}\n");
-    }
-
-    #[test]
-    fn uncovered_clusters_read_body_text_only() {
-        let pkg = glyph_book();
-        let found = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
-        let summary: Vec<(&str, usize)> =
-            found.iter().map(|c| (c.text.as_str(), c.count)).collect();
-        assert_eq!(
-            summary,
-            vec![("😀", 3), ("👋🏽", 1), ("👋", 1), ("\u{1121C}", 1)]
-        );
-        assert_eq!(found[0].documents, vec!["OEBPS/text/a.xhtml".to_string()]);
-    }
-
-    #[test]
-    fn a_face_the_book_ships_covers_its_characters() {
-        let mut pkg = glyph_book();
-        pkg.set(
-            "OEBPS/fonts/k.ttf",
-            crate::font::tests::face_covering(&['\u{1121C}']),
-        );
-        add_manifest_item(&mut pkg, "OEBPS/fonts/k.ttf", "font/ttf").unwrap();
-        let found = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
-        assert!(found.iter().all(|c| c.text != "\u{1121C}"));
-        assert_eq!(found.len(), 3);
-
-        let found = uncovered_clusters(&pkg, ascii_only, |_| false).unwrap();
-        assert_eq!(found.len(), 4, "a face that does not draw covers nothing");
-    }
-
-    #[test]
-    fn embedding_wraps_clusters_and_links_one_stylesheet() {
-        let mut pkg = glyph_book();
-        let changes = embed_fonts(&mut pkg, &glyph_faces()).unwrap();
-        let a = text(&pkg, "OEBPS/text/a.xhtml");
-        assert!(a.contains("<title>😀 a</title>"));
-        assert!(a.contains("title=\"😀\""));
-        assert!(a.contains(
-            "Hi <span class=\"font-test-emoji\">😀😀</span> and <span class=\"font-test-emoji\">&#x1F600;</span> then <span class=\"font-test-emoji\">👋🏽</span> or 👋."
-        ));
-        assert!(a.contains("<p><span class=\"font-test-khojki\">\u{1121C}</span>b<!-- 😀 --></p>"));
-        assert!(a.contains("var s = \"😀\";"));
-        assert!(a.contains("<text>😀</text>"));
-        assert!(a.contains(
-            "<link href=\"../styles/embedded-fonts.css\" rel=\"stylesheet\" type=\"text/css\"/></head>"
-        ));
-        assert_eq!(
-            text(&pkg, "OEBPS/text/b.xhtml"),
-            text(&glyph_book(), "OEBPS/text/b.xhtml")
-        );
-
-        let css = text(&pkg, "OEBPS/styles/embedded-fonts.css");
-        assert!(css.contains(
-            "@font-face {\n  font-family: \"Test Emoji\";\n  font-style: normal;\n  font-weight: normal;\n  src: url(\"../fonts/TestEmoji.ttf\");\n}"
-        ));
-        assert!(css.contains("span.font-test-emoji {\n  font-family: \"Test Emoji\" !important;"));
-        assert!(css.contains("span.font-test-khojki"));
-        assert!(!css.contains("Unused"));
-        assert!(pkg.get("OEBPS/fonts/Unused.ttf").is_none());
-        assert_eq!(
-            changes.added,
-            vec![
-                (
-                    "OEBPS/fonts/TestEmoji.ttf".to_string(),
-                    "font/ttf".to_string()
-                ),
-                (
-                    "OEBPS/fonts/TestKhojki.ttf".to_string(),
-                    "font/ttf".to_string()
-                ),
-                (
-                    "OEBPS/styles/embedded-fonts.css".to_string(),
-                    "text/css".to_string()
-                ),
-            ]
-        );
-        assert!(changes.changed.contains(&"OEBPS/text/a.xhtml".to_string()));
-        assert!(changes.changed.contains(&"OEBPS/content.opf".to_string()));
-        let opf = text(&pkg, "OEBPS/content.opf");
-        assert!(opf.contains("href=\"fonts/TestEmoji.ttf\""));
-        assert!(opf.contains("href=\"styles/embedded-fonts.css\""));
-
-        let left = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
-        assert!(left.is_empty(), "{left:?}");
-    }
-
-    #[test]
-    fn embedding_again_takes_fresh_names() {
-        let mut pkg = glyph_book();
-        embed_fonts(&mut pkg, &glyph_faces()[..1]).unwrap();
-        let again = vec![FaceEmbed {
-            family: "Test Emoji".to_string(),
-            file_name: "TestEmoji.ttf".to_string(),
-            data: crate::font::tests::face_covering(&['👋']),
-            clusters: vec!["👋".to_string()],
-        }];
-        let changes = embed_fonts(&mut pkg, &again).unwrap();
-        assert_eq!(changes.added[0].0, "OEBPS/fonts/TestEmoji-2.ttf");
-        assert_eq!(changes.added[1].0, "OEBPS/styles/embedded-fonts-2.css");
-        let css = text(&pkg, "OEBPS/styles/embedded-fonts-2.css");
-        assert!(css.contains("font-family: \"Test Emoji 2\";"));
-        assert!(css.contains("span.font-test-emoji-2 {"));
-        let a = text(&pkg, "OEBPS/text/a.xhtml");
-        assert!(a.contains("or <span class=\"font-test-emoji-2\">👋</span>."));
-        assert!(a.contains("<span class=\"font-test-emoji\">👋🏽</span>"));
-    }
-
-    #[test]
-    fn embedding_nothing_that_occurs_changes_nothing() {
-        let mut pkg = glyph_book();
-        let changes = embed_fonts(&mut pkg, &glyph_faces()[2..]).unwrap();
-        assert!(changes.is_empty());
-        assert!(pkg.get("OEBPS/styles/embedded-fonts.css").is_none());
-    }
-
-    #[cfg(feature = "validate")]
-    #[test]
-    fn embedding_adds_no_validation_errors() {
-        let mut epub3 = glyph_book();
-        let before = epub3.to_bytes().unwrap();
-        embed_fonts(&mut epub3, &glyph_faces()).unwrap();
-        let added = crate::validate::source::added_errors(&before, &epub3.to_bytes().unwrap());
-        assert!(added.is_empty(), "{added:?}");
-
-        let mut epub2 = epub2();
-        epub2.set(
-            "OEBPS/b.xhtml",
-            b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>b</title></head><body><p id=\"x\">b \xF0\x9F\x98\x80</p></body></html>".to_vec(),
-        );
-        let before = epub2.to_bytes().unwrap();
-        let changes = embed_fonts(&mut epub2, &glyph_faces()).unwrap();
-        assert_eq!(
-            changes.added[0],
-            (
-                "OEBPS/TestEmoji.ttf".to_string(),
-                "application/x-font-ttf".to_string()
-            )
-        );
-        let added = crate::validate::source::added_errors(&before, &epub2.to_bytes().unwrap());
-        assert!(added.is_empty(), "{added:?}");
     }
 }

@@ -536,8 +536,7 @@ impl<'a> TransformContext<'a> {
             }
 
             // Skip other node types
-            ArenaNodeData::Document | ArenaNodeData::Comment(_) | ArenaNodeData::Doctype { .. } => {
-            }
+            ArenaNodeData::Document | ArenaNodeData::Comment | ArenaNodeData::Doctype => {}
         }
     }
 

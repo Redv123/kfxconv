@@ -12,14 +12,15 @@ pub(crate) fn is_html_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r')
 }
 
-pub use arena::{ArenaDom, ArenaNode, ArenaNodeData, ArenaNodeId};
+#[cfg(feature = "validate")]
+pub use arena::ArenaNodeId;
+pub use arena::{ArenaDom, ArenaNodeData};
+#[cfg(feature = "validate")]
+pub use element_ref::BokoSelectors;
 pub(crate) use element_ref::any_element_matches;
-pub use element_ref::{BokoSelectors, ElementRef};
-pub use optimize::optimize;
 pub use panels::parse_panels;
-pub use transform::user_agent_stylesheet;
 
-pub use crate::style::{Declaration, Origin, Specificity, Stylesheet};
+pub use crate::style::{Origin, Stylesheet};
 
 use html5ever::driver::ParseOpts;
 use html5ever::tendril::TendrilSink;
@@ -90,15 +91,6 @@ fn with_user_agent(author_stylesheets: &[(Stylesheet, Origin)]) -> Vec<(Styleshe
     let mut all = vec![(transform::user_agent_stylesheet(), Origin::UserAgent)];
     all.extend_from_slice(author_stylesheets);
     all
-}
-
-/// Compile HTML bytes to IR.
-pub fn compile_html_bytes(html: &[u8], author_stylesheets: &[(Stylesheet, Origin)]) -> Chapter {
-    let hint_encoding = crate::util::extract_xml_encoding(html);
-
-    let html_str = crate::util::decode_text(html, hint_encoding);
-
-    compile_html(&html_str, author_stylesheets)
 }
 
 /// Extract stylesheet links and inline styles from HTML.
@@ -305,33 +297,6 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
         && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-pub fn css_import_targets(src: &str, base: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    inline_css_imports(src, base, |child| {
-        targets.push(child.to_string());
-        None
-    });
-    targets
-}
-
-/// The targets of the `url(` functions in `value`, as written.
-pub(crate) fn css_urls(value: &str) -> Vec<String> {
-    let mut urls = Vec::new();
-    let mut i = 0;
-    while let Some(at) = value[i..].find(['u', 'U']) {
-        let pos = i + at;
-        if starts_with_ignore_case(&value[pos..], "url(")
-            && let Some((url, end)) = url_function(value, pos)
-        {
-            urls.push(url.to_string());
-            i = end;
-        } else {
-            i = pos + 1;
-        }
-    }
-    urls
-}
-
 fn quoted_url(src: &str, q_pos: usize) -> Option<(&str, usize)> {
     let bytes = src.as_bytes();
     let quote = bytes[q_pos];
@@ -386,20 +351,19 @@ mod tests {
         assert!(out.contains("body {}"));
     }
 
-    #[test]
-    fn css_urls_reads_every_url_function() {
-        assert_eq!(
-            css_urls(
-                "url(\"a b.ttf\") format(\"truetype\"), local(Foo), URL( c.woff ), url('d.otf?#iefix')"
-            ),
-            vec!["a b.ttf", "c.woff", "d.otf?#iefix"]
-        );
-        assert!(css_urls("local(\"Unicode\")").is_empty());
+    /// The sheets [`inline_css_imports`] asks for.
+    fn import_targets(src: &str, base: &str) -> Vec<String> {
+        let mut targets = Vec::new();
+        inline_css_imports(src, base, |child| {
+            targets.push(child.to_string());
+            None
+        });
+        targets
     }
 
     #[test]
     fn handles_bare_url_function_and_lists_targets() {
-        let targets = css_import_targets(
+        let targets = import_targets(
             "@import url(flow0007.css);\n@import 'flow0008.css';",
             "OEBPS/Styles/flow0011.css",
         );
@@ -418,7 +382,7 @@ mod tests {
             ".x { color: red; }\n@import \"late.css\";\n",
         );
         assert_eq!(
-            css_import_targets(css, "OEBPS/style/book.css"),
+            import_targets(css, "OEBPS/style/book.css"),
             ["OEBPS/style/a.css", "OEBPS/style/b.css"]
         );
     }
@@ -511,14 +475,6 @@ mod tests {
             .map(|r| cssparser::ToCss::to_css_string(&r.selectors[0]))
             .collect();
         assert_eq!(selectors, [".b", ".c"], "{css}");
-    }
-
-    #[test]
-    fn test_compile_html_bytes() {
-        let html = b"<p>Bytes test</p>";
-        let chapter = compile_html_bytes(html, &[]);
-
-        assert!(chapter.node_count() > 1);
     }
 
     #[test]

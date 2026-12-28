@@ -161,16 +161,16 @@ pub(super) fn build_book_metadata_fragment(
     // audit → capability → title when `fixed_layout_book`.
     let mut categories: Vec<MetadataCategory> = if ctx.fixed_layout_book {
         vec![
-            MetadataCategory::KindleAudit,
-            MetadataCategory::KindleCapability,
-            MetadataCategory::KindleTitle,
+            MetadataCategory::Audit,
+            MetadataCategory::Capability,
+            MetadataCategory::Title,
         ]
     } else {
         vec![
-            MetadataCategory::KindleEbook,
-            MetadataCategory::KindleTitle,
-            MetadataCategory::KindleAudit,
-            MetadataCategory::KindleCapability,
+            MetadataCategory::Ebook,
+            MetadataCategory::Title,
+            MetadataCategory::Audit,
+            MetadataCategory::Capability,
         ]
     };
     let fixed_layout_lock = ctx
@@ -178,22 +178,22 @@ pub(super) fn build_book_metadata_fragment(
         .then_some(meta.orientation_lock)
         .flatten();
     if fixed_layout_lock.is_some() {
-        categories.push(MetadataCategory::KindleEbook);
+        categories.push(MetadataCategory::Ebook);
     }
 
     let categorised: Vec<IonValue> = categories
         .iter()
         .map(|&cat| {
-            // `KindleEbook` under `fixed_layout_book` holds
+            // `Ebook` under `fixed_layout_book` holds
             // `book_orientation_lock` alone.
             let mut entries = match (cat, fixed_layout_lock) {
-                (MetadataCategory::KindleEbook, Some(lock)) => vec![(
+                (MetadataCategory::Ebook, Some(lock)) => vec![(
                     "book_orientation_lock",
                     MetadataValue::Text(lock.kindle_value().to_string()),
                 )],
                 _ => build_category_entries(cat, meta, &meta_ctx),
             };
-            if cat == MetadataCategory::KindleCapability && ctx.fixed_layout_book {
+            if cat == MetadataCategory::Capability && ctx.fixed_layout_book {
                 entries.extend(fixed_layout_capabilities(
                     ctx.double_page_spread,
                     ctx.publisher_panels,

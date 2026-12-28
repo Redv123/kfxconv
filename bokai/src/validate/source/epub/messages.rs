@@ -1210,6 +1210,7 @@ pub const CATALOG: &[KnownMessage] = &[
 ];
 
 /// The catalog entry for `id` (e.g. `"RSC-007"`), if epubcheck defines it.
+#[cfg(test)]
 pub fn lookup(id: &str) -> Option<&'static KnownMessage> {
     CATALOG.iter().find(|m| m.id == id)
 }

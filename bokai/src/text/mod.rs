@@ -1,7 +1,6 @@
 //! Text services below the style and document layers: rules about characters and
 //! words.
 
-pub mod hyphenation;
 #[cfg(feature = "ja-segment")]
 pub mod ja_segment;
 #[cfg(feature = "ja-segment")]
@@ -45,30 +44,6 @@ pub fn is_emoji_presentation(cluster: &str) -> bool {
         )
 }
 
-/// Whether the grapheme cluster `cluster` is an emoji: in emoji presentation,
-/// or holding an emoji character at U+1F000 or above, the planes of
-/// pictographs.
-pub fn is_emoji(cluster: &str) -> bool {
-    is_emoji_presentation(cluster)
-        || cluster
-            .chars()
-            .any(|c| c as u32 >= 0x1F000 && c.is_emoji_char())
-}
-
-/// Whether `c` is in a CJK ideograph, kana or Hangul block, or is a full/halfwidth
-/// form.
-pub fn is_cjk(c: char) -> bool {
-    matches!(c as u32,
-        0x3040..=0x30FF |
-        0x3400..=0x4DBF |
-        0x4E00..=0x9FFF |
-        0xF900..=0xFAFF |
-        0xFF00..=0xFFEF |
-        0xAC00..=0xD7AF |
-        0x20000..=0x2FA1F
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,7 +80,5 @@ mod tests {
         for cluster in ["✈", "♀", "1", "😀\u{FE0E}", "a", ""] {
             assert!(!is_emoji_presentation(cluster), "{cluster:?}");
         }
-        assert!(is_emoji("🏳") && !is_emoji_presentation("🏳"));
-        assert!(!is_emoji("✈") && !is_emoji("\u{1121C}"));
     }
 }

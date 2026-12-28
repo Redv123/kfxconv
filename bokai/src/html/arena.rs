@@ -40,13 +40,9 @@ pub enum ArenaNodeData {
     /// Text content.
     Text(String),
     /// Comment (ignored but needed for TreeSink).
-    Comment(String),
+    Comment,
     /// Document type declaration.
-    Doctype {
-        name: String,
-        public_id: String,
-        system_id: String,
-    },
+    Doctype,
 }
 
 /// HTML attribute.
@@ -209,22 +205,13 @@ impl ArenaDom {
     }
 
     /// Create a new comment node.
-    pub fn create_comment(&mut self, text: String) -> ArenaNodeId {
-        self.alloc(ArenaNode::new(ArenaNodeData::Comment(text)))
+    pub fn create_comment(&mut self) -> ArenaNodeId {
+        self.alloc(ArenaNode::new(ArenaNodeData::Comment))
     }
 
     /// Create a doctype node.
-    pub fn create_doctype(
-        &mut self,
-        name: String,
-        public_id: String,
-        system_id: String,
-    ) -> ArenaNodeId {
-        self.alloc(ArenaNode::new(ArenaNodeData::Doctype {
-            name,
-            public_id,
-            system_id,
-        }))
+    pub fn create_doctype(&mut self) -> ArenaNodeId {
+        self.alloc(ArenaNode::new(ArenaNodeData::Doctype))
     }
 
     /// Append a child to a parent node.
@@ -311,6 +298,7 @@ impl ArenaDom {
     }
 
     /// Get node by id attribute.
+    #[cfg(test)]
     pub fn get_by_id(&self, id: &str) -> Option<ArenaNodeId> {
         self.id_map.get(id).copied()
     }
@@ -318,11 +306,6 @@ impl ArenaDom {
     /// Get the number of nodes.
     pub fn len(&self) -> usize {
         self.nodes.len()
-    }
-
-    /// Check if the DOM is empty (only has document root).
-    pub fn is_empty(&self) -> bool {
-        self.nodes.len() <= 1
     }
 
     /// Iterate over children of a node.
@@ -450,12 +433,6 @@ impl ArenaDom {
     pub fn is_element(&self, id: ArenaNodeId) -> bool {
         self.get(id)
             .is_some_and(|n| matches!(n.data, ArenaNodeData::Element { .. }))
-    }
-
-    /// Check if node is a text node.
-    pub fn is_text(&self, id: ArenaNodeId) -> bool {
-        self.get(id)
-            .is_some_and(|n| matches!(n.data, ArenaNodeData::Text(_)))
     }
 
     /// Get text content of a text node.

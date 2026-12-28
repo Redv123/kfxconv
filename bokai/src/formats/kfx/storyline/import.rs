@@ -659,6 +659,7 @@ fn ruby_over(events: &[SpanStart], at: usize) -> Option<(&SpanStart, &str)> {
 /// Build an IR chapter from a token stream over a stack of open elements,
 /// applying each token's semantics map. `styles` looks a style definition up
 /// by name and `symbols` resolves a style symbol id to one.
+#[cfg(test)]
 pub fn build_ir_from_tokens<F>(
     tokens: &TokenStream,
     symbols: &SymbolTable,

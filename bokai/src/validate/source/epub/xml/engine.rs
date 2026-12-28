@@ -28,8 +28,6 @@ pub enum ResourceKind {
     Container,
     /// `META-INF/encryption.xml`.
     Encryption,
-    /// `META-INF/metadata.xml`.
-    Metadata,
     /// The package document.
     Package,
     Xhtml,
@@ -67,9 +65,6 @@ impl ResourceKind {
             (ResourceKind::Encryption, true) => {
                 &["30/ocf-encryption-30.rnc", "30/ocf-encryption-30.sch"]
             }
-            // There is no EPUB 2 `META-INF/metadata.xml` schema.
-            (ResourceKind::Metadata, false) => &[],
-            (ResourceKind::Metadata, true) => &["30/ocf-metadata-30.rnc", "30/ocf-metadata-30.sch"],
             (ResourceKind::Package, false) => &["20/rng/opf.rng", "20/sch/opf.sch"],
             // The five collection assertion sets are unconditional in EPUB 3:
             // each keys on a `<collection>` role, so a package without
@@ -664,7 +659,6 @@ mod tests {
         for kind in [
             Container,
             Encryption,
-            Metadata,
             Package,
             Xhtml,
             Nav,

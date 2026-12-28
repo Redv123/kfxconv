@@ -1,7 +1,7 @@
 //! MOBI/AZW3 format support (read-only).
 
 pub mod fonts;
-mod headers;
+pub(crate) mod headers;
 pub mod huffcdic;
 pub(crate) mod index;
 pub mod metadata;
@@ -24,10 +24,9 @@ use std::io;
 use crate::io::ByteSource;
 
 pub use parser::{
-    Compression, Encoding, ExthHeader, HuffCdicReader, MobiFormat, MobiHeader, NULL_INDEX,
-    NcxEntry, PdbInfo, TocNode, build_toc_from_ncx, detect_font_type, detect_format,
-    detect_image_type, is_metadata_record, parse_exth, parse_fdst, parse_ncx_index, read_index,
-    strip_trailing_data,
+    Encoding, ExthHeader, MobiFormat, MobiHeader, NULL_INDEX, PdbInfo, TocNode, build_toc_from_ncx,
+    detect_format, detect_image_type, is_metadata_record, parse_exth, parse_fdst, parse_ncx_index,
+    read_index,
 };
 
 /// Sniff PDB + MOBI header + EXTH from a byte source and classify the format.

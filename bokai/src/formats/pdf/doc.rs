@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io;
 
 use lopdf::xref::XrefEntry;
-use lopdf::{Dictionary, Document, Object, ObjectId, ObjectStream, Stream, StringFormat};
+use lopdf::{Dictionary, Document, Object, ObjectId, ObjectStream, Stream};
 
 /// Load a PDF from memory, repairing the object streams lopdf drops.
 pub fn load_pdf(bytes: &[u8]) -> io::Result<Document> {
@@ -111,19 +111,6 @@ pub(crate) fn decode_pdf_string(b: &[u8]) -> String {
     } else {
         b.iter().map(|&c| pdfdoc_to_char(c)).collect()
     }
-}
-
-/// Encode a Rust string as a PDF text string object — the inverse of
-/// [`decode_pdf_string`], for the write side.
-pub(crate) fn encode_pdf_string(s: &str) -> Object {
-    if s.is_ascii() {
-        return Object::String(s.as_bytes().to_vec(), StringFormat::Literal);
-    }
-    let mut bytes = vec![0xFE, 0xFF];
-    for unit in s.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_be_bytes());
-    }
-    Object::String(bytes, StringFormat::Hexadecimal)
 }
 
 /// Map one PDFDocEncoding byte to its Unicode char.
@@ -269,38 +256,17 @@ mod tests {
         assert_eq!(decode_pdf_string(b"caf\xe9"), "caf\u{00E9}");
     }
 
-    /// ASCII encodes to a plain literal; non-ASCII to UTF-16BE hex with a BOM.
     #[test]
-    fn encode_picks_literal_for_ascii_and_utf16_otherwise() {
-        match encode_pdf_string("Plain Title") {
-            Object::String(b, StringFormat::Literal) => assert_eq!(b, b"Plain Title"),
-            other => panic!("expected a literal string, got {other:?}"),
+    fn decodes_both_text_string_encodings() {
+        for text in ["", "人間失格", "Caf\u{e9}", "\u{1F600} beyond the BMP"] {
+            let mut bytes = vec![0xFE, 0xFF];
+            bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+            assert_eq!(decode_pdf_string(&bytes), text);
         }
-        match encode_pdf_string("人間失格") {
-            Object::String(b, StringFormat::Hexadecimal) => {
-                assert_eq!(&b[..2], &[0xFE, 0xFF], "UTF-16BE BOM");
-            }
-            other => panic!("expected a hex string, got {other:?}"),
-        }
-    }
-
-    /// The codec round-trips: whatever we encode, `decode_pdf_string` recovers.
-    /// This is the property the metadata editor depends on.
-    #[test]
-    fn encode_decode_roundtrip() {
-        for s in [
-            "Plain ASCII Title",
-            "人間失格",
-            "Caf\u{e9} — “Quoted”",
-            "Q&A: <Draft> (v2)",
-            "",
-            "\u{1F600} emoji beyond the BMP",
-        ] {
-            let Object::String(bytes, _) = encode_pdf_string(s) else {
-                panic!("encode must produce a string object");
-            };
-            assert_eq!(decode_pdf_string(&bytes), s, "round-trip for {s:?}");
-        }
+        assert_eq!(
+            decode_pdf_string(b"Q&A: <Draft> \x84 v2"),
+            "Q&A: <Draft> — v2"
+        );
     }
 
     #[test]

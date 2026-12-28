@@ -56,15 +56,13 @@ mod tests;
 pub use export::ir_to_tokens;
 use export::*;
 use import::*;
-pub use import::{
-    SectionTemplate, Styles, apply_section_template, build_ir_from_tokens,
-    build_ir_from_tokens_anchored, parse_storyline_to_ir, tokenize_storyline,
-};
+pub use import::{SectionTemplate, Styles, apply_section_template, parse_storyline_to_ir};
 pub use ion_synth::tokens_to_ion;
 #[cfg(test)]
 use ion_synth::*;
 
 /// Build a storyline Ion structure from an IR chapter.
+#[cfg(test)]
 pub fn build_storyline_ion(chapter: &Chapter, ctx: &mut ExportContext) -> IonValue {
     let tokens = ir_to_tokens(chapter, ctx);
     tokens_to_ion(&tokens, ctx)

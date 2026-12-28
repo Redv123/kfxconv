@@ -5,8 +5,8 @@ pub mod aozora;
 pub mod epub;
 pub mod kfx;
 pub mod krds;
-pub mod markdown;
-pub mod mobi;
+pub(crate) mod markdown;
+pub(crate) mod mobi;
 #[cfg(feature = "nbk")]
 pub mod nbk;
 pub mod pdf;

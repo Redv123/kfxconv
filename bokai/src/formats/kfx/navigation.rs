@@ -87,6 +87,7 @@ pub fn extract_anchors(book: &BookData) -> AnchorTable {
 }
 
 /// Extract the TOC tree from the `nav_type=toc` container.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub fn extract_toc(
     book: &BookData,
     element_id_to_filename: &std::collections::HashMap<i64, String>,
@@ -134,9 +135,6 @@ pub fn nav_unit_target(fields: &[(u64, IonValue)]) -> Option<i64> {
 /// points.
 pub struct Landmark {
     pub landmark_type: LandmarkType,
-    /// The landmark's own label, or the type's name when it carried none:
-    /// `cover-nav-unit` is a pipeline placeholder, not a display label.
-    pub label: String,
     /// The element the landmark targets, when it names one.
     pub eid: Option<i64>,
 }
@@ -162,12 +160,8 @@ pub fn landmarks(book: &BookData) -> Vec<Landmark> {
             else {
                 continue;
             };
-            let label = nav_unit_label(fields)
-                .filter(|l| l != "cover-nav-unit" && l != "Untitled")
-                .unwrap_or_else(|| landmark_type.default_label().to_string());
             out.push(Landmark {
                 landmark_type,
-                label,
                 eid: nav_unit_target(fields),
             });
         }
@@ -177,6 +171,7 @@ pub fn landmarks(book: &BookData) -> Vec<Landmark> {
 
 /// One `$393 nav_unit` → [`TocEntry`], recursively. `None` for the entries
 /// calibre drops: blank labels and the `heading-nav-unit` placeholder.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 fn nav_unit_to_entry(
     entry: &IonValue,
     element_id_to_filename: &std::collections::HashMap<i64, String>,

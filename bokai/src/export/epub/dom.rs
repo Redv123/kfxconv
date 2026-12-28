@@ -52,11 +52,6 @@ impl Element {
         }
     }
 
-    pub fn remove_attr(&mut self, name: &str) -> Option<String> {
-        let pos = self.attrs.iter().position(|(k, _)| k == name)?;
-        Some(self.attrs.remove(pos).1)
-    }
-
     pub fn has_attr(&self, name: &str) -> bool {
         self.attrs.iter().any(|(k, _)| k == name)
     }
@@ -140,42 +135,9 @@ impl Dom {
         n
     }
 
-    /// Set `el`'s inline text, expanding `'\n'` into `<br/>` children.
-    pub fn set_inline_text(&mut self, el: NodeId, text: &str) {
-        let mut parts = text.split('\n');
-        if let Some(first) = parts.next() {
-            self.nodes[el].text = Some(first.to_string());
-        }
-        for part in parts {
-            let br = self.sub_element(el, "br");
-            self.nodes[br].tail = Some(part.to_string());
-        }
-    }
-
     /// Find `child`'s index in `parent.children`.
     pub fn child_index(&self, parent: NodeId, child: NodeId) -> Option<usize> {
         self.nodes[parent].children.iter().position(|&c| c == child)
-    }
-
-    /// Remove `child` from its parent. Doesn't free the node.
-    pub fn remove_from_parent(&mut self, child: NodeId) {
-        if let Some(parent) = self.nodes[child].parent {
-            if let Some(idx) = self.child_index(parent, child) {
-                self.nodes[parent].children.remove(idx);
-            }
-            self.nodes[child].parent = None;
-        }
-    }
-
-    /// Replace `old`'s position in its parent with `new`. Both must exist.
-    pub fn replace(&mut self, old: NodeId, new: NodeId) {
-        if let Some(parent) = self.nodes[old].parent
-            && let Some(idx) = self.child_index(parent, old)
-        {
-            self.nodes[parent].children[idx] = new;
-            self.nodes[new].parent = Some(parent);
-            self.nodes[old].parent = None;
-        }
     }
 
     /// Serialize the subtree rooted at `id` to an XHTML string.
@@ -219,11 +181,6 @@ impl Dom {
     /// Number of nodes (debug / metrics).
     pub fn len(&self) -> usize {
         self.nodes.len()
-    }
-
-    /// True when the DOM holds no nodes.
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
     }
 }
 
@@ -278,13 +235,6 @@ pub fn new_book_part(title: &str) -> (Dom, NodeId, NodeId, NodeId) {
     dom.get_mut(title_el).text = Some(title.to_string());
     let body = dom.sub_element(html, "body");
     (dom, html, head, body)
-}
-
-/// Helper map from node id → CSS class names. Used by the stylesheet
-/// dedupe pass.
-#[derive(Default)]
-pub struct ClassMap {
-    pub by_node: HashMap<NodeId, Vec<String>>,
 }
 
 /// Assemble the final chapter file: XML declaration + HTML5 doctype + the
@@ -343,22 +293,6 @@ const BLOCK_TAGS: &[&str] = &[
 
 fn is_block_tag(tag: &str) -> bool {
     BLOCK_TAGS.contains(&tag)
-}
-
-/// Calibre's `is_inline_only`: an `<svg>`, or an inline tag whose every
-/// descendant is inline-only. Decides whether a `<div>` can become a `<span>`.
-pub fn is_inline_only(dom: &Dom, id: NodeId) -> bool {
-    let tag = dom.get(id).tag.as_str();
-    if tag == "svg" {
-        return true;
-    }
-    if !matches!(
-        tag,
-        "a" | "audio" | "img" | "rb" | "rt" | "ruby" | "span" | "video"
-    ) {
-        return false;
-    }
-    dom.get(id).children.iter().all(|&c| is_inline_only(dom, c))
 }
 
 /// Strip every `<span>` that carries no styling: no meaningful attribute, no

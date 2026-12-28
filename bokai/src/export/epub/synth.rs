@@ -2,7 +2,7 @@
 //! direct string building, styled with `.c<N>` classes derived from the
 //! computed-style pool ([`generate_css`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::model::{Chapter, NodeId, Role};
@@ -19,65 +19,9 @@ pub struct SynthesisResult {
     pub assets: HashSet<String>,
 }
 
-/// Synthesize XHTML from an IR chapter.
-pub fn synthesize_html(ir: &Chapter, style_map: &HashMap<StyleId, String>) -> SynthesisResult {
-    let resolver = HashMapResolver { map: style_map };
-    synthesize_html_with_resolver(ir, &resolver)
-}
-
-pub fn synthesize_html_with_class_list(
-    ir: &Chapter,
-    class_list: &[Option<&str>],
-) -> SynthesisResult {
-    let resolver = ClassListResolver { list: class_list };
-    synthesize_html_with_resolver(ir, &resolver)
-}
-
-fn synthesize_html_with_resolver<R: StyleResolver>(ir: &Chapter, resolver: &R) -> SynthesisResult {
-    let mut ctx = SynthesisContext {
-        out: String::new(),
-        assets: HashSet::new(),
-        ir,
-        resolver,
-        indent_level: 0,
-        href_resolver: None,
-        source_styles: None,
-    };
-
-    // Walk children of root (skip the root node itself)
-    for child_id in ir.children(NodeId::ROOT) {
-        walk_node(child_id, &mut ctx);
-    }
-
-    SynthesisResult {
-        body: ctx.out,
-        assets: ctx.assets,
-    }
-}
-
-/// Synthesize a complete XHTML document (with DOCTYPE, html, head, body).
+/// Synthesize a complete XHTML document (with DOCTYPE, html, head, body),
+/// resolving links and source classes through the hooks given.
 pub fn synthesize_xhtml_document(
-    ir: &Chapter,
-    style_map: &HashMap<StyleId, String>,
-    title: &str,
-    stylesheet_href: Option<&str>,
-) -> SynthesisResult {
-    let body_result = synthesize_html(ir, style_map);
-    synthesize_xhtml_from_body(body_result, title, stylesheet_href)
-}
-
-pub fn synthesize_xhtml_document_with_class_list(
-    ir: &Chapter,
-    class_list: &[Option<&str>],
-    title: &str,
-    stylesheet_href: Option<&str>,
-) -> SynthesisResult {
-    synthesize_xhtml_document_with_links(ir, class_list, title, stylesheet_href, None, None)
-}
-
-/// [`synthesize_xhtml_document_with_class_list`] with link and class
-/// resolution.
-pub fn synthesize_xhtml_document_with_links(
     ir: &Chapter,
     class_list: &[Option<&str>],
     title: &str,
@@ -85,12 +29,11 @@ pub fn synthesize_xhtml_document_with_links(
     href_resolver: Option<&dyn Fn(&str) -> LinkOutcome>,
     source_styles: Option<&SourceStyles<'_>>,
 ) -> SynthesisResult {
-    let resolver = ClassListResolver { list: class_list };
     let mut ctx = SynthesisContext {
         out: String::new(),
         assets: HashSet::new(),
         ir,
-        resolver: &resolver,
+        class_list,
         indent_level: 0,
         href_resolver,
         source_styles,
@@ -149,11 +92,12 @@ fn synthesize_xhtml_from_body(
 }
 
 /// Context for the synthesis walk.
-struct SynthesisContext<'a, R: StyleResolver> {
+struct SynthesisContext<'a> {
     out: String,
     assets: HashSet<String>,
     ir: &'a Chapter,
-    resolver: &'a R,
+    /// The class of each style, by `StyleId` index.
+    class_list: &'a [Option<&'a str>],
     indent_level: usize,
     /// Optional link resolution (see [`LinkOutcome`]); `None` emits hrefs
     /// verbatim.
@@ -163,7 +107,7 @@ struct SynthesisContext<'a, R: StyleResolver> {
     source_styles: Option<&'a SourceStyles<'a>>,
 }
 
-impl<R: StyleResolver> SynthesisContext<'_, R> {
+impl SynthesisContext<'_> {
     fn indent(&mut self) {
         for _ in 0..self.indent_level {
             self.out.push_str("  ");
@@ -172,7 +116,7 @@ impl<R: StyleResolver> SynthesisContext<'_, R> {
 }
 
 /// Walk a node and emit its HTML.
-fn walk_node<R: StyleResolver>(id: NodeId, ctx: &mut SynthesisContext<'_, R>) {
+fn walk_node(id: NodeId, ctx: &mut SynthesisContext<'_>) {
     let Some(node) = ctx.ir.node(id) else {
         return;
     };
@@ -235,7 +179,7 @@ fn walk_node<R: StyleResolver>(id: NodeId, ctx: &mut SynthesisContext<'_, R>) {
             escape_xml_into(&mut attrs, s);
             attrs.push('"');
         }
-    } else if let Some(class) = ctx.resolver.class_for(style_id) {
+    } else if let Some(class) = ctx.class_list.get(style_id.0 as usize).copied().flatten() {
         write!(attrs, " class=\"{}\"", class).unwrap();
     }
 
@@ -359,30 +303,6 @@ fn walk_node<R: StyleResolver>(id: NodeId, ctx: &mut SynthesisContext<'_, R>) {
     }
 }
 
-trait StyleResolver {
-    fn class_for(&self, id: StyleId) -> Option<&str>;
-}
-
-struct HashMapResolver<'a> {
-    map: &'a HashMap<StyleId, String>,
-}
-
-impl StyleResolver for HashMapResolver<'_> {
-    fn class_for(&self, id: StyleId) -> Option<&str> {
-        self.map.get(&id).map(|s| s.as_str())
-    }
-}
-
-struct ClassListResolver<'a> {
-    list: &'a [Option<&'a str>],
-}
-
-impl StyleResolver for ClassListResolver<'_> {
-    fn class_for(&self, id: StyleId) -> Option<&str> {
-        self.list.get(id.0 as usize).copied().flatten()
-    }
-}
-
 /// Map an IR Role to an HTML tag name.
 ///
 /// Returns (tag_name, is_void_element, is_block_element).
@@ -473,6 +393,11 @@ mod tests {
     use crate::model::Node;
     use crate::style::{ComputedStyle, FontWeight};
 
+    /// The document of `ir`, its hrefs as written.
+    fn synthesize_html(ir: &Chapter, class_list: &[Option<&str>]) -> SynthesisResult {
+        synthesize_xhtml_document(ir, class_list, "", None, None, None)
+    }
+
     fn make_test_chapter() -> Chapter {
         let mut chapter = Chapter::new();
 
@@ -491,9 +416,8 @@ mod tests {
     #[test]
     fn test_synthesize_simple_paragraph() {
         let chapter = make_test_chapter();
-        let style_map = HashMap::new();
 
-        let result = synthesize_html(&chapter, &style_map);
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(result.body.contains("<p>"));
         assert!(result.body.contains("Hello, World!"));
@@ -520,39 +444,10 @@ mod tests {
         let text_id = chapter.alloc_node(text_node);
         chapter.append_child(para, text_id);
 
-        // Create style map
-        let mut style_map = HashMap::new();
-        style_map.insert(bold_id, "c1".to_string());
-
-        let result = synthesize_html(&chapter, &style_map);
-
-        assert!(result.body.contains(r#"<p class="c1">"#));
-    }
-
-    #[test]
-    fn test_synthesize_with_class_list() {
-        let mut chapter = Chapter::new();
-
-        // Create a bold style
-        let mut bold = ComputedStyle::default();
-        bold.font_weight = FontWeight::BOLD;
-        let bold_id = chapter.styles.intern(bold);
-
-        // Create paragraph with bold style
-        let mut para_node = Node::new(Role::Paragraph);
-        para_node.style = bold_id;
-        let para = chapter.alloc_node(para_node);
-        chapter.append_child(NodeId::ROOT, para);
-
-        let text_range = chapter.append_text("Bold text");
-        let text_node = Node::text(text_range);
-        let text_id = chapter.alloc_node(text_node);
-        chapter.append_child(para, text_id);
-
         let mut class_list = vec![None; chapter.styles.len()];
         class_list[bold_id.0 as usize] = Some("c1");
 
-        let result = synthesize_html_with_class_list(&chapter, &class_list);
+        let result = synthesize_html(&chapter, &class_list);
 
         assert!(result.body.contains(r#"<p class="c1">"#));
     }
@@ -569,7 +464,7 @@ mod tests {
         let text_node = chapter.alloc_node(Node::text(text_range));
         chapter.append_child(link, text_node);
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(result.body.contains(r#"<a href="https://example.com">"#));
         assert!(result.body.contains("Click me"));
@@ -585,7 +480,7 @@ mod tests {
         chapter.semantics.set_src(img, "images/photo.jpg");
         chapter.semantics.set_alt(img, "A photo");
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(
             result
@@ -615,7 +510,7 @@ mod tests {
         let text2_id = chapter.alloc_node(Node::text(text2_range));
         chapter.append_child(li2, text2_id);
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(result.body.contains("<ul>"));
         assert!(result.body.contains("<li>"));
@@ -637,10 +532,9 @@ mod tests {
     #[test]
     fn test_synthesize_xhtml_document() {
         let chapter = make_test_chapter();
-        let style_map = HashMap::new();
 
         let result =
-            synthesize_xhtml_document(&chapter, &style_map, "Test Chapter", Some("style.css"));
+            synthesize_xhtml_document(&chapter, &[], "Test Chapter", Some("style.css"), None, None);
 
         assert!(result.body.contains("<?xml version"));
         assert!(result.body.contains("<!DOCTYPE html"));
@@ -660,7 +554,7 @@ mod tests {
         chapter.append_child(NodeId::ROOT, img);
         chapter.semantics.set_src(img, "test.png");
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         // XHTML self-closing tag
         assert!(result.body.contains("<img"));
@@ -682,7 +576,7 @@ mod tests {
             chapter.append_child(h, text_id);
         }
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(result.body.contains("<h1>"));
         assert!(result.body.contains("<h2>"));
@@ -704,7 +598,7 @@ mod tests {
         let text_node = chapter.alloc_node(Node::text(text_range));
         chapter.append_child(para, text_node);
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(
             result
@@ -731,7 +625,7 @@ mod tests {
         let text_node = chapter.alloc_node(Node::text(text_range));
         chapter.append_child(para, text_node);
 
-        let result = synthesize_html(&chapter, &HashMap::new());
+        let result = synthesize_html(&chapter, &[]);
 
         assert!(result.body.contains("Normal text without breaks"));
         assert!(!result.body.contains("<br/>"));
@@ -742,35 +636,22 @@ mod tests {
 pub struct CssArtifact {
     /// The generated CSS stylesheet text.
     pub stylesheet: String,
-    /// Map from StyleId to CSS class name (e.g., StyleId(5) -> "c5").
-    pub class_map: HashMap<StyleId, String>,
     /// Dense lookup table by StyleId index.
     class_list: Vec<Option<String>>,
 }
 
 impl CssArtifact {
-    /// Get the CSS class name for a style ID, if one exists.
-    pub fn class_name(&self, id: StyleId) -> Option<&str> {
-        self.class_map.get(&id).map(|s| s.as_str())
-    }
-
     /// Fast class name lookup by StyleId index.
     pub fn class_name_fast(&self, id: StyleId) -> Option<&str> {
         self.class_list
             .get(id.0 as usize)
             .and_then(|v| v.as_deref())
     }
-
-    /// Check if the stylesheet is empty (no non-default styles).
-    pub fn is_empty(&self) -> bool {
-        self.stylesheet.is_empty()
-    }
 }
 
 /// Generate CSS from a StylePool for the given used styles.
 pub fn generate_css(pool: &StylePool, used_styles: &[StyleId]) -> CssArtifact {
     let mut stylesheet = String::new();
-    let mut class_map = HashMap::new();
     let mut class_list = vec![None; pool.len()];
 
     // Deduplicate and sort for deterministic output
@@ -795,23 +676,13 @@ pub fn generate_css(pool: &StylePool, used_styles: &[StyleId]) -> CssArtifact {
         style.to_css(&mut stylesheet);
         stylesheet.push_str("}\n");
 
-        class_list[id.0 as usize] = Some(class_name.clone());
-        class_map.insert(id, class_name);
+        class_list[id.0 as usize] = Some(class_name);
     }
 
     CssArtifact {
         stylesheet,
-        class_map,
         class_list,
     }
-}
-
-/// Generate CSS from a StylePool, including all styles in the pool.
-///
-/// This is a convenience function when you don't know which styles are used.
-pub fn generate_css_all(pool: &StylePool) -> CssArtifact {
-    let all_ids: Vec<StyleId> = pool.iter().map(|(id, _)| id).collect();
-    generate_css(pool, &all_ids)
 }
 
 #[cfg(test)]
@@ -826,7 +697,7 @@ mod stylesheet_tests {
 
         // Default style should produce no CSS
         assert!(artifact.stylesheet.is_empty());
-        assert!(artifact.class_map.is_empty());
+        assert_eq!(artifact.class_name_fast(StyleId::DEFAULT), None);
     }
 
     #[test]
@@ -856,8 +727,8 @@ mod stylesheet_tests {
         assert!(artifact.stylesheet.contains("text-align: center"));
 
         // Class map should have entries
-        assert_eq!(artifact.class_name(bold_id), Some("c1"));
-        assert_eq!(artifact.class_name(center_id), Some("c2"));
+        assert_eq!(artifact.class_name_fast(bold_id), Some("c1"));
+        assert_eq!(artifact.class_name_fast(center_id), Some("c2"));
     }
 
     #[test]
@@ -891,21 +762,5 @@ mod stylesheet_tests {
         // Should only generate one rule
         let rule_count = artifact.stylesheet.matches(".c").count();
         assert_eq!(rule_count, 1);
-    }
-
-    #[test]
-    fn test_generate_css_all() {
-        let mut pool = StylePool::new();
-
-        let style = ComputedStyle {
-            font_weight: FontWeight::BOLD,
-            ..Default::default()
-        };
-        pool.intern(style);
-
-        let artifact = generate_css_all(&pool);
-
-        // Should include the bold style
-        assert!(artifact.stylesheet.contains("font-weight: bold"));
     }
 }

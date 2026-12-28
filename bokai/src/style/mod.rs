@@ -23,10 +23,8 @@ pub trait ToCss {
     }
 }
 
-pub use cascade::{apply_inline_style, dimension_attr, inherit_from_parent};
-pub use font_family::{
-    compact_font_stack, font_stack_category, is_generic_font_keyword, preferred_font_face,
-};
+pub(crate) use cascade::{apply_inline_style, dimension_attr, inherit_from_parent};
+pub(crate) use font_family::{compact_font_stack, preferred_font_face};
 
 // Re-export property types
 pub use properties::ROOT_FONT_SIZE_PX;
@@ -50,9 +48,9 @@ pub use declaration::{CssDecl, Declaration, parse_inline_decl};
 pub use parse::{CssRule, Origin, Specificity, Stylesheet, TextDecorationValue};
 
 // Re-export cascade function
-pub use cascade::{
+pub(crate) use cascade::{
     CascadeIndex, CascadeScratch, compute_first_letter_style, compute_generated_text,
-    compute_styles, compute_styles_indexed,
+    compute_styles_indexed,
 };
 
 // Re-export macro for internal use

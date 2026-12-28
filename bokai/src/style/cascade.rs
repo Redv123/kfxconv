@@ -411,25 +411,6 @@ impl RuleBuckets {
     }
 }
 
-/// Compute styles for an element by applying the cascade.
-pub fn compute_styles(
-    elem: ElementRef<'_>,
-    stylesheets: &[(Stylesheet, Origin)],
-    parent_style: Option<&ComputedStyle>,
-    initial_display: Display,
-    style_pool: &mut StylePool,
-) -> ComputedStyle {
-    let index = CascadeIndex::build(stylesheets);
-    compute_styles_indexed(
-        elem,
-        &index,
-        parent_style,
-        initial_display,
-        style_pool,
-        &mut CascadeScratch::default(),
-    )
-}
-
 /// Compute styles for an element using a prebuilt [`CascadeIndex`] and reusable
 /// [`CascadeScratch`]. `initial_display` is the element's `display` where no
 /// declaration sets one.

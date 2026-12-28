@@ -447,21 +447,4 @@ mod tests {
             KfxSymbol::Gif as u64
         );
     }
-
-    #[test]
-    fn test_format_classification() {
-        use crate::util::MediaFormat;
-
-        assert!(MediaFormat::Jpeg.is_image());
-        assert!(MediaFormat::Png.is_image());
-        assert!(MediaFormat::Gif.is_image());
-        assert!(MediaFormat::Svg.is_image());
-        assert!(MediaFormat::WebP.is_image());
-        assert!(!MediaFormat::Ttf.is_image());
-        assert!(!MediaFormat::Binary.is_image());
-
-        assert!(MediaFormat::Ttf.is_font());
-        assert!(MediaFormat::Otf.is_font());
-        assert!(!MediaFormat::Jpeg.is_font());
-    }
 }

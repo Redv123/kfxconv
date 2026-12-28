@@ -86,27 +86,6 @@ impl KfxFragment {
     pub fn is_nameless(&self) -> bool {
         self.fid == format!("${}", self.ftype)
     }
-
-    /// Check if this fragment contains raw data.
-    pub fn is_raw(&self) -> bool {
-        matches!(self.data, FragmentData::Raw(_))
-    }
-
-    /// Get the Ion value if this is an Ion fragment.
-    pub fn as_ion(&self) -> Option<&IonValue> {
-        match &self.data {
-            FragmentData::Ion(v) => Some(v),
-            FragmentData::Raw(_) => None,
-        }
-    }
-
-    /// Get the raw bytes if this is a raw fragment.
-    pub fn as_raw(&self) -> Option<&[u8]> {
-        match &self.data {
-            FragmentData::Ion(_) => None,
-            FragmentData::Raw(bytes) => Some(bytes),
-        }
-    }
 }
 
 // Convenience conversions from KfxSymbol
@@ -126,7 +105,7 @@ mod tests {
         assert_eq!(frag.ftype, 260);
         assert_eq!(frag.fid, "section-1");
         assert!(!frag.is_nameless());
-        assert!(!frag.is_raw());
+        assert!(matches!(frag.data, FragmentData::Ion(IonValue::Null)));
     }
 
     #[test]
@@ -140,9 +119,7 @@ mod tests {
     fn test_fragment_raw() {
         let data = vec![0xFF, 0xD8, 0xFF, 0xE0]; // JPEG header
         let frag = KfxFragment::raw(KfxSymbol::Bcrawmedia, "image-1", data.clone());
-        assert!(frag.is_raw());
-        assert_eq!(frag.as_raw(), Some(data.as_slice()));
-        assert!(frag.as_ion().is_none());
+        assert!(matches!(frag.data, FragmentData::Raw(bytes) if bytes == data));
     }
 
     #[test]

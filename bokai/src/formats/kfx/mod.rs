@@ -2,28 +2,24 @@
 //!
 //! KFX is Amazon's latest Kindle format, successor to KF8/AZW3.
 
-pub mod anchor_table;
-pub mod auxiliary;
+pub(crate) mod anchor_table;
+pub(crate) mod auxiliary;
 pub(crate) use storyline::collapse;
 pub mod container;
-pub mod container_edit;
-pub mod context;
-pub mod cover;
-pub mod cover_extract;
-pub mod cover_replace;
-pub mod device_glyphs;
+pub(crate) mod container_edit;
+pub(crate) mod context;
+pub(crate) mod cover;
+pub(crate) mod device_glyphs;
 pub mod diff;
-pub mod error;
-pub mod fragment;
-pub mod fxl;
-pub mod image_extract;
+pub(crate) mod error;
+pub(crate) mod fragment;
+pub(crate) mod fxl;
 pub mod ion;
-pub mod jxr;
+pub(crate) mod jxr;
 pub mod loader;
 pub mod merge;
-pub mod metadata;
-pub mod metadata_edit;
-pub mod navigation;
+pub(crate) mod metadata;
+pub(crate) mod navigation;
 pub mod package;
 pub mod pdf_container;
 pub mod pdf_pages;
@@ -31,19 +27,19 @@ pub mod position;
 #[cfg(feature = "ja-segment")]
 pub mod resegment;
 pub mod resource_index;
-pub mod schema;
-pub mod serialization;
-pub mod storyline;
-pub mod structure;
-pub mod style_export;
-pub mod style_registry;
-pub mod style_schema;
+pub(crate) mod schema;
+pub(crate) mod serialization;
+pub(crate) mod storyline;
+pub(crate) mod structure;
+pub(crate) mod style_export;
+pub(crate) mod style_registry;
+pub(crate) mod style_schema;
 pub mod symbols;
 pub mod toc_repair;
-pub mod tokens;
-pub mod transforms;
+pub(crate) mod tokens;
+pub(crate) mod transforms;
 pub mod writing_mode;
-pub mod yj_properties;
+pub(crate) mod yj_properties;
 
 /// Does this KFX still open and convert to EPUB?
 #[cfg(test)]

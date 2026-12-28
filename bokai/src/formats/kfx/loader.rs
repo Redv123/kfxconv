@@ -145,6 +145,7 @@ pub fn load(kfx_bytes: &[u8]) -> Result<BookData, KfxError> {
 
 /// An empty `BookData` for unit tests that read no fragments.
 #[cfg(test)]
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub(crate) fn empty_book_for_test() -> BookData {
     BookData {
         by_type: HashMap::new(),

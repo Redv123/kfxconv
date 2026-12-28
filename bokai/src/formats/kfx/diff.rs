@@ -744,17 +744,15 @@ mod tests {
     #[test]
     fn a_swapped_media_payload_is_reported() {
         let kfx = std::fs::read(FIXTURE).expect("read fixture");
-        let mut swapped = false;
-        let out = edit_container(&kfx, |e| {
-            if e.is_raw_media() && !swapped {
-                swapped = true;
-                Ok(EntityEdit::RawMedia(vec![0xFF, 0xD8, 0xFF, 0xD9]))
-            } else {
-                Ok(EntityEdit::Keep)
-            }
-        })
-        .expect("swap one resource");
-        assert!(swapped, "fixture carries raw media");
+        let mut pkg = KfxPackage::parse(&kfx).expect("parse fixture");
+        let i = pkg
+            .entities()
+            .iter()
+            .position(|e| e.is_raw_media())
+            .expect("fixture carries raw media");
+        pkg.set_media(i, &[0xFF, 0xD8, 0xFF, 0xD9])
+            .expect("swap one resource");
+        let out = pkg.into_bytes();
 
         let d = diff("src", &kfx, "out", &out).expect("diff");
         assert_eq!(d.media.count.a, d.media.count.b, "no file added or dropped");

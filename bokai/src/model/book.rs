@@ -80,56 +80,6 @@ pub struct CollectionInfo {
     pub position: Option<f64>,
 }
 
-/// Whether two creators' role lists state the same roles: order, case and blanks
-/// aside, a list stating none reading as `aut`, the role of a creator stating
-/// none.
-pub fn roles_agree(a: &[String], b: &[String]) -> bool {
-    fn set(roles: &[String]) -> std::collections::BTreeSet<String> {
-        let set: std::collections::BTreeSet<String> = roles
-            .iter()
-            .map(|r| r.trim().to_ascii_lowercase())
-            .filter(|r| !r.is_empty())
-            .collect();
-        if set.is_empty() {
-            std::collections::BTreeSet::from(["aut".to_string()])
-        } else {
-            set
-        }
-    }
-    set(a) == set(b)
-}
-
-/// `names` joined into one text field: by `、` when every name is CJK, else by ` & `.
-pub fn join_names(names: &[String]) -> String {
-    if names.len() > 1 && names.iter().all(|n| n.chars().any(crate::text::is_cjk)) {
-        names.join("、")
-    } else {
-        names.join(" & ")
-    }
-}
-
-/// Whether an author's sort key for `old` holds for `new`: the same words in any
-/// order, case, commas and spacing aside (`Doe, Jane` → `Jane Doe`, `太宰治` →
-/// `太宰 治`).
-pub fn sort_key_survives(old: &str, new: &str) -> bool {
-    let squeezed = |s: &str| -> String {
-        s.chars()
-            .filter(|c| !c.is_whitespace() && *c != ',')
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let words = |s: &str| -> Vec<String> {
-        let mut w: Vec<String> = s
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect();
-        w.sort_unstable();
-        w
-    };
-    squeezed(old) == squeezed(new) || words(old) == words(new)
-}
-
 /// Which flavour of periodical a book is, by its `cde_type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriodicalKind {
@@ -1435,45 +1385,6 @@ mod tests {
             .get(&(KfxSymbol::ExternalResource as u64))
             .map_or(0, |fragments| fragments.len());
         assert_eq!(resources, 1, "one resource serves every occurrence");
-    }
-
-    #[test]
-    fn a_sort_key_survives_a_reordering_of_the_same_name() {
-        assert!(sort_key_survives("Doe, Jane", "Jane Doe"));
-        assert!(sort_key_survives("JANE DOE", "Jane Doe"));
-        assert!(sort_key_survives("太宰治", "太宰 治"));
-        assert!(sort_key_survives("Le Guin, Ursula K.", "Ursula K. Le Guin"));
-        assert!(!sort_key_survives("Jane Doe", "Jane Roe"));
-        assert!(!sort_key_survives("太宰治", "夏目漱石"));
-    }
-
-    #[test]
-    fn names_join_by_script() {
-        let v = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(join_names(&v(&["Ann Writer"])), "Ann Writer");
-        assert_eq!(
-            join_names(&v(&["Ann Writer", "Bo Cowriter"])),
-            "Ann Writer & Bo Cowriter"
-        );
-        assert_eq!(
-            join_names(&v(&["春野一郎", "秋山次郎"])),
-            "春野一郎、秋山次郎"
-        );
-        assert_eq!(
-            join_names(&v(&["春野一郎", "Ann Writer"])),
-            "春野一郎 & Ann Writer"
-        );
-        assert_eq!(join_names(&[]), "");
-    }
-
-    #[test]
-    fn roles_agree_as_sets_with_none_reading_as_author() {
-        let v = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(roles_agree(&v(&[]), &v(&["aut"])));
-        assert!(roles_agree(&v(&[" AUT "]), &v(&["aut"])));
-        assert!(roles_agree(&v(&["dto", "aut"]), &v(&["aut", "dto", "aut"])));
-        assert!(!roles_agree(&v(&[]), &v(&["ill"])));
-        assert!(!roles_agree(&v(&["aut", "ill"]), &v(&["aut"])));
     }
 
     #[test]

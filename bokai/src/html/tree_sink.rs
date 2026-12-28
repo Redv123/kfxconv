@@ -115,14 +115,14 @@ impl TreeSink for ArenaSink {
         }
     }
 
-    fn create_comment(&self, text: StrTendril) -> Self::Handle {
-        let id = self.dom.borrow_mut().create_comment(text.to_string());
+    fn create_comment(&self, _text: StrTendril) -> Self::Handle {
+        let id = self.dom.borrow_mut().create_comment();
         NodeHandle { id, name: None }
     }
 
     fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Self::Handle {
         // Processing instructions - create as comment
-        let id = self.dom.borrow_mut().create_comment(String::new());
+        let id = self.dom.borrow_mut().create_comment();
         NodeHandle { id, name: None }
     }
 
@@ -165,17 +165,13 @@ impl TreeSink for ArenaSink {
 
     fn append_doctype_to_document(
         &self,
-        name: StrTendril,
-        public_id: StrTendril,
-        system_id: StrTendril,
+        _name: StrTendril,
+        _public_id: StrTendril,
+        _system_id: StrTendril,
     ) {
         let mut dom = self.dom.borrow_mut();
         let doc = dom.document();
-        let doctype = dom.create_doctype(
-            name.to_string(),
-            public_id.to_string(),
-            system_id.to_string(),
-        );
+        let doctype = dom.create_doctype();
         dom.append(doc, doctype);
     }
 

@@ -250,10 +250,6 @@ impl Document {
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.nodes.len() <= 1
-    }
 }
 
 /// Builds a [`Document`] node by node.

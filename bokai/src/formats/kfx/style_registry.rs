@@ -6,9 +6,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::formats::kfx::ion::IonValue;
-use crate::formats::kfx::style_schema::{
-    KfxValue, StyleContext, StyleSchema, extract_ir_field_with_parent,
-};
+use crate::formats::kfx::style_schema::{KfxValue, StyleSchema, extract_ir_field_with_parent};
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::style as ir_style;
 
@@ -53,67 +51,9 @@ impl ComputedStyle {
         self.properties.is_empty()
     }
 
-    /// Get the number of properties.
-    pub fn len(&self) -> usize {
-        self.properties.len()
-    }
-
     /// Iterate over properties.
     pub fn iter(&self) -> impl Iterator<Item = &(KfxSymbol, KfxValue)> {
         self.properties.iter()
-    }
-
-    /// Check if this style contains any block-only properties.
-    pub fn has_block_properties(&self, schema: &StyleSchema) -> bool {
-        for (symbol, _) in &self.properties {
-            // Find the rule for this symbol
-            for rule in schema.rules() {
-                if rule.kfx_symbol == *symbol && rule.context == StyleContext::BlockOnly {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// Check if this style contains any inline-safe properties.
-    pub fn has_inline_properties(&self, schema: &StyleSchema) -> bool {
-        for (symbol, _) in &self.properties {
-            for rule in schema.rules() {
-                if rule.kfx_symbol == *symbol && rule.context == StyleContext::InlineSafe {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// Split into `(block_style, inline_style)`, each holding the properties
-    /// its `StyleContext` admits.
-    pub fn split_by_context(&self, schema: &StyleSchema) -> (ComputedStyle, ComputedStyle) {
-        let mut block = ComputedStyle::new();
-        let mut inline = ComputedStyle::new();
-
-        for (symbol, value) in &self.properties {
-            let mut found_context = None;
-            for rule in schema.rules() {
-                if rule.kfx_symbol == *symbol {
-                    found_context = Some(rule.context);
-                    break;
-                }
-            }
-
-            match found_context {
-                Some(StyleContext::BlockOnly) => block.set(*symbol, value.clone()),
-                Some(StyleContext::InlineSafe) => inline.set(*symbol, value.clone()),
-                Some(StyleContext::Any) | None => {
-                    // Properties with Any context go to both (or default to block)
-                    block.set(*symbol, value.clone());
-                }
-            }
-        }
-
-        (block, inline)
     }
 
     /// Compute a hash for this style (for deduplication).
@@ -190,7 +130,6 @@ pub struct StyleRegistry {
     next_style_id: u64,
 
     /// The default style ID (for elements without specific styles)
-    default_style_id: u64,
 
     /// Default style name symbol
     default_style_symbol: u64,
@@ -211,7 +150,6 @@ impl StyleRegistry {
             styles: HashMap::new(),
             taken_names,
             next_style_id: 1, // Start at 1, 0 is default
-            default_style_id: 0,
             default_style_symbol,
             default_cited: false,
         }
@@ -222,18 +160,9 @@ impl StyleRegistry {
         self.default_cited = true;
     }
 
-    /// Get the default style ID.
-    pub fn default_style_id(&self) -> u64 {
-        self.default_style_id
-    }
-
-    /// Get the default style symbol.
-    pub fn default_style_symbol(&self) -> u64 {
-        self.default_style_symbol
-    }
-
     /// Register a computed style and get its symbol. An identical style
     /// returns the symbol it holds; a new one takes the name `s<N>`.
+    #[cfg(test)]
     pub fn register(
         &mut self,
         style: ComputedStyle,
@@ -298,22 +227,19 @@ impl StyleRegistry {
         name_symbol
     }
 
-    /// Get the number of unique styles.
-    pub fn len(&self) -> usize {
-        self.styles.len()
-    }
-
-    /// Check if the registry is empty.
-    pub fn is_empty(&self) -> bool {
-        self.styles.is_empty()
-    }
-
     /// Look up a registered style by its name symbol.
+    #[cfg(test)]
     pub fn style_by_symbol(&self, name_symbol: u64) -> Option<&ComputedStyle> {
         self.styles
             .values()
             .find(|(_, sym, _, _)| *sym == name_symbol)
             .map(|(_, _, _, style)| style)
+    }
+
+    /// Every registered style.
+    #[cfg(test)]
+    pub fn styles(&self) -> impl Iterator<Item = &ComputedStyle> {
+        self.styles.values().map(|(_, _, _, style)| style)
     }
 
     /// Drain all styles into `(style_name, IonValue)` pairs. `style_name` is
@@ -412,11 +338,6 @@ impl StyleRegistry {
             }
         }
     }
-
-    /// Get all styles without draining.
-    pub fn styles(&self) -> impl Iterator<Item = (&u64, &ComputedStyle)> {
-        self.styles.values().map(|(id, _, _, style)| (id, style))
-    }
 }
 
 impl Default for StyleRegistry {
@@ -466,19 +387,6 @@ impl<'a> StyleBuilder<'a> {
         }
     }
 
-    /// Apply a CSS property.
-    pub fn apply(&mut self, property: &str, value: &str) -> &mut Self {
-        // Handle shorthand properties first
-        if let Some(expanded) = expand_shorthand(property, value) {
-            for (prop, val) in expanded {
-                self.apply_single(&prop, &val);
-            }
-        } else {
-            self.apply_single(property, value);
-        }
-        self
-    }
-
     /// Apply a single (non-shorthand) property.
     fn apply_single(&mut self, property: &str, value: &str) {
         if let Some(rules) = self.schema.get(property) {
@@ -488,16 +396,6 @@ impl<'a> StyleBuilder<'a> {
                 }
             }
         }
-    }
-
-    /// Ingest an IR `ComputedStyle` through the schema against a default parent.
-    pub fn ingest_ir_style(
-        &mut self,
-        ir_style: &ir_style::ComputedStyle,
-        doc_writing_mode: ir_style::WritingMode,
-    ) -> &mut Self {
-        let default = ir_style::ComputedStyle::default();
-        self.ingest_ir_style_with_parent(ir_style, &default, doc_writing_mode)
     }
 
     /// Ingest an IR `ComputedStyle` through the schema, diffing inherited
@@ -523,83 +421,6 @@ impl<'a> StyleBuilder<'a> {
     /// Build the final computed style.
     pub fn build(self) -> ComputedStyle {
         self.style
-    }
-}
-
-/// Expand CSS shorthand properties into individual properties.
-fn expand_shorthand(property: &str, value: &str) -> Option<Vec<(String, String)>> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
-
-    match property {
-        "margin" => Some(expand_box_shorthand("margin", &parts)),
-        "padding" => Some(expand_box_shorthand("padding", &parts)),
-        "border-width" => Some(
-            expand_box_shorthand("border", &parts)
-                .into_iter()
-                .map(|(p, v)| (format!("{}-width", p), v))
-                .collect(),
-        ),
-        "font" => expand_font_shorthand(value),
-        _ => None,
-    }
-}
-
-/// Expand a box model shorthand (margin, padding) into four individual properties.
-fn expand_box_shorthand(prefix: &str, parts: &[&str]) -> Vec<(String, String)> {
-    let (top, right, bottom, left) = match parts.len() {
-        1 => (parts[0], parts[0], parts[0], parts[0]),
-        2 => (parts[0], parts[1], parts[0], parts[1]),
-        3 => (parts[0], parts[1], parts[2], parts[1]),
-        4 => (parts[0], parts[1], parts[2], parts[3]),
-        _ => return vec![],
-    };
-
-    vec![
-        (format!("{}-top", prefix), top.to_string()),
-        (format!("{}-right", prefix), right.to_string()),
-        (format!("{}-bottom", prefix), bottom.to_string()),
-        (format!("{}-left", prefix), left.to_string()),
-    ]
-}
-
-/// Expand font shorthand (complex, partial support).
-fn expand_font_shorthand(value: &str) -> Option<Vec<(String, String)>> {
-    // font: [style] [weight] size[/line-height] family
-    // Positional parse over a whitespace split — whatever the arms below do not
-    // recognize is left out of the expansion.
-    let mut result = Vec::new();
-    let parts: Vec<&str> = value.split_whitespace().collect();
-
-    for part in &parts {
-        let lower = part.to_lowercase();
-        if lower == "italic" || lower == "oblique" {
-            result.push(("font-style".to_string(), lower));
-        } else if lower == "bold" || lower == "normal" || lower == "lighter" || lower == "bolder" {
-            result.push(("font-weight".to_string(), lower));
-        } else if part.contains("px")
-            || part.contains("em")
-            || part.contains("pt")
-            || part.contains('%')
-        {
-            // This might be size or size/line-height
-            if part.contains('/') {
-                let size_parts: Vec<&str> = part.split('/').collect();
-                if size_parts.len() == 2 {
-                    result.push(("font-size".to_string(), size_parts[0].to_string()));
-                    result.push(("line-height".to_string(), size_parts[1].to_string()));
-                }
-            } else {
-                result.push(("font-size".to_string(), part.to_string()));
-            }
-        }
-        // Font family is not extracted: it is the comma-separated tail, and a
-        // whitespace split cannot delimit it.
-    }
-
-    if result.is_empty() {
-        None
-    } else {
-        Some(result)
     }
 }
 
@@ -650,36 +471,7 @@ mod tests {
         let id2 = registry.register(style2, &mut symbols);
 
         assert_eq!(id1, id2);
-        assert_eq!(registry.len(), 1);
-    }
-
-    #[test]
-    fn test_expand_margin_shorthand() {
-        let parts = vec!["10px"];
-        let expanded = expand_box_shorthand("margin", &parts);
-        assert_eq!(expanded.len(), 4);
-        assert_eq!(expanded[0], ("margin-top".to_string(), "10px".to_string()));
-
-        let parts = vec!["10px", "20px"];
-        let expanded = expand_box_shorthand("margin", &parts);
-        assert_eq!(expanded[0].1, "10px"); // top
-        assert_eq!(expanded[1].1, "20px"); // right
-        assert_eq!(expanded[2].1, "10px"); // bottom
-        assert_eq!(expanded[3].1, "20px"); // left
-    }
-
-    #[test]
-    fn test_style_builder() {
-        let schema = StyleSchema::standard();
-        let mut builder = StyleBuilder::new(schema);
-
-        builder.apply("font-weight", "bold");
-        builder.apply("font-style", "italic");
-
-        let style = builder.build();
-        assert_eq!(style.len(), 2);
-        assert!(style.get(KfxSymbol::FontWeight).is_some());
-        assert!(style.get(KfxSymbol::FontStyle).is_some());
+        assert_eq!(registry.styles.len(), 1);
     }
 
     #[test]
@@ -693,7 +485,7 @@ mod tests {
             ..Default::default()
         };
 
-        builder.ingest_ir_style(&ir, WritingMode::default());
+        builder.ingest_ir_style_with_parent(&ir, &IrStyle::default(), WritingMode::default());
         let style = builder.build();
 
         let value = style

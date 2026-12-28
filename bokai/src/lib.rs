@@ -4,17 +4,24 @@
 
 pub mod convert;
 pub mod export;
-pub mod font;
+pub(crate) mod font;
+/// Format internals, public for the CLI, the KFX tools and the integration
+/// tests. No stable API.
+#[doc(hidden)]
 pub mod formats;
-pub mod html;
-pub mod image;
+pub(crate) mod html;
+pub(crate) mod image;
 pub mod import;
 pub mod io;
 pub mod model;
 pub mod style;
+/// Public for the CLI's dictionary option. No stable API.
+#[doc(hidden)]
 pub mod text;
 
+/// The `jxr` crate's sources. No stable API here.
 #[path = "jxr/src/lib.rs"]
+#[doc(hidden)]
 pub mod jxr;
 // `jxr` names `decode`, `ImageInput` and `encode_typed` as `crate::` paths.
 pub(crate) use crate::jxr::decode;
@@ -46,3 +53,4 @@ pub use export::{
 };
 pub use import::{ChapterId, Importer, SpineEntry};
 pub use io::{ByteSource, FileSource};
+pub use jxr::ColorMode;

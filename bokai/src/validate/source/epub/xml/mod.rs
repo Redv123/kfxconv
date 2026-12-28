@@ -8,5 +8,3 @@ pub mod relaxng;
 pub mod schema;
 pub mod schematron;
 pub mod tree;
-
-pub use tree::{Attr, Document, Element, Name, NodeId, NodeKind, ParseError};

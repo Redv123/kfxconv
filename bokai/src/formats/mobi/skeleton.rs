@@ -107,13 +107,6 @@ impl Skeleton {
         self.skeleton.len() + self.chunks.iter().map(|c| c.raw.len()).sum::<usize>()
     }
 
-    /// True when the skeleton carries no bytes at all (empty structure and no
-    /// chunks). A well-formed KF8 skeleton is never empty; this exists to
-    /// satisfy the `len`/`is_empty` pairing.
-    pub fn is_empty(&self) -> bool {
-        self.skeleton.is_empty() && self.chunks.is_empty()
-    }
-
     /// Get the raw text (skeleton + chunks concatenated). This is the
     /// on-disk layout that ends up in rawML records.
     pub fn raw_text(&self) -> Vec<u8> {

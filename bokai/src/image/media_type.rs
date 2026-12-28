@@ -37,17 +37,6 @@ impl ImageFormat {
         None
     }
 
-    pub fn media_type(self) -> &'static str {
-        match self {
-            Self::Jpeg => "image/jpeg",
-            Self::Png => "image/png",
-            Self::Gif => "image/gif",
-            Self::Webp => "image/webp",
-            Self::Bmp => "image/bmp",
-            Self::Jxr => "image/jxr",
-        }
-    }
-
     /// Lowercase extension without the dot.
     pub fn extension(self) -> &'static str {
         match self {
@@ -59,12 +48,6 @@ impl ImageFormat {
             Self::Jxr => "jxr",
         }
     }
-}
-
-/// Media type of these bytes, or `"application/octet-stream"` when nothing
-/// matches — the honest answer for a payload we can't name.
-pub fn media_type_of(bytes: &[u8]) -> &'static str {
-    ImageFormat::sniff(bytes).map_or("application/octet-stream", ImageFormat::media_type)
 }
 
 #[cfg(test)]
@@ -97,7 +80,6 @@ mod tests {
         assert_eq!(ImageFormat::sniff(&[0xFF, 0xD8]), None);
         assert_eq!(ImageFormat::sniff(b""), None);
         assert_eq!(ImageFormat::sniff(b"<svg xmlns="), None);
-        assert_eq!(media_type_of(b"<svg xmlns="), "application/octet-stream");
     }
 
     #[test]

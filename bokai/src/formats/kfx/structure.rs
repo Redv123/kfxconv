@@ -100,6 +100,7 @@ fn walk_element_ids(
 /// of `book.by_type[$157]` (see
 /// [`style_fields_layout_hints`](super::yj_properties::style_fields_layout_hints)
 /// for the field semantics).
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub fn style_layout_hints_for(style_name: &str, book: &BookData) -> (Vec<String>, Option<String>) {
     let Some(styles) = book.by_type.get(&(KfxSymbol::Style as u64)) else {
         return (Vec::new(), None);
@@ -199,6 +200,7 @@ pub fn collect_eid_text(
 }
 
 /// The book's whole `eid → base text` map, walked from every storyline.
+#[cfg(test)]
 pub fn eid_text_map(book: &BookData) -> HashMap<i64, String> {
     let mut out = HashMap::new();
     if let Some(storylines) = book.by_type.get(&(KfxSymbol::Storyline as u64)) {

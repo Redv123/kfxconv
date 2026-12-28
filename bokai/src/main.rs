@@ -2247,7 +2247,7 @@ fn convert(
             book.set_max_workers(max_workers);
             book.set_keep_store_identity(true);
             if grayscale {
-                book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
+                book.set_image_color_mode(bokai::ColorMode::Grayscale);
             }
 
             // Force the writing mode via a metadata override — the same

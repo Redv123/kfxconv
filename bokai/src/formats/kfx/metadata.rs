@@ -76,23 +76,23 @@ pub fn cjk_reflow_feature(book_lang: &str) -> Option<(&'static str, i64)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetadataCategory {
     /// Book title, author, language, etc.
-    KindleTitle,
+    Title,
     /// eBook capabilities (selection, nested_span, etc.)
-    KindleEbook,
+    Ebook,
     /// Creator/audit information
-    KindleAudit,
+    Audit,
     /// Device-level capability flags, a fixed-layout book's comic-reader keys among them.
-    KindleCapability,
+    Capability,
 }
 
 impl MetadataCategory {
     /// Get the KFX category string.
     pub fn as_str(self) -> &'static str {
         match self {
-            MetadataCategory::KindleTitle => "kindle_title_metadata",
-            MetadataCategory::KindleEbook => "kindle_ebook_metadata",
-            MetadataCategory::KindleAudit => "kindle_audit_metadata",
-            MetadataCategory::KindleCapability => "kindle_capability_metadata",
+            MetadataCategory::Title => "kindle_title_metadata",
+            MetadataCategory::Ebook => "kindle_ebook_metadata",
+            MetadataCategory::Audit => "kindle_audit_metadata",
+            MetadataCategory::Capability => "kindle_capability_metadata",
         }
     }
 }
@@ -147,7 +147,6 @@ pub enum MetadataField {
     Author,
     Description,
     Publisher,
-    Identifier,
     Date,
     CoverImage,
     /// Asset ID - from context (container ID), not Metadata.
@@ -199,13 +198,6 @@ impl MetadataField {
             MetadataField::Author => meta.creators.first().map(|c| c.name.as_str()),
             MetadataField::Description => meta.description.as_deref(),
             MetadataField::Publisher => meta.publisher.as_deref(),
-            MetadataField::Identifier => {
-                if meta.identifier.is_empty() {
-                    None
-                } else {
-                    Some(&meta.identifier)
-                }
-            }
             MetadataField::Date => meta.date.as_deref(),
             MetadataField::CoverImage => meta.cover_image.as_deref(),
             MetadataField::ModifiedDate => meta.modified_date.as_deref(),
@@ -239,57 +231,57 @@ pub fn metadata_schema() -> Vec<MetadataRule> {
         // kindle_title_metadata category
         MetadataRule {
             key: "title",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Title),
         },
         MetadataRule {
             key: "language",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Language),
         },
         MetadataRule {
             key: "author",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Author),
         },
         MetadataRule {
             key: "description",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Description),
         },
         MetadataRule {
             key: "publisher",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Publisher),
         },
         MetadataRule {
             key: "issue_date",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Date),
         },
         MetadataRule {
             key: "cover_image",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::CoverImage),
         },
         MetadataRule {
             key: "asset_id",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::AssetId),
         },
         MetadataRule {
             key: "book_id",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::BookId),
         },
         MetadataRule {
             key: "ASIN",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Asin),
         },
         MetadataRule {
             key: "content_id",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::ContentId),
         },
         // `cde_content_type` states provenance, not genre: PDOC, a personal
@@ -298,65 +290,65 @@ pub fn metadata_schema() -> Vec<MetadataRule> {
         // fails for any other key.
         MetadataRule {
             key: "cde_content_type",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::ContentType),
         },
         MetadataRule {
             key: "is_sample",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::StaticBool(false),
         },
         MetadataRule {
             key: "override_kindle_font",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::PublisherFonts),
         },
         // Extended metadata for better round-trip fidelity
         MetadataRule {
             key: "modified_date",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::ModifiedDate),
         },
         MetadataRule {
             key: "translator",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::Translator),
         },
         MetadataRule {
             key: "title_pronunciation",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::TitleSort),
         },
         MetadataRule {
             key: "author_pronunciation",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::AuthorSort),
         },
         MetadataRule {
             key: "series_name",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::SeriesName),
         },
         MetadataRule {
             key: "series_position",
-            category: MetadataCategory::KindleTitle,
+            category: MetadataCategory::Title,
             source: MetadataSource::Dynamic(MetadataField::SeriesPosition),
         },
         // kindle_ebook_metadata category
         MetadataRule {
             key: "selection",
-            category: MetadataCategory::KindleEbook,
+            category: MetadataCategory::Ebook,
             source: MetadataSource::Static("enabled"),
         },
         MetadataRule {
             key: "nested_span",
-            category: MetadataCategory::KindleEbook,
+            category: MetadataCategory::Ebook,
             source: MetadataSource::Static("enabled"),
         },
         // kindle_audit_metadata category
         MetadataRule {
             key: "file_creator",
-            category: MetadataCategory::KindleAudit,
+            category: MetadataCategory::Audit,
             source: MetadataSource::Static("bokai"),
         },
     ]
@@ -579,7 +571,7 @@ pub fn build_category_entries(
     }
 
     // Special case: add version to audit metadata
-    if category == MetadataCategory::KindleAudit
+    if category == MetadataCategory::Audit
         && let Some(v) = ctx.version
     {
         entries.push(("creator_version", MetadataValue::Text(v.to_string())));
@@ -653,7 +645,7 @@ mod tests {
         };
 
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
 
         assert!(
             entries
@@ -669,7 +661,7 @@ mod tests {
     fn test_build_ebook_entries() {
         let meta = Metadata::default();
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleEbook, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Ebook, &meta, &ctx);
 
         assert!(
             entries
@@ -690,7 +682,7 @@ mod tests {
             version: Some("1.0.0"),
             ..Default::default()
         };
-        let entries = build_category_entries(MetadataCategory::KindleAudit, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Audit, &meta, &ctx);
 
         assert!(
             entries
@@ -724,7 +716,7 @@ mod tests {
             ..Default::default()
         };
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
 
         let values = |key: &str| -> Vec<&str> {
             entries
@@ -754,7 +746,7 @@ mod tests {
 
         // An empty `MetadataContext` names no resource.
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
         assert!(!entries.iter().any(|(k, _)| *k == "cover_image"));
 
         // A `MetadataContext` naming a resource.
@@ -762,7 +754,7 @@ mod tests {
             cover_resource_name: Some("e6"),
             ..Default::default()
         };
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
         assert!(
             entries
                 .iter()
@@ -780,7 +772,7 @@ mod tests {
         };
 
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
         assert!(
             entries
                 .iter()
@@ -790,18 +782,9 @@ mod tests {
 
     #[test]
     fn test_category_strings() {
-        assert_eq!(
-            MetadataCategory::KindleTitle.as_str(),
-            "kindle_title_metadata"
-        );
-        assert_eq!(
-            MetadataCategory::KindleEbook.as_str(),
-            "kindle_ebook_metadata"
-        );
-        assert_eq!(
-            MetadataCategory::KindleAudit.as_str(),
-            "kindle_audit_metadata"
-        );
+        assert_eq!(MetadataCategory::Title.as_str(), "kindle_title_metadata");
+        assert_eq!(MetadataCategory::Ebook.as_str(), "kindle_ebook_metadata");
+        assert_eq!(MetadataCategory::Audit.as_str(), "kindle_audit_metadata");
     }
 
     #[test]
@@ -845,7 +828,7 @@ mod tests {
         };
 
         let ctx = MetadataContext::default();
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
 
         assert!(
             entries
@@ -877,11 +860,8 @@ mod tests {
                 periodical: Some(kind),
                 ..Default::default()
             };
-            let entries = build_category_entries(
-                MetadataCategory::KindleTitle,
-                &meta,
-                &MetadataContext::default(),
-            );
+            let entries =
+                build_category_entries(MetadataCategory::Title, &meta, &MetadataContext::default());
             assert!(
                 entries
                     .iter()
@@ -905,7 +885,7 @@ mod tests {
             ..Default::default()
         };
         let entry = |ctx: &MetadataContext, key: &str| {
-            build_category_entries(MetadataCategory::KindleTitle, &meta, ctx)
+            build_category_entries(MetadataCategory::Title, &meta, ctx)
                 .into_iter()
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| v)
@@ -990,7 +970,7 @@ mod tests {
             content_id: Some("GPAAHSEAGDCDOFL5OHPUACEIJSCLNRF2".to_string()),
             ..Default::default()
         };
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
         assert!(
             entries
                 .iter()
@@ -1007,7 +987,7 @@ mod tests {
             content_id: Some("GPAAHSEAGDCDOFL5OHPUACEIJSCLNRF2".to_string()),
             ..Default::default()
         };
-        let entries_pdoc = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx_pdoc);
+        let entries_pdoc = build_category_entries(MetadataCategory::Title, &meta, &ctx_pdoc);
         assert!(!entries_pdoc.iter().any(|(k, _)| *k == "ASIN"));
         assert!(
             entries_pdoc
@@ -1017,8 +997,7 @@ mod tests {
 
         // Both absent (no identifier at all).
         let ctx_empty = MetadataContext::default();
-        let entries_empty =
-            build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx_empty);
+        let entries_empty = build_category_entries(MetadataCategory::Title, &meta, &ctx_empty);
         assert!(!entries_empty.iter().any(|(k, _)| *k == "ASIN"));
         assert!(!entries_empty.iter().any(|(k, _)| *k == "content_id"));
     }
@@ -1026,7 +1005,7 @@ mod tests {
     #[test]
     fn test_kindle_capability_category_string() {
         assert_eq!(
-            MetadataCategory::KindleCapability.as_str(),
+            MetadataCategory::Capability.as_str(),
             "kindle_capability_metadata"
         );
     }
@@ -1045,7 +1024,7 @@ mod tests {
             book_id: Some("BtestBookId12345678901".to_string()),
             ..Default::default()
         };
-        let entries = build_category_entries(MetadataCategory::KindleTitle, &meta, &ctx);
+        let entries = build_category_entries(MetadataCategory::Title, &meta, &ctx);
 
         assert!(
             entries

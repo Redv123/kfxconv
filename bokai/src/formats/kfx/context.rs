@@ -3,12 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::model::ChapterId;
-use crate::model::{GlobalNodeId, LandmarkType, NodeId, NoteRole, TocEntry};
+use crate::model::{GlobalNodeId, LandmarkType, NodeId, NoteRole};
 use crate::style::StyleId;
 
 use super::style_registry::StyleRegistry;
 use super::symbols::{KFX_SYMBOL_TABLE_SIZE, KfxSymbol};
-use super::transforms::encode_base32;
 
 /// Symbol table for KFX export: string ↔ symbol ID for the exported file.
 /// Local symbols start after the shared YJ_symbols table.
@@ -244,16 +243,6 @@ impl TextAccumulator {
         self.total_len
     }
 
-    /// Check if the accumulator is empty.
-    pub fn is_empty(&self) -> bool {
-        self.total_len == 0
-    }
-
-    /// Get all accumulated text segments.
-    pub fn segments(&self) -> &[String] {
-        &self.segments
-    }
-
     /// Clear the accumulator and return the segments.
     pub fn drain(&mut self) -> Vec<String> {
         self.total_len = 0;
@@ -387,16 +376,19 @@ impl AnchorRegistry {
     }
 
     /// Get the anchor symbol for a node target (if registered).
+    #[cfg(test)]
     pub fn get_symbol(&self, target: GlobalNodeId) -> Option<&str> {
         self.node_to_symbol.get(&target).map(|s| s.as_str())
     }
 
     /// Get the anchor symbol for a chapter target (if registered).
+    #[cfg(test)]
     pub fn get_chapter_symbol(&self, chapter: ChapterId) -> Option<&str> {
         self.chapter_to_symbol.get(&chapter).map(|s| s.as_str())
     }
 
     /// Get the anchor symbol for an href (if registered).
+    #[cfg(test)]
     pub fn get_href_symbol(&self, href: &str) -> Option<&str> {
         self.href_to_symbol.get(href).map(|s| s.as_str())
     }
@@ -536,18 +528,6 @@ impl AnchorRegistry {
     /// Drain all external anchors for entity emission.
     pub fn drain_external_anchors(&mut self) -> Vec<ExternalAnchor> {
         std::mem::take(&mut self.external_anchors)
-    }
-
-    /// Get the number of registered targets.
-    pub fn len(&self) -> usize {
-        self.node_to_symbol.len() + self.chapter_to_symbol.len() + self.external_anchors.len()
-    }
-
-    /// Check if the registry is empty.
-    pub fn is_empty(&self) -> bool {
-        self.node_to_symbol.is_empty()
-            && self.chapter_to_symbol.is_empty()
-            && self.external_anchors.is_empty()
     }
 }
 
@@ -934,11 +914,6 @@ impl ExportContext {
         (index, offset)
     }
 
-    /// Get the text accumulator.
-    pub fn text_accumulator(&self) -> &TextAccumulator {
-        &self.text_accumulator
-    }
-
     /// Drain the text accumulator.
     pub fn drain_text(&mut self) -> Vec<String> {
         self.text_accumulator.drain()
@@ -1011,11 +986,6 @@ impl ExportContext {
     /// End surveying a chapter.
     pub fn end_chapter_survey(&mut self) {
         self.current_chapter = None;
-    }
-
-    /// Get the fragment ID for a given source path.
-    pub fn get_fragment_for_path(&self, path: &str) -> Option<u64> {
-        self.path_to_fragment.get(path).copied()
     }
 
     /// Record heading position during Pass 2 with actual content fragment ID.
@@ -1109,11 +1079,6 @@ impl ExportContext {
         self.record_content_length(content_id, 1, 0);
     }
 
-    /// Get the current fragment ID being surveyed.
-    pub fn current_fragment_id(&self) -> u64 {
-        self.current_fragment_id
-    }
-
     /// Get fragment ID for a chapter.
     pub fn get_chapter_fragment(&self, chapter_id: ChapterId) -> Option<u64> {
         self.chapter_fragments.get(&chapter_id).copied()
@@ -1128,28 +1093,7 @@ impl ExportContext {
         }
     }
 
-    /// Format a position as a Kindle position string.
-    pub fn format_kindle_pos(fragment_id: u64, offset: usize) -> String {
-        let fid_encoded = encode_base32(fragment_id as u32, 4);
-        let off_encoded = encode_base32(offset as u32, 10);
-        format!("kindle:pos:fid:{}:off:{}", fid_encoded, off_encoded)
-    }
-
     // TOC Anchor Management
-
-    /// Register TOC entries to mark their targets for anchor creation.
-    ///
-    /// Uses the pre-resolved `target` field from `ResolvedLinks`.
-    pub fn register_toc_targets(&mut self, entries: &[TocEntry]) {
-        for entry in entries {
-            // `resolve_links` owns target resolution; this registers the entry.
-
-            // Recurse into children
-            if !entry.children.is_empty() {
-                self.register_toc_targets(&entry.children);
-            }
-        }
-    }
 
     /// Update landmark fragment IDs to use storyline content IDs.
     pub fn fix_landmark_content_ids(&mut self) {
@@ -1174,11 +1118,6 @@ impl ExportContext {
                 target.fragment_id = content_id;
             }
         }
-    }
-
-    /// Get the current chapter ID.
-    pub fn current_chapter(&self) -> Option<ChapterId> {
-        self.current_chapter
     }
 
     /// Set the `NoteRole` map for this export.

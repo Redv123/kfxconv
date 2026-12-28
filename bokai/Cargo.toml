@@ -44,15 +44,15 @@ bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs"]
 # `aozora`: Aozora Bunko TXT → EPUB, parsed through `regex`. Its generated
 # cover is SVG, rasterized to JPEG.
 aozora = ["dep:regex", "svg"]
-# PDF as a source format: `import::pdf` probes one, `formats::pdf` reads and
-# edits one, and the PDF→KFX route embeds one. `formats::pdf::structure` sits
+# PDF as a source format: `import::pdf` probes one, `formats::pdf` reads
+# one, and the PDF→KFX route embeds one. `formats::pdf::structure` sits
 # outside the gate, reached from a PDF-backed KFX's own fragments.
 pdf = ["dep:lopdf", "svg"]
 # `validate`: the EPUB conformance suite (embedded RELAX NG / Schematron
 # schemas, whose XPath assertions call `regex`) and the KFX and TOC checks
 # beside it.
 validate = ["dep:regex"]
-# `svg`: SVG rasterization, for KFX asset plates and PDF page assembly. A build
+# `svg`: SVG rasterization, for KFX asset plates and the Aozora cover. A build
 # without it refuses either conversion.
 svg = ["dep:resvg"]
 # `nbk`: Kindle Scribe handwritten-notebook (.nbk) decode → SVG, through
@@ -91,8 +91,7 @@ lindera = { version = "7.4", default-features = false, features = ["embed-ipadic
 # validator, whose assertions call `matches`, `replace` and `tokenize`.
 regex = { version = "1.11", optional = true }
 
-# SVG rasterization, behind `svg`: EPUB→KFX asset plates, the Aozora cover,
-# and `formats::pdf::assemble` page plates. `system-fonts` reaches host fonts
+# SVG rasterization, behind `svg`: EPUB→KFX asset plates and the Aozora cover. `system-fonts` reaches host fonts
 # for `<text>`; `raster-images` renders `<image>` elements embedding PNG/JPEG.
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 
@@ -115,11 +114,8 @@ image = { version = "0.25", default-features = false, features = [
     "jpeg",
 ] }
 
-# OpenType faces for `font`: `ttf-parser` reads tables, cmaps, layout lookups
-# and colour bitmaps; `rustybuzz` shapes a colour face's sequences (GSUB or
-# `morx`) to find the glyph each one ligates to.
+# OpenType faces for `font`: `ttf-parser` reads their tables and cmaps.
 ttf-parser = "0.25"
-rustybuzz = "0.20"
 
 # Grapheme clusters and emoji properties, for the characters a reader draws:
 # `text` rules and the EPUB glyph scan.

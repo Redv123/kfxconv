@@ -117,6 +117,7 @@ fn capability_enabled(value: &IonValue, symbols: &SymbolTable) -> bool {
 }
 
 /// The book's fixed-layout signals, unioned across both declaration sites.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
 pub fn book_signals(book: &BookData) -> FxlFeatures {
     let mut acc = FxlFeatures::default();
     if let Some(entities) = book.by_type.get(&(KfxSymbol::ContentFeatures as u64)) {
