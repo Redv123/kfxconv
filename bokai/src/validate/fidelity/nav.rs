@@ -2,23 +2,18 @@
 //! and the OPF/NCX/nav table-of-contents survive into KFX's `book_navigation`
 //! ($389) entity.
 
-use crate::formats::epub::structure::{dir_of, rebase_toc, resolve_href};
+use crate::formats::epub::structure::{dir_of, rebase_toc};
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_nav_toc, parse_ncx, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, parse_container_header, parse_container_info, parse_entity, parse_index_table,
-    slice_at,
-};
+use crate::formats::epub::{parse_nav_toc, parse_ncx};
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::model::TocEntry;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// A nav_unit's resolved target inside KFX.
 #[derive(Debug, Clone)]
@@ -211,9 +206,9 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let epub_side = extract_epub_nav(epub_bytes)?;
-    let kfx = extract_kfx_nav(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let epub_side = extract_epub_nav(&pair.epub);
+    let kfx = extract_kfx_nav(&pair.kfx);
 
     // Levels h2–h6: `export::kfx::level_to_symbol` maps h1 to `None`. The
     // comparison runs only on a KFX carrying a headings container, which
@@ -267,7 +262,7 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         }
     }
 
-    Ok(Report {
+    Report {
         epub_headings_by_level: epub_side.headings_by_level,
         epub_toc_entry_count: epub_side.toc_entry_count,
         epub_non_spine_toc_entries: epub_side.non_spine_toc_entries,
@@ -282,14 +277,14 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         dangling_nav,
         heading_count_diffs,
         toc_count_diff,
-    })
+    }
 }
 
 /// The sorted, deduped element ids that headings and toc entries target and no
 /// storyline contains: each tap-jumps to nowhere on device. [`validate`]'s
 /// `dangling_nav` is this same rule, `cover_target` exemption included.
-pub(crate) fn dangling_nav_targets(kfx_bytes: &[u8]) -> Result<Vec<u64>, String> {
-    let kfx = extract_kfx_nav(kfx_bytes)?;
+pub(crate) fn dangling_nav_targets(kfx: &Kfx) -> Vec<u64> {
+    let kfx = extract_kfx_nav(kfx);
     let reachable = |id: u64| Some(id) == kfx.cover_target || kfx.element_ids.contains(&id);
     let mut dangling: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
     for t in kfx.heading_targets.iter().chain(&kfx.toc_targets) {
@@ -297,7 +292,7 @@ pub(crate) fn dangling_nav_targets(kfx_bytes: &[u8]) -> Result<Vec<u64>, String>
             dangling.insert(t.element_id);
         }
     }
-    Ok(dangling.into_iter().collect())
+    dangling.into_iter().collect()
 }
 
 // ============================================================================
@@ -316,70 +311,40 @@ struct EpubNav {
     unresolved_toc_hrefs: Vec<String>,
 }
 
-fn extract_epub_nav(epub_bytes: &[u8]) -> Result<EpubNav, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn extract_epub_nav(epub: &Epub) -> EpubNav {
     // 1. Headings — walk every spine xhtml.
     let mut headings_by_level: HashMap<u8, usize> = HashMap::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
-        count_headings(&xhtml, &mut headings_by_level);
+    for doc in epub.docs() {
+        count_headings(epub.visible(doc), &mut headings_by_level);
     }
 
     // The spine path set as absolute zip paths, the one vocabulary in which
     // two references to a file compare equal: a nav doc and the OPF need not
     // share a directory.
-    let spine_paths: HashSet<String> = opf
+    let spine_paths: HashSet<String> = epub
+        .opf
         .spine_ids
         .iter()
-        .filter_map(|id| opf.manifest.get(id))
-        .map(|(href, _)| resolve_href(&opf_base, href))
+        .filter_map(|id| epub.opf.manifest.get(id))
+        .map(|(href, _)| epub.resolve(href))
         .collect();
 
     // Every manifest item as an absolute zip path, to flag NCX `<content src>`
     // / nav `<a href>` entries that resolve to no file in the manifest.
-    let manifest_paths: HashSet<String> = opf
+    let manifest_paths: HashSet<String> = epub
+        .opf
         .manifest
         .values()
-        .map(|(href, _)| resolve_href(&opf_base, href))
+        .map(|(href, _)| epub.resolve(href))
         .collect();
 
     // 2. TOC — both the EPUB 2 NCX and the EPUB 3 nav doc, validated against
     //    the richer of the two, the selection the importer makes. A retail
     //    EPUB pairs a full nav with a stub NCX, or ships only the nav.
-    let mut load_toc = |href: Option<&String>,
-                        parse: fn(&str) -> std::io::Result<Vec<TocEntry>>| {
+    let load_toc = |href: Option<&String>, parse: fn(&str) -> std::io::Result<Vec<TocEntry>>| {
         let href = href?;
-        let path = resolve_href(&opf_base, href);
-        let bytes = read_zip_entry(&mut archive, &path).ok()?;
-        let enc = crate::util::extract_xml_encoding(&bytes);
-        let text = crate::util::decode_text(&bytes, enc);
+        let path = epub.resolve(href);
+        let text = epub.read_text(&path).ok()?;
         let entries = parse(&text).ok()?;
         // A TOC's own hrefs are relative to the TOC document, not to the OPF —
         // they only coincide when the two share a directory. Rebase to
@@ -387,8 +352,8 @@ fn extract_epub_nav(epub_bytes: &[u8]) -> Result<EpubNav, String> {
         let entries = rebase_toc(&entries, &dir_of(&path));
         (!entries.is_empty()).then_some(entries)
     };
-    let ncx_entries = load_toc(opf.ncx_href.as_ref(), parse_ncx);
-    let nav_entries = load_toc(opf.nav_href.as_ref(), parse_nav_toc);
+    let ncx_entries = load_toc(epub.opf.ncx_href.as_ref(), parse_ncx);
+    let nav_entries = load_toc(epub.opf.nav_href.as_ref(), parse_nav_toc);
     let toc_entries = match (ncx_entries, nav_entries) {
         (Some(ncx), Some(nav)) => {
             if count_toc_entries(&ncx) > count_toc_entries(&nav) {
@@ -420,14 +385,14 @@ fn extract_epub_nav(epub_bytes: &[u8]) -> Result<EpubNav, String> {
             (0, 0, false, 0, Vec::new())
         };
 
-    Ok(EpubNav {
+    EpubNav {
         headings_by_level,
         toc_entry_count,
         non_spine_toc_entries,
         has_toc,
         distinct_toc_hrefs,
         unresolved_toc_hrefs,
-    })
+    }
 }
 
 /// Recursively collect TOC entry hrefs (path component before `#`).
@@ -463,17 +428,6 @@ fn count_toc_entries(entries: &[TocEntry]) -> usize {
         n += count_toc_entries(&e.children);
     }
     n
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
 }
 
 /// Count `<h1>`–`<h6>` start tags by level in one XHTML.
@@ -536,31 +490,8 @@ struct KfxNav {
     cover_target: Option<u64>,
 }
 
-fn extract_kfx_nav(kfx_bytes: &[u8]) -> Result<KfxNav, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+fn extract_kfx_nav(kfx: &Kfx) -> KfxNav {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let book_nav_type = KfxSymbol::BookNavigation as u32;
     let storyline_type = KfxSymbol::Storyline as u32;
@@ -571,25 +502,25 @@ fn extract_kfx_nav(kfx_bytes: &[u8]) -> Result<KfxNav, String> {
     // Every nav_container ($391) entity indexed by name, the form
     // book_navigation's referenced (symbol) shape resolves through. Fixed-
     // layout and PDOC books carry that shape.
-    let mut nav_container_by_name: HashMap<String, IonValue> = HashMap::new();
-    for ent in &entities {
+    let mut nav_container_by_name: HashMap<String, &IonValue> = HashMap::new();
+    for ent in kfx.entities() {
         if ent.type_id == nav_container_type
-            && let Some(value) = parse_entity(kfx_bytes, ent)
+            && let Some(value) = kfx.value(ent)
         {
             nav_container_by_name.insert(resolve_sym(ent.id as u64), value);
         }
     }
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id == book_nav_type {
-            if let Some(value) = parse_entity(kfx_bytes, ent) {
-                extract_from_book_nav(&value, &resolve_sym, &nav_container_by_name, &mut nav);
+            if let Some(value) = kfx.value(ent) {
+                extract_from_book_nav(value, &resolve_sym, &nav_container_by_name, &mut nav);
             }
         } else if ent.type_id == storyline_type
-            && let Some(value) = parse_entity(kfx_bytes, ent)
+            && let Some(value) = kfx.value(ent)
         {
             collect_element_ids(
-                &value,
+                value,
                 &resolve_sym,
                 &mut nav.element_ids,
                 &mut nav.image_element_ids,
@@ -607,7 +538,7 @@ fn extract_kfx_nav(kfx_bytes: &[u8]) -> Result<KfxNav, String> {
     }
     nav.headings_by_level = headings_by_level;
 
-    Ok(nav)
+    nav
 }
 
 /// Walk the book_navigation value — reading_orders, each with `nav_containers`
@@ -616,7 +547,7 @@ fn extract_kfx_nav(kfx_bytes: &[u8]) -> Result<KfxNav, String> {
 fn extract_from_book_nav<F>(
     value: &IonValue,
     resolve_sym: &F,
-    containers_by_name: &HashMap<String, IonValue>,
+    containers_by_name: &HashMap<String, &IonValue>,
     out: &mut KfxNav,
 ) where
     F: Fn(u64) -> String,
@@ -652,7 +583,7 @@ fn extract_from_book_nav<F>(
 fn extract_from_nav_container<F>(
     value: &IonValue,
     resolve_sym: &F,
-    containers_by_name: &HashMap<String, IonValue>,
+    containers_by_name: &HashMap<String, &IonValue>,
     out: &mut KfxNav,
 ) where
     F: Fn(u64) -> String,
@@ -666,7 +597,7 @@ fn extract_from_nav_container<F>(
     // through unchanged.
     let container = match unwrapped {
         IonValue::Symbol(s) => match containers_by_name.get(&resolve_sym(*s)) {
-            Some(v) => v,
+            Some(&v) => v,
             None => return,
         },
         other => other,

@@ -1,21 +1,14 @@
 //! Link-preservation validation — verify that every `<a href>` in the source
 //! EPUB has a corresponding link target in the converted KFX.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, parse_container_header, parse_container_info, parse_entity, parse_index_table,
-    slice_at,
-};
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// Classification of an `<a href>` from the source.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -130,6 +123,21 @@ impl Report {
         self.is_clean()
             && (dir.epub_is_source() || self.epub_dangling_refs.is_empty())
             && (!dir.epub_is_source() || self.dangling_anchors.is_empty())
+    }
+
+    /// The share of the source side's external links the target kept; 1 for a source
+    /// with none.
+    pub fn external_preservation_ratio(&self, dir: super::Direction) -> f64 {
+        let (source, dropped) = if dir.epub_is_source() {
+            (self.epub_external_count, &self.external_only_in_epub)
+        } else {
+            (self.kfx_external_anchor_count, &self.external_only_in_kfx)
+        };
+        if source == 0 {
+            return 1.0;
+        }
+        let dropped: usize = dropped.iter().map(|(_, n)| n).sum();
+        source.saturating_sub(dropped) as f64 / source as f64
     }
 
     pub fn print_summary(&self, dir: super::Direction) {
@@ -284,9 +292,9 @@ impl Report {
 
 /// Validate links across both sides. Direction-neutral — caller interprets
 /// the resulting fields per conversion direction.
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let (epub_hrefs, epub_ids) = extract_hrefs_and_ids_from_epub(epub_bytes)?;
-    let kfx = extract_anchors_and_link_tos_from_kfx(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let (epub_hrefs, epub_ids) = extract_hrefs_and_ids_from_epub(&pair.epub);
+    let kfx = extract_anchors_and_link_tos_from_kfx(&pair.kfx);
 
     // --- EPUB-side counts ---
     let mut epub_external: HashMap<String, usize> = HashMap::new();
@@ -382,7 +390,7 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
     external_only_in_epub.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     external_only_in_kfx.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
-    Ok(Report {
+    Report {
         epub_hrefs,
         kfx_anchors: kfx.anchors,
         epub_external_count,
@@ -397,7 +405,7 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         external_only_in_kfx,
         dangling_anchors,
         orphan_link_tos,
-    })
+    }
 }
 
 // ============================================================================
@@ -405,57 +413,21 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
 /// Walk every spine XHTML and return all `<a href>` occurrences plus the set
 /// of link targets defined anywhere (`id` attributes keyed as
 /// `path#id` and also `filename#id` to handle relative path variants).
-pub fn extract_hrefs_and_ids_from_epub(
-    epub_bytes: &[u8],
-) -> Result<(Vec<EpubHref>, HashSet<String>), String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+pub fn extract_hrefs_and_ids_from_epub(epub: &Epub) -> (Vec<EpubHref>, HashSet<String>) {
     let mut hrefs = Vec::new();
     let mut ids: HashSet<String> = HashSet::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
+    for doc in epub.docs() {
         // A link may lead to a hidden element, so ids come from the whole file.
-        extract_from_xhtml(&xhtml, &full_path, &mut Vec::new(), &mut ids);
-        let visible = super::visible_xhtml(&mut archive, &full_path, &xhtml);
-        extract_from_xhtml(&visible, &full_path, &mut hrefs, &mut HashSet::new());
-    }
-    Ok((hrefs, ids))
-}
+        extract_from_xhtml(&doc.xhtml, &doc.path, &mut Vec::new(), &mut ids);
 
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+        extract_from_xhtml(
+            epub.visible(doc),
+            &doc.path,
+            &mut hrefs,
+            &mut HashSet::new(),
+        );
+    }
+    (hrefs, ids)
 }
 
 /// Walk one XHTML and collect `<a href>` occurrences and `id` attributes from
@@ -618,31 +590,8 @@ pub struct KfxLinkData {
     pub element_ids: HashSet<u64>,
 }
 
-pub fn extract_anchors_and_link_tos_from_kfx(kfx_bytes: &[u8]) -> Result<KfxLinkData, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+pub fn extract_anchors_and_link_tos_from_kfx(kfx: &Kfx) -> KfxLinkData {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let anchor_type = KfxSymbol::Anchor as u32;
     let storyline_type = KfxSymbol::Storyline as u32;
@@ -652,18 +601,18 @@ pub fn extract_anchors_and_link_tos_from_kfx(kfx_bytes: &[u8]) -> Result<KfxLink
     let mut link_to_distinct: HashSet<String> = HashSet::new();
     let mut link_to_total: usize = 0;
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id == anchor_type {
-            if let Some(value) = parse_entity(kfx_bytes, ent)
-                && let Some(a) = extract_anchor(&value, &resolve_sym)
+            if let Some(value) = kfx.value(ent)
+                && let Some(a) = extract_anchor(value, &resolve_sym)
             {
                 anchors.push(a);
             }
         } else if ent.type_id == storyline_type
-            && let Some(value) = parse_entity(kfx_bytes, ent)
+            && let Some(value) = kfx.value(ent)
         {
             walk_storyline(
-                &value,
+                value,
                 &resolve_sym,
                 &mut link_to_distinct,
                 &mut link_to_total,
@@ -672,12 +621,12 @@ pub fn extract_anchors_and_link_tos_from_kfx(kfx_bytes: &[u8]) -> Result<KfxLink
         }
     }
 
-    Ok(KfxLinkData {
+    KfxLinkData {
         anchors,
         link_to_distinct,
         link_to_total,
         element_ids,
-    })
+    }
 }
 
 fn extract_anchor<F>(value: &IonValue, resolve_sym: &F) -> Option<KfxAnchor>

@@ -1,19 +1,11 @@
 //! Metadata round-trip validation: the OPF metadata fields a KFX carries, compared
 //! with the KFX's own.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use zip::ZipArchive;
-
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, entity_media, parse_container_header, parse_container_info, parse_entity,
-    parse_index_table, slice_at,
-};
-use crate::formats::kfx::ion::{IonParser, IonValue};
+use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// A field-level mismatch between EPUB and KFX. Direction-neutral: `epub` is
 /// the value seen on the EPUB side, `kfx` is the value seen on the KFX side,
@@ -175,13 +167,9 @@ impl Report {
     }
 }
 
-pub fn validate(
-    epub_bytes: &[u8],
-    kfx_bytes: &[u8],
-    dir: super::Direction,
-) -> Result<Report, String> {
-    let epub = extract_epub_metadata(epub_bytes)?;
-    let kfx = extract_kfx_metadata(kfx_bytes)?;
+pub fn validate(pair: &BookPair, dir: super::Direction) -> Report {
+    let epub = extract_epub_metadata(&pair.epub);
+    let kfx = extract_kfx_metadata(&pair.kfx);
 
     let mut diffs: Vec<FieldDiff> = Vec::new();
 
@@ -372,7 +360,7 @@ pub fn validate(
         });
     }
 
-    Ok(Report {
+    Report {
         epub_title: epub.title,
         epub_language: epub.language,
         epub_authors: epub.authors,
@@ -400,7 +388,7 @@ pub fn validate(
         kfx_is_vertical: kfx.is_vertical,
         kfx_vertical_mode: kfx.vertical_mode,
         diffs,
-    })
+    }
 }
 
 /// Whether an OPF identifier scheme from `scan_opf_identifiers` denotes the
@@ -438,69 +426,42 @@ struct EpubMetadata {
     epub3_missing_nav: bool,
 }
 
-fn extract_epub_metadata(epub_bytes: &[u8]) -> Result<EpubMetadata, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let enc = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, enc);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn extract_epub_metadata(epub: &Epub) -> EpubMetadata {
     // A rescan of the raw OPF for `<dc:identifier>` schemes, `<dc:date>` and
     // `<meta name="primary-writing-mode">`: `epub::parse_opf` keeps one
     // identifier and drops its scheme.
-    let identifiers = scan_opf_identifiers(&opf_str);
-    let date = scan_opf_dc_date(&opf_str);
-    let primary_writing_mode = scan_opf_primary_writing_mode(&opf_str);
+    let identifiers = scan_opf_identifiers(&epub.opf_text);
+    let date = scan_opf_dc_date(&epub.opf_text);
+    let primary_writing_mode = scan_opf_primary_writing_mode(&epub.opf_text);
 
     // Walk every spine XHTML once: count xml:lang on `<html>`, and scan
     // for gratuitous `..` parent escapes in `<img src>` / `<link href>`.
     let mut html_doc_count = 0usize;
     let mut html_lang_present = 0usize;
     let mut parent_escape_refs: Vec<String> = Vec::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let chapter_dir = full_path.rfind('/').map(|i| &full_path[..i]).unwrap_or("");
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
+    for doc in epub.docs() {
+        let chapter_dir = doc.path.rfind('/').map_or("", |i| &doc.path[..i]);
         html_doc_count += 1;
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        if html_root_has_xml_lang(&xhtml) {
+        if html_root_has_xml_lang(&doc.xhtml) {
             html_lang_present += 1;
         }
-        for r in scan_parent_escape_refs(&xhtml) {
+        for r in scan_parent_escape_refs(&doc.xhtml) {
             if is_gratuitous_escape(&r, chapter_dir) {
-                parent_escape_refs.push(format!("{}: {}", href, r));
+                parent_escape_refs.push(format!("{}: {}", doc.href, r));
             }
         }
     }
 
     // OPF package version + EPUB-3-nav check.
-    let opf_version = scan_opf_version(&opf_str);
-    let has_nav_item = scan_opf_has_nav_item(&opf_str);
+    let opf_version = scan_opf_version(&epub.opf_text);
+    let has_nav_item = scan_opf_has_nav_item(&epub.opf_text);
     let epub3_missing_nav = opf_version.starts_with('3') && !has_nav_item;
 
     // An all-fallback `file-as` set, every entry the joined author list,
     // reduces to empty: it is the emitters' no-data synthesis, not declared
     // source data.
-    let joined_authors = opf.metadata.creator_names().join(" & ");
-    let sort_keys = opf.metadata.creator_sort_keys();
+    let joined_authors = epub.opf.metadata.creator_names().join(" & ");
+    let sort_keys = epub.opf.metadata.creator_sort_keys();
     let author_file_as = if !sort_keys.is_empty() && sort_keys.iter().all(|s| *s == joined_authors)
     {
         Vec::new()
@@ -508,16 +469,16 @@ fn extract_epub_metadata(epub_bytes: &[u8]) -> Result<EpubMetadata, String> {
         sort_keys
     };
 
-    Ok(EpubMetadata {
-        title: opf.metadata.title.clone(),
-        language: opf.metadata.language.clone(),
-        authors: opf.metadata.creator_names(),
+    EpubMetadata {
+        title: epub.opf.metadata.title.clone(),
+        language: epub.opf.metadata.language.clone(),
+        authors: epub.opf.metadata.creator_names(),
         author_file_as,
-        identifier: opf.metadata.identifier.clone(),
+        identifier: epub.opf.metadata.identifier.clone(),
         identifiers,
-        has_cover: opf.metadata.cover_image.is_some(),
-        cover_path: opf.metadata.cover_image.clone(),
-        ppd: opf.metadata.page_progression_direction.clone(),
+        has_cover: epub.opf.metadata.cover_image.is_some(),
+        cover_path: epub.opf.metadata.cover_image.clone(),
+        ppd: epub.opf.metadata.page_progression_direction.clone(),
         date,
         primary_writing_mode,
         html_lang_present,
@@ -525,7 +486,7 @@ fn extract_epub_metadata(epub_bytes: &[u8]) -> Result<EpubMetadata, String> {
         parent_escape_refs,
         opf_version,
         epub3_missing_nav,
-    })
+    }
 }
 
 /// True when `href` resolved against `chapter_dir` lands back inside it: its `..`
@@ -796,17 +757,6 @@ fn scan_opf_primary_writing_mode(opf_str: &str) -> Option<String> {
     None
 }
 
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
-}
-
 // ============================================================================
 
 #[derive(Debug, Default)]
@@ -825,31 +775,8 @@ struct KfxMetadata {
     vertical_mode: Option<String>,
 }
 
-fn extract_kfx_metadata(kfx_bytes: &[u8]) -> Result<KfxMetadata, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+fn extract_kfx_metadata(kfx: &Kfx) -> KfxMetadata {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let metadata_type = KfxSymbol::Metadata as u32;
     let book_metadata_type = KfxSymbol::BookMetadata as u32;
@@ -858,15 +785,15 @@ fn extract_kfx_metadata(kfx_bytes: &[u8]) -> Result<KfxMetadata, String> {
     // Ordered (key, value) pairs keep repeated `author` entries in source order.
     let mut kvs: Vec<(String, String)> = Vec::new();
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id == metadata_type {
-            if let Some(value) = parse_entity(kfx_bytes, ent) {
-                extract_ppd(&value, &resolve_sym, &mut out.ppd);
+            if let Some(value) = kfx.value(ent) {
+                extract_ppd(value, &resolve_sym, &mut out.ppd);
             }
         } else if ent.type_id == book_metadata_type
-            && let Some(value) = parse_entity(kfx_bytes, ent)
+            && let Some(value) = kfx.value(ent)
         {
-            extract_categorised(&value, &resolve_sym, &mut kvs);
+            extract_categorised(value, &resolve_sym, &mut kvs);
         }
     }
 
@@ -890,49 +817,25 @@ fn extract_kfx_metadata(kfx_bytes: &[u8]) -> Result<KfxMetadata, String> {
     out.issue_date = first("issue_date");
 
     // Detect any vertical writing mode anywhere in the KFX.
-    let (is_vertical, vertical_mode) = detect_vertical_writing_mode(kfx_bytes, &resolve_sym)?;
+    let (is_vertical, vertical_mode) = detect_vertical_writing_mode(kfx);
     out.is_vertical = is_vertical;
     out.vertical_mode = vertical_mode;
 
-    Ok(out)
+    out
 }
 
 /// `(is_vertical, dominant_vertical_value)` over every entity's `writing_mode`
 /// fields. `is_vertical` holds for any value ending in `_rl` or `_lr`, and the
 /// dominant value takes `vertical-rl` over `vertical-lr`.
-fn detect_vertical_writing_mode<F>(
-    kfx_bytes: &[u8],
-    resolve_sym: &F,
-) -> Result<(bool, Option<String>), String>
-where
-    F: Fn(u64) -> String,
-{
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-    let Some((idx_off, idx_len)) = info.index else {
-        return Ok((false, None));
-    };
-    let Some(index_data) = slice_at(kfx_bytes, idx_off, idx_len) else {
-        return Ok((false, None));
-    };
-    let entities = parse_index_table(index_data, header.header_len);
+fn detect_vertical_writing_mode(kfx: &Kfx) -> (bool, Option<String>) {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for ent in &entities {
-        let Some(ion) = entity_media(kfx_bytes, ent) else {
+    for ent in kfx.entities() {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
-        let Ok(value) = IonParser::new(ion).parse() else {
-            continue;
-        };
-        collect_writing_modes(&value, resolve_sym, &mut counts);
+        collect_writing_modes(value, &resolve_sym, &mut counts);
     }
     let mut best: Option<(String, usize)> = None;
     for (mode, n) in &counts {
@@ -944,7 +847,7 @@ where
             }
         }
     }
-    Ok((best.is_some(), best.map(|(m, _)| m)))
+    (best.is_some(), best.map(|(m, _)| m))
 }
 
 fn collect_writing_modes<F>(value: &IonValue, resolve_sym: &F, out: &mut HashMap<String, usize>)

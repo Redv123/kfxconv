@@ -1,21 +1,14 @@
 //! Text-preservation validation — verify that every visible character in
 //! the source EPUB is preserved in the converted KFX.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, entity_media, parse_container_header, parse_container_info, parse_index_table,
-    slice_at,
-};
-use crate::formats::kfx::ion::{IonParser, IonValue};
+use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// Comparison report: char counts on each side plus per-character defects.
 /// Direction-neutral: callers interpret `only_in_epub` / `only_in_kfx` based
@@ -138,9 +131,9 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let epub = extract_text_from_epub(epub_bytes)?;
-    let kfx = extract_text_from_kfx(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let epub = extract_text_from_epub(&pair.epub);
+    let kfx = extract_text_from_kfx(&pair.kfx);
 
     let epub_counts = char_counts(&epub);
     let kfx_counts = char_counts(&kfx);
@@ -165,12 +158,12 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
     only_in_epub.sort_by_key(|b| std::cmp::Reverse(b.1));
     only_in_kfx.sort_by_key(|b| std::cmp::Reverse(b.1));
 
-    Ok(Report {
+    Report {
         epub_chars: epub_total,
         kfx_chars: kfx_total,
         only_in_epub,
         only_in_kfx,
-    })
+    }
 }
 
 /// A histogram of the non-whitespace characters in `s`. HTML collapses runs
@@ -192,52 +185,12 @@ fn char_counts(s: &str) -> HashMap<char, usize> {
 /// The visible text of a source EPUB's spine XHTML files. `<script>`,
 /// `<style>` and `<rp>` content drops out; every other tag is a transparent
 /// container around its text leaves.
-pub fn extract_text_from_epub(epub_bytes: &[u8]) -> Result<String, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+pub fn extract_text_from_epub(epub: &Epub) -> String {
     let mut out = String::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
-        extract_text_from_xhtml(&xhtml, &mut out);
+    for doc in epub.docs() {
+        extract_text_from_xhtml(epub.visible(doc), &mut out);
     }
-    Ok(out)
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    out
 }
 
 /// Walk a single XHTML document and append all visible text to `out`.
@@ -291,31 +244,8 @@ pub fn extract_text_from_xhtml(xhtml: &str, out: &mut String) {
 /// Every `content` fragment's text, plus one copy of each ruby annotation per
 /// style_event reference. `extract_pairs_from_kfx` yields one pair per
 /// reference, undoing `ruby_content`'s deduplication of annotation strings.
-pub fn extract_text_from_kfx(kfx_bytes: &[u8]) -> Result<String, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+pub fn extract_text_from_kfx(kfx: &Kfx) -> String {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     // Both entity types that carry reading text: `$145 content`, and `$259
     // storyline`, whose own `content_list` holds the text of a storyline that
@@ -323,29 +253,26 @@ pub fn extract_text_from_kfx(kfx_bytes: &[u8]) -> Result<String, String> {
     let text_types: [u32; 2] = [KfxSymbol::Content as u32, KfxSymbol::Storyline as u32];
 
     let mut out = String::new();
-    for ent in &entities {
+    for ent in kfx.entities() {
         if !text_types.contains(&ent.type_id) {
             continue;
         }
-        let Some(ion) = entity_media(kfx_bytes, ent) else {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
-        let Ok(value) = IonParser::new(ion).parse() else {
-            continue;
-        };
-        collect_content_text(&value, &resolve_sym, &mut out);
+        collect_content_text(value, &resolve_sym, &mut out);
     }
 
     // Annotations: one copy per style_event reference, not one per deduped
     // ruby_content entry. `extract_pairs_from_kfx` yields one entry per
     // reference.
-    let pairs = super::ruby::extract_pairs_from_kfx(kfx_bytes)?;
+    let pairs = super::ruby::extract_pairs_from_kfx(kfx);
     for pair in pairs {
         out.push_str(&pair.annotation);
         out.push(' ');
     }
 
-    Ok(out)
+    out
 }
 
 fn collect_content_text<F>(value: &IonValue, resolve_sym: &F, out: &mut String)

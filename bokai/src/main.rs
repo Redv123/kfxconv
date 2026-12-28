@@ -1098,16 +1098,27 @@ struct LandmarkInfo {
 }
 
 #[cfg(feature = "validate")]
+fn read_book(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+#[cfg(feature = "validate")]
+fn open_pair(
+    epub_path: &str,
+    kfx_path: &str,
+) -> Result<bokai::validate::BookPair<'static>, String> {
+    bokai::validate::BookPair::open(read_book(epub_path)?, read_book(kfx_path)?)
+}
+
+#[cfg(feature = "validate")]
 fn validate_ruby(
     epub_path: &str,
     kfx_path: &str,
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::ruby::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::ruby::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1135,10 +1146,8 @@ fn validate_text(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::text::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::text::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1162,9 +1171,8 @@ fn validate_text(
 
 #[cfg(feature = "validate")]
 fn validate_style(epub_path: &str, kfx_path: &str, details: usize) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-    let report = bokai::validate::coverage::style::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::coverage::style::validate(&pair);
     report.print_summary();
     if details > 0 {
         report.print_details(details);
@@ -1188,8 +1196,8 @@ fn validate_style(epub_path: &str, kfx_path: &str, details: usize) -> Result<(),
 
 #[cfg(feature = "validate")]
 fn validate_tags(epub_path: &str, details: usize) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let report = bokai::validate::coverage::tags::validate(&epub_bytes)?;
+    let epub = bokai::validate::pair::Epub::open(read_book(epub_path)?)?;
+    let report = bokai::validate::coverage::tags::validate(&epub);
     report.print_summary();
     if details > 0 {
         report.print_details(details);
@@ -1213,10 +1221,8 @@ fn validate_links(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::links::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::links::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1246,10 +1252,8 @@ fn validate_images(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::images::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::images::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details);
@@ -1273,10 +1277,8 @@ fn validate_nav(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::nav::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::nav::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1300,10 +1302,8 @@ fn validate_metadata(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::metadata::validate(&epub_bytes, &kfx_bytes, dir)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::metadata::validate(&pair, dir);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1325,10 +1325,8 @@ fn validate_writing_mode(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::writing_mode::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::writing_mode::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1351,10 +1349,8 @@ fn validate_page_progression(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::page_progression::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::page_progression::validate(&pair);
     report.print_summary(dir);
     if details > 0 {
         report.print_details(details, dir);
@@ -1377,10 +1373,8 @@ fn validate_fxl(
     _details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
-
-    let report = bokai::validate::fidelity::fxl::validate(&epub_bytes, &kfx_bytes)?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let report = bokai::validate::fidelity::fxl::validate(&pair)?;
     report.print_summary(dir);
     if report.is_clean() {
         Ok(())
@@ -1396,22 +1390,15 @@ fn validate_all(
     details: usize,
     dir: bokai::validate::Direction,
 ) -> Result<(), String> {
-    let epub_bytes = std::fs::read(epub_path).map_err(|e| format!("{}: {}", epub_path, e))?;
-    let kfx_bytes = std::fs::read(kfx_path).map_err(|e| format!("{}: {}", kfx_path, e))?;
+    let pair = open_pair(epub_path, kfx_path)?;
+    let full = bokai::validate::full::validate(&pair, dir)?;
 
     println!(
         "=== Direction: {} → {} ===",
         dir.source_label(),
         dir.target_label()
     );
-    let mut all_clean = true;
-
-    // A fixed-layout (manga / image) book is image pages: ruby, text, CSS,
-    // tags and writing-mode print as information, while `fxl` shape plus
-    // images / nav / metadata / links / PPD gate.
-    let fxl = bokai::validate::fidelity::fxl::validate(&epub_bytes, &kfx_bytes)?;
-    let reflow_gated = !fxl.kfx_fixed_layout;
-    if fxl.kfx_fixed_layout {
+    if !full.gates_reflow() {
         println!(
             "(fixed-layout book — ruby/text/style/tags/writing-mode are \
              informational; gating on FXL shape + images/nav/metadata/links/PPD)"
@@ -1419,163 +1406,96 @@ fn validate_all(
     }
 
     println!("=== Ruby ===");
-    let ruby = bokai::validate::fidelity::ruby::validate(&epub_bytes, &kfx_bytes)?;
-    ruby.print_summary(dir);
+    full.ruby.print_summary(dir);
     if details > 0 {
-        ruby.print_details(details, dir);
-    }
-    if reflow_gated && !ruby.is_clean() {
-        all_clean = false;
+        full.ruby.print_details(details, dir);
     }
 
     println!("\n=== Text ===");
-    let text = bokai::validate::fidelity::text::validate(&epub_bytes, &kfx_bytes)?;
-    text.print_summary(dir);
+    full.text.print_summary(dir);
     if details > 0 {
-        text.print_details(details, dir);
-    }
-    if reflow_gated && !text.is_clean_for(dir) {
-        all_clean = false;
+        full.text.print_details(details, dir);
     }
 
     println!("\n=== Style ===");
-    let style = bokai::validate::coverage::style::validate(&epub_bytes, &kfx_bytes)?;
-    style.print_summary();
+    full.style.print_summary();
     if details > 0 {
-        style.print_details(details);
-    }
-    if reflow_gated && !style.is_clean() {
-        all_clean = false;
+        full.style.print_details(details);
     }
 
     println!("\n=== Tags ===");
-    let tags = bokai::validate::coverage::tags::validate(&epub_bytes)?;
-    tags.print_summary();
+    full.tags.print_summary();
     if details > 0 {
-        tags.print_details(details);
-    }
-    if reflow_gated && !tags.is_clean() {
-        all_clean = false;
+        full.tags.print_details(details);
     }
 
     println!("\n=== Links ===");
-    let links = bokai::validate::fidelity::links::validate(&epub_bytes, &kfx_bytes)?;
-    links.print_summary(dir);
+    full.links.print_summary(dir);
     if details > 0 {
-        links.print_details(details, dir);
-    }
-    if !links.is_clean_for(dir) {
-        all_clean = false;
+        full.links.print_details(details, dir);
     }
 
     println!("\n=== Images ===");
-    let images = bokai::validate::fidelity::images::validate(&epub_bytes, &kfx_bytes)?;
-    images.print_summary(dir);
+    full.images.print_summary(dir);
     if details > 0 {
-        images.print_details(details);
-    }
-    if !images.is_clean() {
-        all_clean = false;
+        full.images.print_details(details);
     }
 
     println!("\n=== Nav ===");
-    let nav = bokai::validate::fidelity::nav::validate(&epub_bytes, &kfx_bytes)?;
-    nav.print_summary(dir);
+    full.nav.print_summary(dir);
     if details > 0 {
-        nav.print_details(details, dir);
-    }
-    if !nav.is_clean() {
-        all_clean = false;
+        full.nav.print_details(details, dir);
     }
 
     println!("\n=== Metadata ===");
-    let metadata = bokai::validate::fidelity::metadata::validate(&epub_bytes, &kfx_bytes, dir)?;
-    metadata.print_summary(dir);
+    full.metadata.print_summary(dir);
     if details > 0 {
-        metadata.print_details(details, dir);
-    }
-    if !metadata.is_clean() {
-        all_clean = false;
+        full.metadata.print_details(details, dir);
     }
 
     println!("\n=== Writing mode ===");
-    let wm = bokai::validate::fidelity::writing_mode::validate(&epub_bytes, &kfx_bytes)?;
-    wm.print_summary(dir);
-    if reflow_gated && !wm.is_clean() {
-        all_clean = false;
-    }
+    full.writing_mode.print_summary(dir);
 
     println!("\n=== Page progression direction ===");
-    let ppd = bokai::validate::fidelity::page_progression::validate(&epub_bytes, &kfx_bytes)?;
-    ppd.print_summary(dir);
-    if !ppd.is_clean() {
-        all_clean = false;
-    }
+    full.page_progression.print_summary(dir);
 
     println!("\n=== Fixed layout ===");
-    fxl.print_summary(dir);
-    if !fxl.is_clean() {
-        all_clean = false;
-    }
+    full.fxl.print_summary(dir);
 
+    let kept = |clean: bool| if clean { "preserved" } else { "LOST" };
     println!("\n=== Scorecard ===");
-    // Ruby: denominator is the source side's pair count.
-    let ruby_source_count = if dir.epub_is_source() {
-        ruby.epub_pairs.len()
-    } else {
-        ruby.kfx_pairs.len()
-    };
-    let ruby_pct = if ruby_source_count == 0 {
-        100.0
-    } else {
-        ruby.matched as f64 * 100.0 / ruby_source_count as f64
-    };
-    println!("  Ruby pairs:   {:.2}% preserved", ruby_pct);
+    println!(
+        "  Ruby pairs:   {:.2}% preserved",
+        full.ruby.preservation_ratio(dir) * 100.0
+    );
     println!(
         "  Text chars:   {:.4}% preserved",
-        text.preservation_ratio(dir) * 100.0
+        full.text.preservation_ratio(dir) * 100.0
     );
     println!(
         "  CSS props:    {:.2}% covered",
-        style.coverage_ratio() * 100.0
+        full.style.coverage_ratio() * 100.0
     );
     println!(
         "  HTML tags:    {:.2}% semantic",
-        tags.semantic_ratio() * 100.0
+        full.tags.semantic_ratio() * 100.0
     );
-    let url_source_count = if dir.epub_is_source() {
-        links.epub_external_count
-    } else {
-        links.kfx_external_anchor_count
-    };
-    let link_score = if url_source_count == 0 {
-        100.0
-    } else {
-        let dropped = if dir.epub_is_source() {
-            &links.external_only_in_epub
-        } else {
-            &links.external_only_in_kfx
-        };
-        let dropped_n: usize = dropped.iter().map(|(_, n)| n).sum();
-        let preserved = url_source_count.saturating_sub(dropped_n);
-        preserved as f64 * 100.0 / url_source_count as f64
-    };
-    println!("  External URLs:{:.2}% preserved", link_score);
+    println!(
+        "  External URLs:{:.2}% preserved",
+        full.links.external_preservation_ratio(dir) * 100.0
+    );
     println!(
         "  Images:       {:.2}% preserved",
-        images.preservation_ratio(dir) * 100.0
+        full.images.preservation_ratio(dir) * 100.0
     );
-    println!(
-        "  Writing mode: {}",
-        if wm.is_clean() { "preserved" } else { "LOST" }
-    );
+    println!("  Writing mode: {}", kept(full.writing_mode.is_clean()));
     println!(
         "  Page progression: {} ({} on KFX side)",
-        if ppd.is_clean() { "preserved" } else { "LOST" },
-        ppd.kfx_ppd.as_str()
+        kept(full.page_progression.is_clean()),
+        full.page_progression.kfx_ppd.as_str()
     );
 
-    if all_clean {
+    if full.is_clean() {
         Ok(())
     } else {
         Err("one or more checks failed".into())

@@ -2,11 +2,8 @@
 //! fixed-layout source KFX produced a conformant pre-paginated EPUB.
 
 use std::collections::HashSet;
-use std::io::{Cursor, Read};
 
-use zip::ZipArchive;
-
-use crate::formats::epub::{parse_container_xml, parse_opf};
+use crate::validate::pair::{BookPair, Kfx};
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -104,37 +101,27 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let (kfx_fixed_layout, kfx_double_page_spread) = kfx_fxl_signals(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Result<Report, String> {
+    let epub = &pair.epub;
+    let (kfx_fixed_layout, kfx_double_page_spread) = kfx_fxl_signals(&pair.kfx)?;
     let mut report = Report {
         kfx_fixed_layout,
         kfx_double_page_spread,
         ..Default::default()
     };
 
-    let mut archive =
-        ZipArchive::new(Cursor::new(epub_bytes)).map_err(|e| format!("not a valid zip: {}", e))?;
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let enc = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, enc);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
     // OPF metadata / itemref scans (the OPF parser doesn't surface spine
     // itemref properties or the FXL `<meta>` set, so read them from the text).
-    report.epub_pre_paginated = opf_str.contains("pre-paginated");
-    report.epub_page_spread_props =
-        opf_str.matches("page-spread-left").count() + opf_str.matches("page-spread-right").count();
-    report.epub_original_resolution = meta_name_content(&opf_str, "original-resolution");
-    report.epub_book_type = meta_name_content(&opf_str, "book-type");
-    report.epub_primary_writing_mode = meta_name_content(&opf_str, "primary-writing-mode");
+    report.epub_pre_paginated = epub.opf_text.contains("pre-paginated");
+    report.epub_page_spread_props = epub.opf_text.matches("page-spread-left").count()
+        + epub.opf_text.matches("page-spread-right").count();
+    report.epub_original_resolution = meta_name_content(&epub.opf_text, "original-resolution");
+    report.epub_book_type = meta_name_content(&epub.opf_text, "book-type");
+    report.epub_primary_writing_mode = meta_name_content(&epub.opf_text, "primary-writing-mode");
 
     // Manifest images (by basename, since bokai ships a flat OEBPS/ layout).
-    let manifest_images: HashSet<String> = opf
+    let manifest_images: HashSet<String> = epub
+        .opf
         .manifest
         .values()
         .filter(|(_, mt)| mt.starts_with("image/"))
@@ -143,30 +130,17 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
     report.epub_manifest_images = manifest_images.len();
 
     // Walk every XHTML spine document: count viewports + collect referenced
-    // image basenames. Resolve hrefs relative to the OPF's directory.
-    let opf_dir = opf_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    // image basenames.
     let mut referenced: HashSet<String> = HashSet::new();
-    for id in &opf.spine_ids {
-        let Some((href, media_type)) = opf.manifest.get(id) else {
-            continue;
-        };
-        if !media_type.contains("xml") {
+    for doc in epub.docs() {
+        if !doc.media_type.contains("xml") {
             continue;
         }
-        let zip_path = if opf_dir.is_empty() {
-            href.clone()
-        } else {
-            format!("{}/{}", opf_dir, href)
-        };
-        let Ok(bytes) = read_zip_entry(&mut archive, &zip_path) else {
-            continue;
-        };
-        let html = String::from_utf8_lossy(&bytes);
         report.epub_spine_docs += 1;
-        if html.contains("name=\"viewport\"") {
+        if doc.xhtml.contains("name=\"viewport\"") {
             report.epub_docs_with_viewport += 1;
         }
-        for src in img_srcs(&html) {
+        for src in img_srcs(&doc.xhtml) {
             referenced.insert(basename(&src));
         }
     }
@@ -177,8 +151,8 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
 
 /// The KFX's book-level fixed-layout signals → `(fixed_layout,
 /// double_page_spread)`.
-fn kfx_fxl_signals(kfx_bytes: &[u8]) -> Result<(bool, bool), String> {
-    let book = crate::formats::kfx::loader::load(kfx_bytes).map_err(|e| e.to_string())?;
+fn kfx_fxl_signals(kfx: &Kfx) -> Result<(bool, bool), String> {
+    let book = crate::formats::kfx::loader::load(kfx.bytes()).map_err(|e| e.to_string())?;
     let signals = crate::formats::kfx::fxl::book_signals(&book);
     Ok((signals.fixed_layout, signals.double_page_spread))
 }
@@ -213,16 +187,6 @@ fn img_srcs(html: &str) -> Vec<String> {
 
 fn basename(href: &str) -> String {
     href.rsplit('/').next().unwrap_or(href).to_string()
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
 }
 
 #[cfg(test)]

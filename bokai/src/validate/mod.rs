@@ -4,9 +4,13 @@
 
 pub mod coverage;
 pub mod fidelity;
+pub mod full;
+pub mod pair;
 pub mod source;
 
 use std::fmt;
+
+pub use pair::BookPair;
 
 // One `Finding` shape for every `source` check: each lowers its own report
 // through `into_findings`, and `source::validate` concatenates them into one

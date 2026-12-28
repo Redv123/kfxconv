@@ -2,18 +2,15 @@
 //! source EPUB get an explicit semantic role in bokai's `role_map` versus
 //! falling through to the generic-container catch-all.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use html5ever::LocalName;
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
 use crate::model::Role;
 use crate::model::role_map::element_to_role_known;
+use crate::validate::pair::Epub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bucket {
@@ -121,8 +118,8 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8]) -> Result<Report, String> {
-    let counts = collect_tag_counts(epub_bytes)?;
+pub fn validate(epub: &Epub) -> Report {
+    let counts = collect_tag_counts(epub);
     let mut tags: Vec<TagStats> = counts
         .into_iter()
         .map(|(tag, count)| {
@@ -146,12 +143,12 @@ pub fn validate(epub_bytes: &[u8]) -> Result<Report, String> {
         *by_bucket.entry(t.bucket).or_insert(0) += t.count;
     }
 
-    Ok(Report {
+    Report {
         total_elements: total,
         total_unique_tags: tags.len(),
         by_bucket,
         tags,
-    })
+    }
 }
 
 fn classify(role: Option<Role>) -> Bucket {
@@ -162,51 +159,12 @@ fn classify(role: Option<Role>) -> Bucket {
     }
 }
 
-fn collect_tag_counts(epub_bytes: &[u8]) -> Result<HashMap<String, usize>, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn collect_tag_counts(epub: &Epub) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        count_tags_in_xhtml(&xhtml, &mut counts);
+    for doc in epub.docs() {
+        count_tags_in_xhtml(&doc.xhtml, &mut counts);
     }
-    Ok(counts)
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    counts
 }
 
 /// Walk one XHTML doc and count every Start/Empty element by local name.

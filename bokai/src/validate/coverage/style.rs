@@ -1,21 +1,15 @@
 //! Style-coverage validation — count CSS declarations in the source and
 //! report which property names bokai's parser silently drops.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
 use cssparser::{Parser, ParserInput};
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    parse_container_header, parse_container_info, parse_index_table, slice_at,
-};
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::style::Declaration;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// Per-property statistics: how many times bokai parsed it vs dropped it.
 #[derive(Debug, Default, Clone)]
@@ -165,8 +159,8 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let declarations = collect_declarations(epub_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let declarations = collect_declarations(&pair.epub);
 
     let mut by_property: HashMap<String, PropertyStats> = HashMap::new();
     let mut total = 0;
@@ -197,10 +191,10 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
     let mut by_property_vec: Vec<(String, PropertyStats)> = by_property.into_iter().collect();
     by_property_vec.sort_by(|a, b| b.1.dropped.cmp(&a.1.dropped).then(a.0.cmp(&b.0)));
 
-    let richness = collect_class_richness(epub_bytes)?;
-    let kfx_distinct_style_count = count_kfx_style_structs(kfx_bytes)?;
+    let richness = collect_class_richness(&pair.epub);
+    let kfx_distinct_style_count = count_kfx_style_structs(&pair.kfx);
 
-    Ok(Report {
+    Report {
         total,
         parsed,
         dropped,
@@ -211,7 +205,7 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         epub_leaf_p_text: richness.leaf_p_text,
         epub_leaf_div_text: richness.leaf_div_text,
         kfx_distinct_style_count,
-    })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -225,64 +219,35 @@ struct ClassRichness {
 
 /// EPUB-side: count class= attrs, distinct class names, class rules in
 /// stylesheets, and `<p>` vs leaf `<div>` text containers across the spine.
-fn collect_class_richness(epub_bytes: &[u8]) -> Result<ClassRichness, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let enc = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, enc);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn collect_class_richness(epub: &Epub) -> ClassRichness {
     let mut richness = ClassRichness::default();
     let mut class_names: HashSet<String> = HashSet::new();
 
     // Stylesheet class rules: count selectors with at least one `.name`
     // component. Per-file, dedup is across the whole spine corpus.
     let mut seen_css: HashSet<String> = HashSet::new();
-    for (href, media_type) in opf.manifest.values() {
+    for (href, media_type) in epub.opf.manifest.values() {
         let is_css = media_type == "text/css" || href.to_lowercase().ends_with(".css");
         if !is_css {
             continue;
         }
-        let full_path = resolve_href(&opf_base, href);
+        let full_path = epub.resolve(href);
         if !seen_css.insert(full_path.clone()) {
             continue;
         }
-        if let Ok(css_bytes) = read_zip_entry(&mut archive, &full_path) {
-            let enc = crate::util::extract_xml_encoding(&css_bytes);
-            let css = crate::util::decode_text(&css_bytes, enc);
+        if let Ok(css) = epub.read_text(&full_path) {
             richness.class_rule_count += count_class_selectors(&css);
         }
     }
 
     // Per-spine-doc: walk every element, count class= attrs and
     // leaf-text container shape.
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        scan_xhtml_richness(&xhtml, &mut richness, &mut class_names);
+    for doc in epub.docs() {
+        scan_xhtml_richness(&doc.xhtml, &mut richness, &mut class_names);
     }
 
     richness.distinct_class_names = class_names.len();
-    Ok(richness)
+    richness
 }
 
 /// Count of selectors in `css` carrying at least one `.name` component. The
@@ -464,103 +429,45 @@ fn scan_xhtml_richness(
 
 /// KFX-side: number of distinct `$style` ($157) entities in the container.
 /// Calibre emits one `class_sN` rule per style struct.
-fn count_kfx_style_structs(kfx_bytes: &[u8]) -> Result<usize, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-    let Some((idx_off, idx_len)) = info.index else {
-        return Ok(0);
-    };
-    let Some(index_data) = slice_at(kfx_bytes, idx_off, idx_len) else {
-        return Ok(0);
-    };
-    let entities = parse_index_table(index_data, header.header_len);
-    let style_type = KfxSymbol::Style as u32;
-    Ok(entities
+fn count_kfx_style_structs(kfx: &Kfx) -> usize {
+    kfx.entities()
         .iter()
-        .filter(|ent| ent.type_id == style_type)
-        .count())
+        .filter(|ent| ent.type_id == KfxSymbol::Style as u32)
+        .count()
 }
 
 // ============================================================================
 
 /// Every `(property, value)` declaration in the EPUB: manifest `.css` files,
 /// inline `<style>` blocks in spine XHTML, and element `style=` attributes.
-fn collect_declarations(epub_bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn collect_declarations(epub: &Epub) -> Vec<(String, String)> {
     let mut decls: Vec<(String, String)> = Vec::new();
 
     // 1. Linked stylesheets: manifest items with the text/css media type, plus
     //    any href ending in `.css`. `seen_css` parses each file once, however
     //    many chapters reference it.
     let mut seen_css: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (href, media_type) in opf.manifest.values() {
+    for (href, media_type) in epub.opf.manifest.values() {
         let is_css = media_type == "text/css" || href.to_lowercase().ends_with(".css");
         if !is_css {
             continue;
         }
-        let full_path = resolve_href(&opf_base, href);
+        let full_path = epub.resolve(href);
         if !seen_css.insert(full_path.clone()) {
             continue;
         }
-        let Ok(css_bytes) = read_zip_entry(&mut archive, &full_path) else {
+        let Ok(css) = epub.read_text(&full_path) else {
             continue;
         };
-        let enc = crate::util::extract_xml_encoding(&css_bytes);
-        let css = crate::util::decode_text(&css_bytes, enc);
         parse_css_blob(&css, &mut decls);
     }
 
     // 2. Spine XHTML: inline <style> blocks + style="..." attributes.
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        scan_xhtml_for_inline_styles(&xhtml, &mut decls);
+    for doc in epub.docs() {
+        scan_xhtml_for_inline_styles(&doc.xhtml, &mut decls);
     }
 
-    Ok(decls)
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    decls
 }
 
 /// Parse a CSS blob (whole stylesheet or `<style>` body) and append every

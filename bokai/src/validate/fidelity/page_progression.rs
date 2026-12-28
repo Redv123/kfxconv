@@ -1,17 +1,9 @@
 //! Page-progression-direction validation — verify the OPF spine attribute
 //! `page-progression-direction` matches the source KFX `document_data`.
 
-use std::io::Cursor;
-
-use zip::ZipArchive;
-
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, entity_media, parse_container_header, parse_container_info, parse_index_table,
-    slice_at,
-};
-use crate::formats::kfx::ion::{IonParser, IonValue};
+use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// One of `ltr` / `rtl`. `default` (EPUB3 spec) and any omission are normalised
 /// to `Ltr` for comparison — reading systems default to LTR when no PPD is set.
@@ -121,78 +113,31 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let (epub_ppd, epub_attr_present) = extract_epub_ppd(epub_bytes)?;
-    let (kfx_ppd, raw_dir, raw_wm) = extract_kfx_ppd(kfx_bytes)?;
-    Ok(Report {
+pub fn validate(pair: &BookPair) -> Report {
+    let (epub_ppd, epub_attr_present) = extract_epub_ppd(&pair.epub);
+    let (kfx_ppd, raw_dir, raw_wm) = extract_kfx_ppd(&pair.kfx);
+    Report {
         epub_ppd,
         epub_attr_present,
         kfx_ppd,
         kfx_raw_direction: raw_dir,
         kfx_raw_writing_mode: raw_wm,
-    })
+    }
 }
 
 // ============================================================================
 
-fn extract_epub_ppd(epub_bytes: &[u8]) -> Result<(Direction, bool), String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let enc = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, enc);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
-    let raw = opf.metadata.page_progression_direction.clone();
+fn extract_epub_ppd(epub: &Epub) -> (Direction, bool) {
+    let raw = epub.opf.metadata.page_progression_direction.clone();
     let present = raw.is_some();
-    Ok((Direction::from_epub_attr(raw.as_deref()), present))
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    (Direction::from_epub_attr(raw.as_deref()), present)
 }
 
 // ============================================================================
 
 /// Returns `(resolved_ppd, raw_direction, raw_writing_mode)`.
-fn extract_kfx_ppd(kfx_bytes: &[u8]) -> Result<(Direction, String, String), String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+fn extract_kfx_ppd(kfx: &Kfx) -> (Direction, String, String) {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let doc_data_type = KfxSymbol::DocumentData as u32;
     let metadata_type = KfxSymbol::Metadata as u32;
@@ -200,25 +145,22 @@ fn extract_kfx_ppd(kfx_bytes: &[u8]) -> Result<(Direction, String, String), Stri
     let mut raw_writing_mode = String::new();
     let mut explicit_ppd: Option<Direction> = None;
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id != doc_data_type && ent.type_id != metadata_type {
             continue;
         }
-        let Some(ion) = entity_media(kfx_bytes, ent) else {
-            continue;
-        };
-        let Ok(value) = IonParser::new(ion).parse() else {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
         if ent.type_id == doc_data_type {
             walk_doc_data(
-                &value,
+                value,
                 &resolve_sym,
                 &mut raw_direction,
                 &mut raw_writing_mode,
             );
         }
-        walk_reading_order_ppd(&value, &resolve_sym, &mut explicit_ppd);
+        walk_reading_order_ppd(value, &resolve_sym, &mut explicit_ppd);
     }
 
     // Calibre rule: start with `direction` (default ltr), then override to rtl
@@ -240,7 +182,7 @@ fn extract_kfx_ppd(kfx_bytes: &[u8]) -> Result<(Direction, String, String), Stri
         ppd = explicit;
     }
 
-    Ok((ppd, raw_direction, raw_writing_mode))
+    (ppd, raw_direction, raw_writing_mode)
 }
 
 /// Walk a `document_data` Ion struct and pull out the raw `direction` and

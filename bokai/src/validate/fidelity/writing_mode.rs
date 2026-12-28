@@ -1,20 +1,13 @@
 //! Writing-mode validation — verify the book-level writing mode survives
 //! conversion.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, entity_media, parse_container_header, parse_container_info, parse_index_table,
-    slice_at,
-};
-use crate::formats::kfx::ion::{IonParser, IonValue};
+use crate::formats::kfx::ion::IonValue;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// One of `horizontal-tb` / `vertical-rl` / `vertical-lr`, or `Other` for any
 /// value outside that set. `HorizontalTb` is the CSS initial value.
@@ -140,17 +133,17 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let epub_modes = extract_modes_from_epub(epub_bytes)?;
-    let kfx_modes = extract_modes_from_kfx(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let epub_modes = extract_modes_from_epub(&pair.epub);
+    let kfx_modes = extract_modes_from_kfx(&pair.kfx);
     let epub_book_mode = dominant_mode(&epub_modes);
     let kfx_book_mode = dominant_mode(&kfx_modes);
-    Ok(Report {
+    Report {
         epub_modes,
         kfx_modes,
         epub_book_mode,
         kfx_book_mode,
-    })
+    }
 }
 
 /// Most-cited non-default mode, or `horizontal-tb` where no
@@ -170,67 +163,26 @@ fn dominant_mode(modes: &HashMap<Mode, usize>) -> Mode {
 
 // ============================================================================
 
-fn extract_modes_from_epub(epub_bytes: &[u8]) -> Result<HashMap<Mode, usize>, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+fn extract_modes_from_epub(epub: &Epub) -> HashMap<Mode, usize> {
     let mut modes: HashMap<Mode, usize> = HashMap::new();
 
     // 1. External stylesheets — every manifest item with media-type text/css.
-    for (href, media_type) in opf.manifest.values() {
+    for (href, media_type) in epub.opf.manifest.values() {
         if !media_type.eq_ignore_ascii_case("text/css") {
             continue;
         }
-        let full = resolve_href(&opf_base, href);
-        if let Ok(css_bytes) = read_zip_entry(&mut archive, &full) {
-            let enc = crate::util::extract_xml_encoding(&css_bytes);
-            let css = crate::util::decode_text(&css_bytes, enc);
+        let full = epub.resolve(href);
+        if let Ok(css) = epub.read_text(&full) {
             scan_css_for_modes(&css, &mut modes);
         }
     }
 
     // 2. Inline `<style>` blocks + element `style="..."` in each spine XHTML.
-    for spine_id in &opf.spine_ids {
-        let Some((href, _)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        scan_xhtml_for_modes(&xhtml, &mut modes);
+    for doc in epub.docs() {
+        scan_xhtml_for_modes(&doc.xhtml, &mut modes);
     }
 
-    Ok(modes)
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    modes
 }
 
 /// Tally every `writing-mode: VALUE` (with optional `-webkit-` / `-epub-`
@@ -312,43 +264,17 @@ fn scan_xhtml_for_modes(xhtml: &str, out: &mut HashMap<Mode, usize>) {
 
 // ============================================================================
 
-fn extract_modes_from_kfx(kfx_bytes: &[u8]) -> Result<HashMap<Mode, usize>, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+fn extract_modes_from_kfx(kfx: &Kfx) -> HashMap<Mode, usize> {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let mut modes: HashMap<Mode, usize> = HashMap::new();
-    for ent in &entities {
-        let Some(ion) = entity_media(kfx_bytes, ent) else {
+    for ent in kfx.entities() {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
-        let Ok(value) = IonParser::new(ion).parse() else {
-            continue;
-        };
-        collect_writing_mode(&value, &resolve_sym, &mut modes);
+        collect_writing_mode(value, &resolve_sym, &mut modes);
     }
-    Ok(modes)
+    modes
 }
 
 /// Every struct field named `writing_mode` anywhere in `value`, keyed through

@@ -1,21 +1,14 @@
 //! Ruby validation — extract `(base, annotation)` pairs independently from
 //! the source EPUB and from the converted KFX, then compare as multisets.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, parse_container_header, parse_container_info, parse_entity, parse_index_table,
-    slice_at,
-};
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Entity, Epub, Kfx};
 
 /// A single ruby pair: base text plus its annotation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -53,6 +46,19 @@ pub struct Report {
 impl Report {
     pub fn is_clean(&self) -> bool {
         self.only_in_epub.is_empty() && self.only_in_kfx.is_empty()
+    }
+
+    /// The share of the source side's pairs the target kept; 1 for a source with none.
+    pub fn preservation_ratio(&self, dir: super::Direction) -> f64 {
+        let source = if dir.epub_is_source() {
+            self.epub_pairs.len()
+        } else {
+            self.kfx_pairs.len()
+        };
+        if source == 0 {
+            return 1.0;
+        }
+        self.matched as f64 / source as f64
     }
 
     pub fn print_summary(&self, dir: super::Direction) {
@@ -131,9 +137,9 @@ impl Report {
 
 /// Compare ruby pairs across both sides. Direction-neutral — caller interprets
 /// the resulting `only_in_epub` / `only_in_kfx` per conversion direction.
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let epub_pairs = extract_pairs_from_epub(epub_bytes)?;
-    let kfx_pairs = extract_pairs_from_kfx(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let epub_pairs = extract_pairs_from_epub(&pair.epub);
+    let kfx_pairs = extract_pairs_from_kfx(&pair.kfx);
 
     // Multiset diff: count occurrences of each pair on both sides.
     let mut epub_counts: HashMap<RubyPair, usize> = HashMap::new();
@@ -167,66 +173,24 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
     only_in_epub.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.base.cmp(&b.0.base)));
     only_in_kfx.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.base.cmp(&b.0.base)));
 
-    Ok(Report {
+    Report {
         epub_pairs,
         kfx_pairs,
         only_in_epub,
         only_in_kfx,
         matched,
-    })
+    }
 }
 
 // ============================================================================
 
 /// Extract ruby pairs from a source EPUB. Spine order is preserved.
-pub fn extract_pairs_from_epub(epub_bytes: &[u8]) -> Result<Vec<RubyPair>, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    // Read container.xml to find OPF path.
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    // Parse OPF to get spine order.
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+pub fn extract_pairs_from_epub(epub: &Epub) -> Vec<RubyPair> {
     let mut pairs = Vec::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
-        extract_pairs_from_xhtml(&xhtml, &mut pairs);
+    for doc in epub.docs() {
+        extract_pairs_from_xhtml(epub.visible(doc), &mut pairs);
     }
-    Ok(pairs)
-}
-
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    pairs
 }
 
 /// The ruby element a walk is inside.
@@ -338,43 +302,20 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
 // ============================================================================
 
 /// Extract ruby pairs from a converted KFX file. Storyline order is preserved.
-pub fn extract_pairs_from_kfx(kfx_bytes: &[u8]) -> Result<Vec<RubyPair>, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+pub fn extract_pairs_from_kfx(kfx: &Kfx) -> Vec<RubyPair> {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     // Pass 1: build content_map (name → Vec<String>) and ruby_lookup
     // (ruby_name → Vec<annotation> indexed by ruby_id-1).
     let mut content_map: HashMap<String, Vec<String>> = HashMap::new();
     let mut ruby_lookup: HashMap<String, Vec<String>> = HashMap::new();
-    let mut storyline_locs: Vec<&crate::formats::kfx::container::EntityLoc> = Vec::new();
+    let mut storyline_locs: Vec<&Entity> = Vec::new();
 
     let content_type = KfxSymbol::Content as u32;
     let ruby_content_type = KfxSymbol::RubyContent as u32;
     let storyline_type = KfxSymbol::Storyline as u32;
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id == storyline_type {
             storyline_locs.push(ent);
             continue;
@@ -382,16 +323,16 @@ pub fn extract_pairs_from_kfx(kfx_bytes: &[u8]) -> Result<Vec<RubyPair>, String>
         if ent.type_id != content_type && ent.type_id != ruby_content_type {
             continue;
         }
-        let Some(value) = parse_entity(kfx_bytes, ent) else {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
 
         if ent.type_id == content_type {
-            if let Some((name, texts)) = extract_content_texts(&value, &resolve_sym) {
+            if let Some((name, texts)) = extract_content_texts(value, &resolve_sym) {
                 content_map.insert(name, texts);
             }
         } else if ent.type_id == ruby_content_type
-            && let Some((ruby_name, annotations)) = extract_ruby_content(&value, &resolve_sym)
+            && let Some((ruby_name, annotations)) = extract_ruby_content(value, &resolve_sym)
         {
             ruby_lookup.insert(ruby_name, annotations);
         }
@@ -400,13 +341,13 @@ pub fn extract_pairs_from_kfx(kfx_bytes: &[u8]) -> Result<Vec<RubyPair>, String>
     // Pass 2: walk every storyline, collect pairs in document order.
     let mut pairs = Vec::new();
     for ent in &storyline_locs {
-        let Some(value) = parse_entity(kfx_bytes, ent) else {
+        let Some(value) = kfx.value(ent) else {
             continue;
         };
-        collect_pairs_from_ion(&value, &content_map, &ruby_lookup, &resolve_sym, &mut pairs);
+        collect_pairs_from_ion(value, &content_map, &ruby_lookup, &resolve_sym, &mut pairs);
     }
 
-    Ok(pairs)
+    pairs
 }
 
 /// True for a content_list member struct carrying a `type` field: a child

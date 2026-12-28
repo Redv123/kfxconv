@@ -2676,10 +2676,10 @@ fn collect_nav_vocabulary(
 /// element some storyline contains; a dangling target tap-jumps to nowhere
 /// (warning). `fidelity::nav` reads `bytes` without `loader::load`.
 fn check_nav_reachability(bytes: &[u8]) -> Vec<Finding> {
-    let Ok(dangling) = crate::validate::fidelity::nav::dangling_nav_targets(bytes) else {
+    let Ok(kfx) = crate::validate::pair::Kfx::open(bytes) else {
         return Vec::new();
     };
-    dangling
+    crate::validate::fidelity::nav::dangling_nav_targets(&kfx)
         .into_iter()
         .map(|eid| {
             warning(

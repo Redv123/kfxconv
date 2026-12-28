@@ -2,21 +2,14 @@
 //! source EPUB has a corresponding image resource and a storyline reference
 //! in the converted KFX.
 
-use crate::formats::epub::structure::resolve_href;
 use std::collections::HashSet;
-use std::io::Cursor;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use zip::ZipArchive;
 
-use crate::formats::epub::{parse_container_xml, parse_opf};
-use crate::formats::kfx::container::{
-    SymbolTable, parse_container_header, parse_container_info, parse_entity, parse_index_table,
-    slice_at,
-};
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::validate::pair::{BookPair, Epub, Kfx};
 
 /// A single `<img src>` from the EPUB side. May represent either the source
 /// of an EPUB→KFX conversion or bokai's EPUB output in a KFX→EPUB conversion.
@@ -303,9 +296,9 @@ impl Report {
     }
 }
 
-pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
-    let epub_images = extract_images_from_epub(epub_bytes)?;
-    let kfx = extract_image_data_from_kfx(kfx_bytes)?;
+pub fn validate(pair: &BookPair) -> Report {
+    let epub_images = extract_images_from_epub(&pair.epub);
+    let kfx = extract_image_data_from_kfx(&pair.kfx);
 
     let distinct_srcs: usize = {
         let mut set: HashSet<&str> = HashSet::new();
@@ -377,7 +370,7 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         }
     }
 
-    Ok(Report {
+    Report {
         epub_images,
         epub_image_count,
         epub_distinct_srcs: distinct_srcs,
@@ -394,50 +387,19 @@ pub fn validate(epub_bytes: &[u8], kfx_bytes: &[u8]) -> Result<Report, String> {
         dangling_external_resources,
         orphan_image_refs,
         orphan_raw_media,
-    })
+    }
 }
 
 // ============================================================================
 
-pub fn extract_images_from_epub(epub_bytes: &[u8]) -> Result<Vec<EpubImage>, String> {
-    let cursor = Cursor::new(epub_bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("not a valid zip: {}", e))?;
-
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
-        .map_err(|e| format!("container.xml: {}", e))?;
-    let opf_path = parse_container_xml(&container_bytes)
-        .map_err(|e| format!("container.xml parse: {:?}", e))?;
-    let opf_base = opf_path
-        .rfind('/')
-        .map(|i| &opf_path[..=i])
-        .unwrap_or("")
-        .to_string();
-
-    let opf_bytes =
-        read_zip_entry(&mut archive, &opf_path).map_err(|e| format!("opf {}: {}", opf_path, e))?;
-    let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
-    let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
-    let opf = parse_opf(&opf_str).map_err(|e| format!("opf parse: {:?}", e))?;
-
+pub fn extract_images_from_epub(epub: &Epub) -> Vec<EpubImage> {
     // Every zip entry name, the set each `<img src>` is checked against: an
     // emitted `<img>` whose bytes were never bundled is absent from it.
-    let zip_entries: HashSet<String> = (0..archive.len())
-        .filter_map(|i| Some(archive.by_index(i).ok()?.name().ok()?.into_owned()))
-        .collect();
+    let zip_entries = epub.entry_names();
 
     let mut images = Vec::new();
-    for spine_id in &opf.spine_ids {
-        let Some((href, _media_type)) = opf.manifest.get(spine_id) else {
-            continue;
-        };
-        let full_path = resolve_href(&opf_base, href);
-        let Ok(xhtml_bytes) = read_zip_entry(&mut archive, &full_path) else {
-            continue;
-        };
-        let enc = crate::util::extract_xml_encoding(&xhtml_bytes);
-        let xhtml = crate::util::decode_text(&xhtml_bytes, enc);
-        let xhtml = super::visible_xhtml(&mut archive, &full_path, &xhtml);
-        extract_images_from_xhtml(&xhtml, &full_path, &mut images);
+    for doc in epub.docs() {
+        extract_images_from_xhtml(epub.visible(doc), &doc.path, &mut images);
     }
 
     // Each src resolved against its spine path, with the leading bytes of a
@@ -454,26 +416,13 @@ pub fn extract_images_from_epub(epub_bytes: &[u8]) -> Result<Vec<EpubImage>, Str
         let Some(path) = resolved else { continue };
         let detected = head_cache.entry(path.clone()).or_insert_with(|| {
             // `path` is the decoded form, the only name tried against the zip.
-            let head_bytes = read_zip_head(&mut archive, &path).unwrap_or_default();
+            let head_bytes = epub.read_head(&path).unwrap_or_default();
             detect_image_format(&head_bytes)
         });
         img.detected_format = detected.clone();
     }
 
-    Ok(images)
-}
-
-/// Read up to 1024 bytes from a zip entry, or None on error.
-fn read_zip_head<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut file = archive.by_name(name).ok()?;
-    let mut buf = vec![0u8; 1024.min(file.size() as usize)];
-    let n = file.read(&mut buf).ok()?;
-    buf.truncate(n);
-    Some(buf)
+    images
 }
 
 /// An href resolved against the spine path's base directory, `..`/`.`
@@ -536,17 +485,6 @@ fn normalize_path(path: &str) -> String {
     parts.join("/")
 }
 
-fn read_zip_entry<R: std::io::Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, std::io::Error> {
-    use std::io::Read;
-    let mut file = archive.by_name(name)?;
-    let mut buf = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
-}
-
 /// Collect `<img src>` from one XHTML. Also collects SVG `<image href>` and
 /// `<image xlink:href>` since bokai emits the same Image role for both.
 pub fn extract_images_from_xhtml(xhtml: &str, spine_path: &str, out: &mut Vec<EpubImage>) {
@@ -604,31 +542,8 @@ pub struct KfxImageData {
     pub image_element_count: usize,
 }
 
-pub fn extract_image_data_from_kfx(kfx_bytes: &[u8]) -> Result<KfxImageData, String> {
-    let header = parse_container_header(kfx_bytes).map_err(|e| format!("kfx header: {:?}", e))?;
-    let info_data = slice_at(
-        kfx_bytes,
-        header.container_info_offset,
-        header.container_info_length,
-    )
-    .ok_or("container info out of bounds")?;
-    let info =
-        parse_container_info(info_data).map_err(|e| format!("kfx container info: {:?}", e))?;
-
-    // SymbolTable::from_fragment seats doc-local ids at the container's
-    // declared import max_id.
-    let symbols = SymbolTable::from_fragment(
-        info.doc_symbols
-            .and_then(|(off, len)| slice_at(kfx_bytes, off, len)),
-    );
-
-    let resolve_sym = |id: u64| -> String { symbols.resolve(id).to_string() };
-
-    let Some((idx_off, idx_len)) = info.index else {
-        return Err("kfx: no index table".into());
-    };
-    let index_data = slice_at(kfx_bytes, idx_off, idx_len).ok_or("kfx: index out of bounds")?;
-    let entities = parse_index_table(index_data, header.header_len);
+pub fn extract_image_data_from_kfx(kfx: &Kfx) -> KfxImageData {
+    let resolve_sym = |id: u64| kfx.resolve(id);
 
     let external_resource_type = KfxSymbol::ExternalResource as u32;
     let bcrawmedia_type = KfxSymbol::Bcrawmedia as u32;
@@ -643,10 +558,10 @@ pub fn extract_image_data_from_kfx(kfx_bytes: &[u8]) -> Result<KfxImageData, Str
     let mut image_refs_distinct: HashSet<String> = HashSet::new();
     let mut image_element_count: usize = 0;
 
-    for ent in &entities {
+    for ent in kfx.entities() {
         if ent.type_id == external_resource_type {
-            if let Some(value) = parse_entity(kfx_bytes, ent)
-                && let Some(r) = extract_external_resource(&value, &resolve_sym)
+            if let Some(value) = kfx.value(ent)
+                && let Some(r) = extract_external_resource(value, &resolve_sym)
                 && is_image_format(&r.format)
             {
                 external_resources.push(r);
@@ -657,10 +572,10 @@ pub fn extract_image_data_from_kfx(kfx_bytes: &[u8]) -> Result<KfxImageData, Str
                 raw_media_names.insert(name);
             }
         } else if ent.type_id == storyline_type
-            && let Some(value) = parse_entity(kfx_bytes, ent)
+            && let Some(value) = kfx.value(ent)
         {
             walk_storyline_for_images(
-                &value,
+                value,
                 &resolve_sym,
                 &mut image_refs_distinct,
                 &mut image_element_count,
@@ -668,12 +583,12 @@ pub fn extract_image_data_from_kfx(kfx_bytes: &[u8]) -> Result<KfxImageData, Str
         }
     }
 
-    Ok(KfxImageData {
+    KfxImageData {
         external_resources,
         raw_media_names,
         image_refs_distinct,
         image_element_count,
-    })
+    }
 }
 
 fn extract_external_resource<F>(value: &IonValue, resolve_sym: &F) -> Option<ExternalResource>
