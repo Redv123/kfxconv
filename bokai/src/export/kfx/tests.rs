@@ -1648,24 +1648,31 @@ mod resource_export_tests {
         // And the interior-plate path really emits JXR (II-BC magic).
         let img: ::image::GrayImage =
             ::image::ImageBuffer::from_fn(32, 32, |x, _| ::image::Luma([(x * 8) as u8]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageLuma8(img)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        let jxr = encode_jxr_asset(png.get_ref(), crate::jxr::ColorMode::Grayscale)
-            .expect("interior plate → JXR");
-        assert_eq!(
-            &jxr[0..3],
-            &[0x49, 0x49, 0xBC],
-            "interior plate must be JXR"
-        );
-        // The plate's fixed-layout page is sized from these dims; if unreadable
-        // the plate letterboxes (margins). Must round-trip through the IFD.
-        assert_eq!(
-            crate::util::extract_image_dimensions(&jxr),
-            Some((32, 32)),
-            "JXR plate dimensions must be readable for full-bleed page sizing"
-        );
+        let img = ::image::DynamicImage::ImageLuma8(img);
+        for (name, format) in [
+            ("a.png", ::image::ImageFormat::Png),
+            ("a.bmp", ::image::ImageFormat::Bmp),
+        ] {
+            assert!(is_media_asset(std::path::Path::new(name)), "{name} bundles");
+            let mut source = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut source, format).unwrap();
+            // A block image's width comes from the source's dims.
+            assert_eq!(
+                crate::util::extract_image_dimensions(source.get_ref()),
+                Some((32, 32)),
+                "{name}"
+            );
+            let jxr = encode_jxr_asset(source.get_ref(), crate::jxr::ColorMode::Grayscale)
+                .expect("interior plate → JXR");
+            assert_eq!(&jxr[0..3], &[0x49, 0x49, 0xBC], "{name} must become JXR");
+            // The plate's fixed-layout page is sized from these dims; if unreadable
+            // the plate letterboxes (margins). Must round-trip through the IFD.
+            assert_eq!(
+                crate::util::extract_image_dimensions(&jxr),
+                Some((32, 32)),
+                "JXR plate dimensions must be readable for full-bleed page sizing"
+            );
+        }
     }
 
     /// §13.3. A cover arrives as JPEG-XR whenever its source is a KFX plate,

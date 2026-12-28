@@ -468,7 +468,7 @@ pub(super) fn is_media_asset(path: &std::path::Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     matches!(
         ext.to_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "svg" | "webp" | "ttf" | "otf" | "woff" | "woff2"
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "svg" | "webp" | "ttf" | "otf" | "woff" | "woff2"
     )
 }
 

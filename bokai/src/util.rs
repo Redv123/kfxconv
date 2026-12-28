@@ -160,8 +160,8 @@ pub fn decode_text<'a>(bytes: &'a [u8], hint_encoding: Option<&str>) -> Cow<'a, 
 
 // ============================================================================
 
-/// `(width, height)` read from the header bytes of PNG, JPEG, GIF and JPEG-XR
-/// data. `None` for any other format.
+/// `(width, height)` read from the header bytes of PNG, JPEG, GIF, BMP and
+/// JPEG-XR data. `None` for any other format.
 pub fn extract_image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 24 {
         return None;
@@ -185,6 +185,19 @@ pub fn extract_image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         let width = u16::from_le_bytes([data[6], data[7]]) as u32;
         let height = u16::from_le_bytes([data[8], data[9]]) as u32;
         return Some((width, height));
+    }
+
+    // BMP: signed 32-bit sizes, the height negative when rows run top down. The
+    // 12-byte OS/2 header holds 16-bit ones.
+    if data.len() >= 26 && data.starts_with(b"BM") {
+        if data[14..18] == [12, 0, 0, 0] {
+            let width = u16::from_le_bytes([data[18], data[19]]) as u32;
+            let height = u16::from_le_bytes([data[20], data[21]]) as u32;
+            return Some((width, height));
+        }
+        let width = i32::from_le_bytes([data[18], data[19], data[20], data[21]]);
+        let height = i32::from_le_bytes([data[22], data[23], data[24], data[25]]);
+        return Some((width.unsigned_abs(), height.unsigned_abs()));
     }
 
     // JPEG XR / HD Photo (II-BC): IMAGE_WIDTH/IMAGE_HEIGHT in the TIFF IFD.
