@@ -2464,6 +2464,11 @@ fn a_list_states_its_marker_and_an_item_only_its_own() {
             "{open}"
         );
     }
+    // Neighbours stay two lists: the second numbers from 1 again.
+    assert_eq!(
+        list_markers("<ol><li>a</li></ol><ol><li>b</li></ol>"),
+        [list(S::Numeric), item, list(S::Numeric), item]
+    );
     assert_eq!(
         list_markers("<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>"),
         [
