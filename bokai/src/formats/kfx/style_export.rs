@@ -781,8 +781,8 @@ fn line_height_to_lh(
 /// Previewer does, so they follow the reader's line-spacing setting: the
 /// length in the element's own em over its own line height (1.5em at the
 /// default 1.2 is 1.25lh, at `line-height: 1.5` 1lh). Points count against
-/// the CSS font size (12pt is 1em at 16px), a percentage as 0.32 root-em per
-/// percent. The inline axis keeps its units.
+/// the CSS font size (12pt is 1em at 16px), a percentage against the length of
+/// a line (`page_line_em`). The inline axis keeps its units.
 fn block_axis_box_to_lh(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
@@ -805,6 +805,7 @@ fn block_axis_box_to_lh(
     };
     let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
     let lh_em = own_line_height_em(ir_style) as f64;
+    let page = crate::formats::kfx::collapse::page_line_em(wm) as f64;
     for sym in syms {
         let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(sym).cloned() else {
             continue;
@@ -814,7 +815,7 @@ fn block_axis_box_to_lh(
             KfxSymbol::Rem => value / abs,
             KfxSymbol::Pt => value / 12.0 / abs,
             KfxSymbol::Px => value / 16.0 / abs,
-            KfxSymbol::Percent => value * 0.32 / abs,
+            KfxSymbol::Percent => value / 100.0 * page / abs,
             _ => continue,
         };
         kfx_style.set(

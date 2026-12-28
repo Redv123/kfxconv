@@ -1,5 +1,6 @@
 //! CSS cascade implementation.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use selectors::context::{MatchingContext, SelectorCaches};
@@ -10,7 +11,7 @@ use super::declaration::{Declaration, UniversalKeyword};
 use super::parse::content::{Content, ContentItem};
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
 use super::properties::{
-    Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility,
+    Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility, WritingMode,
 };
 use super::style_pool::StylePool;
 use super::types::ComputedStyle;
@@ -624,16 +625,28 @@ fn apply_matched(
             }
         )
     });
+    let axis = matched
+        .iter()
+        .rev()
+        .find_map(|rule| match rule.declaration {
+            Declaration::WritingMode(wm) => Some(*wm),
+            _ => None,
+        })
+        .unwrap_or(style.writing_mode);
     let user_agent = reverts.then(|| {
         let mut ua = style.clone();
         for rule in matched.iter().take_while(|rule| cascade_bucket(rule) == 0) {
-            apply_declaration(&mut ua, rule.declaration, parent_font_px);
+            apply_declaration(&mut ua, &along(rule.declaration, axis), parent_font_px);
         }
         ua
     });
     for rule in matched {
         let Declaration::UniversalKeyword { property, keyword } = rule.declaration else {
-            apply_declaration(style, rule.declaration, parent_font_px);
+            if cascade_bucket(rule) == 0 {
+                apply_declaration(style, &along(rule.declaration, axis), parent_font_px);
+            } else {
+                apply_declaration(style, rule.declaration, parent_font_px);
+            }
             continue;
         };
         // What a box with nothing to inherit starts from.
@@ -658,6 +671,26 @@ fn apply_matched(
         };
         copy_property(style, source, property);
     }
+}
+
+/// A user-agent declaration in a box written along `axis`. The sheet states
+/// margins for horizontal text and means them by flow, as `margin-block` and
+/// `margin-inline`: the space between paragraphs is beside a vertical one.
+fn along(decl: &Declaration, axis: WritingMode) -> Cow<'_, Declaration> {
+    let vertical_rl = match axis {
+        WritingMode::HorizontalTb => return Cow::Borrowed(decl),
+        WritingMode::VerticalRl => true,
+        WritingMode::VerticalLr => false,
+    };
+    Cow::Owned(match decl {
+        Declaration::MarginTop(l) if vertical_rl => Declaration::MarginRight(*l),
+        Declaration::MarginTop(l) => Declaration::MarginLeft(*l),
+        Declaration::MarginBottom(l) if vertical_rl => Declaration::MarginLeft(*l),
+        Declaration::MarginBottom(l) => Declaration::MarginRight(*l),
+        Declaration::MarginLeft(l) => Declaration::MarginTop(*l),
+        Declaration::MarginRight(l) => Declaration::MarginBottom(*l),
+        _ => return Cow::Borrowed(decl),
+    })
 }
 
 /// Set the fields CSS `property` covers, a shorthand's all of them, to `from`'s.

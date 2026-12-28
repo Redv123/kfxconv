@@ -1926,6 +1926,42 @@ fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
     assert_eq!(out[1].dim(S::MarginLeft), Some((1.667, S::Lh)));
 }
 
+/// In vertical text a default margin turns with the lines, where the author's
+/// stays on the side it names, and a percentage is of the 40em high page.
+#[test]
+fn vertical_text_turns_default_margins_and_measures_percent_by_height() {
+    use KfxSymbol as S;
+    let export = |body: &str, css: &str| {
+        let css = format!("body {{ writing-mode: vertical-rl }} {css}");
+        export_html_over(body, &css, S::VerticalRl, S::VerticalRl).0
+    };
+    let sides = [S::MarginRight, S::MarginLeft, S::MarginTop, S::MarginBottom];
+    let lh = |v| Some((v, S::Lh));
+    for (body, css, expected) in [
+        ("<p>a</p>", "", [lh(0.833), lh(0.833), None, None]),
+        ("<h2>a</h2>", "", [lh(0.692), lh(0.692), None, None]),
+        (
+            "<p>a</p>",
+            "p { margin-top: 2em }",
+            [lh(0.833), lh(0.833), Some((2.0, S::Em)), None],
+        ),
+        ("<p>a</p>", "p { margin: 0 }", [None; 4]),
+        (
+            "<p>a</p>",
+            "p { margin: 0 } body { margin-right: 10% }",
+            [lh(3.333), None, None, None],
+        ),
+        (
+            "<p>a</p>",
+            "p { margin: 0 5% 0 0 }",
+            [lh(1.667), None, None, None],
+        ),
+    ] {
+        let out = export(body, css);
+        assert_eq!(sides.map(|side| out[0].dim(side)), expected, "{body} {css}");
+    }
+}
+
 #[test]
 fn a_table_states_its_viewer_features_columns_and_container_cells() {
     use KfxSymbol as S;

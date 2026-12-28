@@ -159,11 +159,20 @@ pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
     }
 }
 
-/// A block-axis margin or padding in root-em, a percentage against the 32em
-/// page; `None` for `auto`.
-fn block_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
+/// The length of a line across the page in root-em, what a percentage on the
+/// block axis is of: Kindle Previewer's page is 32em wide and 40em high.
+pub(crate) fn page_line_em(wm: WritingMode) -> f32 {
+    match wm {
+        WritingMode::HorizontalTb => 32.0,
+        WritingMode::VerticalRl | WritingMode::VerticalLr => 40.0,
+    }
+}
+
+/// A block-axis margin or padding in root-em, in text written along `wm`;
+/// `None` for `auto`.
+fn block_length_root_em(len: Length, abs_font: f32, wm: WritingMode) -> Option<f32> {
     match len {
-        Length::Percent(p) => Some(p / 100.0 * 32.0),
+        Length::Percent(p) => Some(p / 100.0 * page_line_em(wm)),
         other => inline_length_root_em(other, abs_font),
     }
 }
@@ -276,14 +285,25 @@ impl<'a> Collapser<'a> {
     /// `None` when the margin is `auto` or the style is missing.
     fn abs_margin(&self, id: NodeId, side: Side) -> Option<f32> {
         let style = self.style(id)?;
-        block_length_root_em(Self::margin_length(style, side), font_size_abs_em(style))
+        block_length_root_em(
+            Self::margin_length(style, side),
+            font_size_abs_em(style),
+            self.rendered_wm(id),
+        )
     }
 
     /// The root's padding on `side`, in root-em.
     fn root_padding(&self, side: Side) -> f32 {
-        self.style(self.chapter.root()).map_or(0.0, |s| {
-            block_length_root_em(Self::padding_length(s, side), font_size_abs_em(s)).unwrap_or(0.0)
-        })
+        let root = self.chapter.root();
+        self.style(root)
+            .and_then(|s| {
+                block_length_root_em(
+                    Self::padding_length(s, side),
+                    font_size_abs_em(s),
+                    self.rendered_wm(root),
+                )
+            })
+            .unwrap_or(0.0)
     }
 
     /// The authored padding on the block-axis `side` of `style`.
