@@ -897,8 +897,8 @@ mod tests {
         let p2 = add_para(&mut chapter, root, s2, "二");
 
         let mut ctx = ExportContext::new();
-        ctx.document_writing_mode = KfxSymbol::VerticalRl;
-        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
         let ion = build_storyline_ion(&chapter, &mut ctx);
         let items = ion.as_list().unwrap();
         let style_of = |i: usize| -> u64 {

@@ -123,7 +123,7 @@ pub(super) fn is_tatechuyoko_run(text: &str) -> bool {
 /// in a native KFX `nobreak: true` (`$45`) inline `style_event` keeps them
 /// together without inserting any extra characters.
 fn emit_vertical_plain_slice(text: &str, ctx: &mut ExportContext, stream: &mut TokenStream) {
-    if ctx.content_language != "zh-tw" || !text.contains('\u{2026}') {
+    if ctx.survey.content_language != "zh-tw" || !text.contains('\u{2026}') {
         stream.push(KfxToken::Text(text.to_string()));
         return;
     }
@@ -1422,7 +1422,7 @@ fn emit_flattened_segments(
                     if state.element_id.is_some() {
                         push_anchor_marker(&state, stream);
                     }
-                    if ctx.content_language == "zh-tw"
+                    if ctx.survey.content_language == "zh-tw"
                         && let Some(combined) = combined_punctuation_char(&text)
                     {
                         stream.push(KfxToken::Text(combined.to_string()));
@@ -1579,7 +1579,7 @@ fn emit_flattened_segments(
 
                     stream.push(KfxToken::StartSpan(span));
                     if let Some(tcy_style) = spanned_tcy {
-                        if ctx.content_language == "zh-tw"
+                        if ctx.survey.content_language == "zh-tw"
                             && let Some(combined) = combined_punctuation_char(&text)
                         {
                             stream.push(KfxToken::Text(combined.to_string()));

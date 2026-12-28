@@ -4,8 +4,8 @@
 //! contents: it surveys the book, then builds each fragment family in turn and
 //! serializes the container. The submodules follow that order:
 //!
-//! - `survey`: whole-book passes ahead of the build (link targets, writing
-//!   mode, body font, dominant font size).
+//! - `survey`: the `BookSurvey` every fragment reads (writing mode, body font,
+//!   dominant font size), and the passes that name chapters and link targets.
 //! - `metadata_frags`: style, metadata, `book_metadata`, `content_features`
 //!   and `document_data` fragments.
 //! - `content`: per-chapter content, storyline and section entities; the
@@ -32,7 +32,7 @@ use std::io::{self, Seek, Write};
 use crate::export::Exporter;
 use crate::formats::kfx::auxiliary::{build_auxiliary_data_fragment, build_ruby_content_fragments};
 use crate::formats::kfx::container::get_field;
-use crate::formats::kfx::context::{ExportContext, LandmarkTarget};
+use crate::formats::kfx::context::{BookSurvey, ExportContext, LandmarkTarget};
 use crate::formats::kfx::cover::{
     COVER_SECTION_NAME, build_cover_section, get_chapter_image_path, is_image_only_chapter,
     needs_standalone_cover, normalize_cover_path,
@@ -145,7 +145,8 @@ fn build_kfx_container(
     }
 
     let container_id = generate_container_id(&book.metadata().title);
-    let mut ctx = ExportContext::new();
+    let silent_fonts = fonts_drawing_nothing(book);
+    let mut ctx = ExportContext::for_book(survey_book(book, &silent_fonts));
 
     // PASS 1: SURVEY — fill ctx.symbols, ctx.position_map, ctx.chapter_fragments.
     // No Ion generation.
@@ -187,13 +188,6 @@ fn build_kfx_container(
     {
         ctx.cover_dimensions = Some(dims);
     }
-
-    // Per-page pixel boxes, for the sections built from image-only pages.
-    ctx.page_viewports = book
-        .spine()
-        .iter()
-        .filter_map(|e| Some((e.id, e.viewport?)))
-        .collect();
 
     // If standalone cover needed, section offset starts at 1 (c0 reserved for cover)
     let section_offset = if standalone_cover_path.is_some() {
@@ -331,8 +325,6 @@ fn build_kfx_container(
     ctx.nav_container_symbols.page_list = ctx.symbols.get_or_intern("page_list");
 
     // 1e. Register resource paths and create short names
-    let asset_paths: Vec<_> = book.list_assets().to_vec();
-    let silent_fonts = fonts_drawing_nothing(book);
     for asset_path in &asset_paths {
         if is_media_asset(asset_path) && !silent_fonts.contains(asset_path) {
             let href = asset_path.to_string_lossy().to_string();
@@ -343,51 +335,9 @@ fn build_kfx_container(
         }
     }
 
-    // 1f. Pixel sizes, which an HTML source's images take their own from.
-    ctx.html_source = !book.requires_normalized_export();
-    if ctx.html_source {
-        for asset_path in asset_paths.iter().filter(|p| !is_font_asset(p)) {
-            if is_media_asset(asset_path)
-                && let Ok(bytes) = book.load_asset(asset_path)
-                && let Some(dims) = crate::util::extract_image_dimensions(&bytes)
-            {
-                let href = asset_path.to_string_lossy().to_string();
-                ctx.image_dimensions.insert(href, dims);
-            }
-        }
-    }
-
     // After Pass 1 ctx.symbols is complete and ctx.position_map holds every EID.
     // Pass 2 content generation creates the anchors, and TOC anchor entity IDs
     // follow it.
-
-    // The document-level writing mode, scanned from every chapter's IR style
-    // pool ahead of Pass 2 style registration: `extract_ir_field` reads it to
-    // tell an explicit `horizontal-tb` override from the spec default.
-    ctx.document_writing_mode = book_writing_mode(book);
-    ctx.document_direction = document_direction(book, ctx.document_writing_mode);
-    // A per-style `writing_mode` override compares against the SOURCE's
-    // content-derived mode, not the document mode above, which
-    // `primary-writing-mode` may force. Unforced, the two coincide.
-    ctx.style_writing_mode_baseline = dominant_writing_mode_from_ir(book);
-    let body = body_text_from_ir(book);
-    ctx.font_scale = 16.0 / body.font_px;
-    ctx.body_line_height_lh = body.line_height_lh;
-    // A `default`-headed stack defers the body font — see `reader_font_family`.
-    ctx.reader_font_family = body_font_stack(book);
-    // A body set in the book's own typeface names it in `document_data`: that is
-    // what `default` resolves to under "Publisher Font".
-    ctx.publisher_default_font = ctx.reader_font_family.as_deref().and_then(|stack| {
-        let face = crate::style::preferred_font_face(stack);
-        book.font_faces()
-            .iter()
-            .any(|f| f.font_family.trim_matches('"').eq_ignore_ascii_case(face))
-            .then(|| face.to_lowercase())
-    });
-    // A device-recognized content language on every reflowable style, Amazon's
-    // own shape (`zh-tw`).
-    ctx.content_language =
-        crate::formats::kfx::metadata::kfx_content_language(&book.metadata().language);
 
     // PASS 2: SYNTHESIS — ctx.position_map is populated; links resolve against it.
 
@@ -405,9 +355,6 @@ fn build_kfx_container(
         &ctx,
         ContentFacts::default(),
     ));
-
-    // Offering the publisher's typefaces is a metadata claim, settled first
-    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
 
     // 2b. Book metadata fragment ($490) - contains categorised_metadata
     fragments.push(build_book_metadata_fragment(book, &container_id, &ctx));

@@ -555,10 +555,81 @@ impl AnchorRegistry {
 /// inset's bits and left flag.
 type IrStyleKey = (StyleId, StyleId, Option<String>, bool, (u32, bool));
 
+/// What the whole book says ahead of its export: read off the source once, and the
+/// same for every chapter.
+#[derive(Debug, Clone)]
+pub struct BookSurvey {
+    /// `document_data` writing mode, from the style registry. `HorizontalTb`.
+    pub document_writing_mode: KfxSymbol,
+
+    /// `document_data` `direction`; a `-rl` writing mode overrides it. `Ltr`.
+    pub document_direction: KfxSymbol,
+
+    /// The SOURCE's dominant mode, which a per-style override is compared against
+    pub style_writing_mode_baseline: KfxSymbol,
+
+    /// `16px` over the book's dominant computed font size (by characters):
+    /// every absolute `rem` font size is scaled by it, so the size most of the
+    /// text is set in reads at the reader's chosen size, as Kindle Previewer
+    /// writes it. `1.0` for a book set at the 16px default.
+    pub font_scale: f64,
+
+    /// The line height, in `lh`, most of the text is set in: it becomes 1lh.
+    pub body_line_height_lh: f64,
+
+    /// The body-text `font-family` stack; `None` leaves every family untouched
+    pub reader_font_family: Option<String>,
+
+    /// The embedded family the body is set in, lowercased: `document_data`
+    /// `font_family`, which `default` resolves to under "Publisher Font"
+    pub publisher_default_font: Option<String>,
+
+    /// Content language stamped on every reflowable `$style` (`zh-tw`)
+    pub content_language: String,
+
+    /// Whether the book ships typefaces of its own — `override_kindle_font`
+    pub has_publisher_fonts: bool,
+
+    /// The book's chapters are HTML, laid out by what a browser defaults to
+    /// where they state nothing; a KFX source states what it means.
+    pub html_source: bool,
+
+    /// Pixel box a spine page declares (`<meta name="viewport">`)
+    pub page_viewports: HashMap<ChapterId, (u32, u32)>,
+
+    /// Pixel size per image href, for a book whose source is HTML: what an
+    /// image with no authored size is sized from. Empty for a KFX source,
+    /// whose styles already state the sizes it means.
+    pub image_dimensions: HashMap<String, (u32, u32)>,
+}
+
+impl Default for BookSurvey {
+    /// A horizontal book set at the CSS defaults.
+    fn default() -> Self {
+        Self {
+            document_writing_mode: KfxSymbol::HorizontalTb,
+            document_direction: KfxSymbol::Ltr,
+            style_writing_mode_baseline: KfxSymbol::HorizontalTb,
+            font_scale: 1.0,
+            body_line_height_lh: 1.0,
+            reader_font_family: None,
+            publisher_default_font: None,
+            content_language: String::new(),
+            has_publisher_fonts: false,
+            html_source: false,
+            page_viewports: HashMap::new(),
+            image_dimensions: HashMap::new(),
+        }
+    }
+}
+
 /// Central context for KFX export: symbols, fragment ids, resources, section
 /// ids, position map. `tokens_to_ion` captures text into `text_accumulator`,
 /// which the assembler packages into Content entities.
 pub struct ExportContext {
+    /// What the book as a whole says, settled before the first fragment.
+    pub survey: BookSurvey,
+
     /// Global symbol table - strings → symbol IDs.
     pub symbols: SymbolTable,
 
@@ -642,9 +713,6 @@ pub struct ExportContext {
     /// Author-drawn comic panels in the book — `yj_publisher_panels`.
     pub publisher_panels: bool,
 
-    /// Pixel box a spine page declares (`<meta name="viewport">`)
-    pub page_viewports: HashMap<ChapterId, (u32, u32)>,
-
     /// Chapters that need chapter-start anchors.
     chapters_needing_anchor: HashSet<ChapterId>,
 
@@ -671,41 +739,10 @@ pub struct ExportContext {
     /// Ruby annotations, drained after the storylines into `ruby_content`
     pub ruby_registry: RubyContentRegistry,
 
-    /// `document_data` writing mode, from the style registry. `HorizontalTb`.
-    pub document_writing_mode: KfxSymbol,
-
-    /// `document_data` `direction`; a `-rl` writing mode overrides it. `Ltr`.
-    pub document_direction: KfxSymbol,
-
     /// The current chapter's `body` alignment. `body` is no KFX element, so a
     /// top-level block diffs against the default style; where `body` is not
     /// `start`, a block that resets to `start` must still say so.
     pub chapter_root_text_align: crate::style::TextAlign,
-
-    /// The SOURCE's dominant mode, which a per-style override is compared against
-    pub style_writing_mode_baseline: KfxSymbol,
-
-    /// Whether the book ships typefaces of its own — `override_kindle_font`
-    pub has_publisher_fonts: bool,
-
-    /// The body-text `font-family` stack; `None` leaves every family untouched
-    pub reader_font_family: Option<String>,
-
-    /// `16px` over the book's dominant computed font size (by characters):
-    /// every absolute `rem` font size is scaled by it, so the size most of the
-    /// text is set in reads at the reader's chosen size, as Kindle Previewer
-    /// writes it. `1.0` for a book set at the 16px default.
-    pub font_scale: f64,
-
-    /// The line height, in `lh`, most of the text is set in: it becomes 1lh.
-    pub body_line_height_lh: f64,
-
-    /// The embedded family the body is set in, lowercased: `document_data`
-    /// `font_family`, which `default` resolves to under "Publisher Font"
-    pub publisher_default_font: Option<String>,
-
-    /// Content language stamped on every reflowable `$style` (`zh-tw`)
-    pub content_language: String,
 
     /// `NoteRole` per node, read through [`Self::note_role`].
     note_roles: HashMap<GlobalNodeId, NoteRole>,
@@ -713,15 +750,6 @@ pub struct ExportContext {
 
     /// Set when any exported storyline contains a `Role::Table`.
     pub has_tables: bool,
-
-    /// The book's chapters are HTML, laid out by what a browser defaults to
-    /// where they state nothing; a KFX source states what it means.
-    pub html_source: bool,
-
-    /// Pixel size per image href, for a book whose source is HTML: what an
-    /// image with no authored size is sized from. Empty for a KFX source,
-    /// whose styles already state the sizes it means.
-    pub image_dimensions: HashMap<String, (u32, u32)>,
 }
 
 /// Ruby annotation string → `(ruby_name, ruby_id)`. Annotations group into
@@ -814,6 +842,7 @@ impl ExportContext {
         let default_style_symbol = symbols.get_or_intern("s0");
 
         Self {
+            survey: BookSurvey::default(),
             symbols,
             fragment_ids: IdGenerator::new(),
             resource_registry: ResourceRegistry::new(),
@@ -840,7 +869,6 @@ impl ExportContext {
             fixed_layout_book: false,
             double_page_spread: false,
             publisher_panels: false,
-            page_viewports: HashMap::new(),
             chapters_needing_anchor: HashSet::new(),
             pending_chapter_anchor: None,
             first_content_ids: HashMap::new(),
@@ -849,21 +877,18 @@ impl ExportContext {
             content_id_bytes: HashMap::new(),
             section_resource_deps: BTreeMap::new(),
             ruby_registry: RubyContentRegistry::new(),
-            document_writing_mode: KfxSymbol::HorizontalTb,
-            style_writing_mode_baseline: KfxSymbol::HorizontalTb,
-            has_publisher_fonts: false,
-            reader_font_family: None,
-            font_scale: 1.0,
-            body_line_height_lh: 1.0,
-            publisher_default_font: None,
-            document_direction: KfxSymbol::Ltr,
             chapter_root_text_align: crate::style::TextAlign::Start,
-            content_language: String::new(),
             note_roles: HashMap::new(),
             note_citations: Default::default(),
             has_tables: false,
-            html_source: false,
-            image_dimensions: HashMap::new(),
+        }
+    }
+
+    /// A context for the book `survey` describes.
+    pub fn for_book(survey: BookSurvey) -> Self {
+        Self {
+            survey,
+            ..Self::new()
         }
     }
 

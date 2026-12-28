@@ -108,22 +108,21 @@ pub struct RunStyle<'a> {
 }
 
 impl ExportContext {
-    /// `self.style_writing_mode_baseline` as the IR `WritingMode` enum — the
-    /// baseline a style's `writing_mode` override is compared against. Set by
-    /// the export entry point ahead of any IR style registration.
+    /// `self.survey.style_writing_mode_baseline` as the IR `WritingMode` enum — the
+    /// baseline a style's `writing_mode` override is compared against.
     pub fn ir_style_baseline_writing_mode(&self) -> crate::style::WritingMode {
-        kfx_symbol_to_ir_writing_mode(self.style_writing_mode_baseline)
+        kfx_symbol_to_ir_writing_mode(self.survey.style_writing_mode_baseline)
     }
 
     /// The document's writing mode as an IR enum, user-forced or the source's.
     pub fn ir_document_writing_mode(&self) -> crate::style::WritingMode {
-        kfx_symbol_to_ir_writing_mode(self.document_writing_mode)
+        kfx_symbol_to_ir_writing_mode(self.survey.document_writing_mode)
     }
 
     /// Whether the document writing mode is `vertical-rl` or `vertical-lr`.
     pub fn is_vertical_document(&self) -> bool {
         matches!(
-            self.document_writing_mode,
+            self.survey.document_writing_mode,
             KfxSymbol::VerticalRl | KfxSymbol::VerticalLr
         )
     }
@@ -132,7 +131,7 @@ impl ExportContext {
     pub fn has_vertical_content(&self) -> bool {
         self.is_vertical_document()
             || matches!(
-                self.style_writing_mode_baseline,
+                self.survey.style_writing_mode_baseline,
                 KfxSymbol::VerticalRl | KfxSymbol::VerticalLr
             )
     }
@@ -181,7 +180,7 @@ impl ExportContext {
         use crate::style::preferred_font_face;
         let mut out = self.box_transposed_ir_style(ir_style);
         if let Some(stack) = out.font_family.as_deref()
-            && let Some(body) = self.reader_font_family.as_deref()
+            && let Some(body) = self.survey.reader_font_family.as_deref()
             && preferred_font_face(stack).eq_ignore_ascii_case(preferred_font_face(body))
         {
             let deferred = with_reader_font_first(stack);
@@ -194,7 +193,7 @@ impl ExportContext {
     /// block-progression axis, which the document's writing mode governs:
     /// `horizontal` for vertical writing (縦書き), `vertical` for horizontal-tb.
     pub fn container_layout_symbol(&self) -> KfxSymbol {
-        match self.document_writing_mode {
+        match self.survey.document_writing_mode {
             KfxSymbol::VerticalRl | KfxSymbol::VerticalLr => KfxSymbol::Horizontal,
             _ => KfxSymbol::Vertical,
         }
@@ -283,7 +282,7 @@ impl ExportContext {
             kfx_style.unset(KfxSymbol::TextCombine);
         }
         finalize_tatechuyoko(&mut kfx_style);
-        resolve_logical_alignment(&mut kfx_style, self.document_direction);
+        resolve_logical_alignment(&mut kfx_style, self.survey.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
         kfx_style
     }
@@ -317,7 +316,7 @@ impl ExportContext {
         parent: Option<&crate::style::ComputedStyle>,
     ) {
         use crate::formats::kfx::collapse::font_size_abs_em;
-        let scale = self.font_scale;
+        let scale = self.survey.font_scale;
         let rem = |v: f64| KfxValue::Dimensioned {
             value: (v * 1e5).round() / 1e5,
             unit: KfxSymbol::Rem,
@@ -379,13 +378,13 @@ impl ExportContext {
         // size is not the reader's 1rem (see `scale_font_size`). HTML gives
         // each element its computed style, so in a vertical HTML source the
         // default style is one that states `horizontal-tb`.
-        let states_axis =
-            self.html_source && self.style_writing_mode_baseline != KfxSymbol::HorizontalTb;
+        let states_axis = self.survey.html_source
+            && self.survey.style_writing_mode_baseline != KfxSymbol::HorizontalTb;
         if style_id == StyleId::DEFAULT
             && parent_id == StyleId::DEFAULT
             && !is_link
             && !states_axis
-            && (self.font_scale - 1.0).abs() < 1e-6
+            && (self.survey.font_scale - 1.0).abs() < 1e-6
         {
             return None;
         }
@@ -1084,7 +1083,7 @@ mod tests {
     fn the_dominant_font_size_becomes_1rem() {
         use crate::style::{ComputedStyle as Ir, Length};
         let mut ctx = ExportContext::new();
-        ctx.font_scale = 16.0 / 13.0;
+        ctx.survey.font_scale = 16.0 / 13.0;
         let mut small = Ir::default();
         small.font_size = Length::Px(13.0);
         let k = ctx.build_ir_style(&small);
@@ -1203,8 +1202,8 @@ mod tests {
         };
 
         let mut ctx = ExportContext::new();
-        ctx.document_writing_mode = KfxSymbol::VerticalRl;
-        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
         let unset = ComputedStyle::default().margin_left;
         let kept = ctx.box_transposed_ir_style(&colophon);
         assert_eq!(
@@ -1212,7 +1211,7 @@ mod tests {
             (Length::Em(1.0), unset)
         );
 
-        ctx.style_writing_mode_baseline = KfxSymbol::HorizontalTb;
+        ctx.survey.style_writing_mode_baseline = KfxSymbol::HorizontalTb;
         let forced = ctx.box_transposed_ir_style(&colophon);
         assert_eq!(
             (forced.margin_top, forced.margin_right),

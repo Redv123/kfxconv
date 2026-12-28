@@ -5,17 +5,13 @@ use super::*;
 /// Build style fragments from the registry, the default included. Every KFX
 /// storyline element carries a style reference.
 pub(super) fn build_style_fragments(ctx: &mut ExportContext) -> Vec<KfxFragment> {
-    // `ctx.document_writing_mode` is set ahead of Pass 2 by
-    // `dominant_writing_mode_from_ir`; the ingest pipeline compares each style's
-    // `writing_mode` against it.
-
     // The body's line height becomes 1lh, the reader's own spacing.
     ctx.style_registry
-        .normalize_line_heights_to_lh(ctx.body_line_height_lh);
+        .normalize_line_heights_to_lh(ctx.survey.body_line_height_lh);
 
     // Drain the registry into Ion fragments, stamping the book's content
     // language on each. Cloned first to free the second `ctx` borrow.
-    let lang = ctx.content_language.clone();
+    let lang = ctx.survey.content_language.clone();
     let style_pairs = ctx.style_registry.drain_to_ion(&lang);
 
     style_pairs
@@ -158,7 +154,7 @@ pub(super) fn build_book_metadata_fragment(
         asin: Some(asin.clone()),
         content_id: Some(asin),
         is_store_book: book.kept_store_asin().is_some(),
-        has_publisher_fonts: ctx.has_publisher_fonts,
+        has_publisher_fonts: ctx.survey.has_publisher_fonts,
     };
 
     // Category order: ebook → title → audit → capability when reflowable,
@@ -459,7 +455,7 @@ pub(super) fn build_content_features_fragment(
     // device's per-script reflow typography. `content_language` is the per-style
     // form (`zh-tw`/`ja`), which the classifier maps back to the marker.
     if let Some((key, major)) =
-        crate::formats::kfx::metadata::cjk_reflow_feature(&ctx.content_language)
+        crate::formats::kfx::metadata::cjk_reflow_feature(&ctx.survey.content_language)
     {
         features.push(content_feature("com.amazon.yjconversion", key, major));
 
@@ -524,12 +520,12 @@ pub(super) fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
     let max_id = ctx.max_eid();
 
     // Picked up by `build_style_fragments` ahead of the registry drain
-    let document_writing_mode = ctx.document_writing_mode;
+    let document_writing_mode = ctx.survey.document_writing_mode;
 
     let mut document_data = vec![
         (
             KfxSymbol::Direction as u64,
-            IonValue::Symbol(ctx.document_direction as u64),
+            IonValue::Symbol(ctx.survey.document_direction as u64),
         ),
         (
             KfxSymbol::ColumnCount as u64,
@@ -579,7 +575,7 @@ pub(super) fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
     ];
     // The face `default` names under "Publisher Font", as Amazon's own books
     // state it: the embedded family, lowercased.
-    if let Some(family) = &ctx.publisher_default_font {
+    if let Some(family) = &ctx.survey.publisher_default_font {
         document_data.push((
             KfxSymbol::FontFamily as u64,
             IonValue::String(family.clone()),

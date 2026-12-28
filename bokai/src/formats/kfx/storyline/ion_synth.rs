@@ -833,7 +833,7 @@ impl IonBuilder {
             } else {
                 #[cfg(feature = "ja-segment")]
                 {
-                    if crate::text::ja_segment::is_japanese_lang(&ctx.content_language)
+                    if crate::text::ja_segment::is_japanese_lang(&ctx.survey.content_language)
                         && (!self.accumulated_text.is_empty() || !self.inline_runs.is_empty())
                     {
                         let generated = if self.inline_runs.is_empty() {

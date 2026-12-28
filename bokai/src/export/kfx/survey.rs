@@ -154,23 +154,82 @@ pub(super) fn direction_for_progression(turns_rtl: bool, writing_mode: KfxSymbol
     }
 }
 
-/// The book-level writing mode for `document_data.writing_mode`: the OPF
-/// `<meta name="primary-writing-mode">` hint where present, else recovered from
-/// the content by [`dominant_writing_mode_from_ir`].
-pub(super) fn book_writing_mode(book: &mut Book) -> KfxSymbol {
-    // `primary-writing-mode` is Amazon's book-level hint, encoding both text
-    // axis and page-turn direction — NOT a CSS `writing-mode`. Only the axis
-    // maps to KFX `writing_mode`; both `horizontal-*` values collapse.
-    if let Some(pwm) = book.metadata().primary_writing_mode.as_deref() {
-        match pwm.trim() {
-            "vertical-rl" | "vertical_rl" => return KfxSymbol::VerticalRl,
-            "vertical-lr" | "vertical_lr" => return KfxSymbol::VerticalLr,
-            "horizontal-lr" | "horizontal-rl" | "horizontal-tb" | "horizontal_lr"
-            | "horizontal_rl" | "horizontal_tb" => return KfxSymbol::HorizontalTb,
-            _ => {} // unrecognised value — fall through to content derivation
-        }
+/// The writing mode the OPF's `<meta name="primary-writing-mode">` states.
+/// Amazon's book-level hint encodes both text axis and page-turn direction — NOT a
+/// CSS `writing-mode`. Only the axis maps to KFX `writing_mode`; both
+/// `horizontal-*` values collapse.
+pub(super) fn stated_writing_mode(book: &Book) -> Option<KfxSymbol> {
+    match book.metadata().primary_writing_mode.as_deref()?.trim() {
+        "vertical-rl" | "vertical_rl" => Some(KfxSymbol::VerticalRl),
+        "vertical-lr" | "vertical_lr" => Some(KfxSymbol::VerticalLr),
+        "horizontal-lr" | "horizontal-rl" | "horizontal-tb" | "horizontal_lr" | "horizontal_rl"
+        | "horizontal_tb" => Some(KfxSymbol::HorizontalTb),
+        _ => None,
     }
-    dominant_writing_mode_from_ir(book)
+}
+
+/// Read the [`BookSurvey`] of a reflowable book, whose fonts but `silent_fonts` go
+/// into the export.
+pub(super) fn survey_book(
+    book: &mut Book,
+    silent_fonts: &HashSet<std::path::PathBuf>,
+) -> BookSurvey {
+    let text = TextTally::of(book);
+    let content_mode = text.writing_mode();
+    let document_writing_mode = stated_writing_mode(book).unwrap_or(content_mode);
+    let (font_px, body_line_height_lh) = text.body_size();
+    let reader_font_family = text.font_stack();
+    // A body set in the book's own typeface names it in `document_data`: that is
+    // what `default` resolves to under "Publisher Font".
+    let publisher_default_font = reader_font_family.as_deref().and_then(|stack| {
+        let face = crate::style::preferred_font_face(stack);
+        book.font_faces()
+            .iter()
+            .any(|f| f.font_family.trim_matches('"').eq_ignore_ascii_case(face))
+            .then(|| face.to_lowercase())
+    });
+    let html_source = !book.requires_normalized_export();
+    BookSurvey {
+        document_writing_mode,
+        document_direction: document_direction(book, document_writing_mode),
+        // The SOURCE's content-derived mode, not the document mode above, which
+        // `primary-writing-mode` may force. Unforced, the two coincide.
+        style_writing_mode_baseline: content_mode,
+        font_scale: 16.0 / font_px,
+        body_line_height_lh,
+        reader_font_family,
+        publisher_default_font,
+        // A device-recognized tag, Amazon's own shape (`zh-tw`).
+        content_language: crate::formats::kfx::metadata::kfx_content_language(
+            &book.metadata().language,
+        ),
+        has_publisher_fonts: has_publisher_fonts(book, silent_fonts),
+        html_source,
+        page_viewports: book
+            .spine()
+            .iter()
+            .filter_map(|e| Some((e.id, e.viewport?)))
+            .collect(),
+        image_dimensions: if html_source {
+            image_dimensions(book)
+        } else {
+            HashMap::new()
+        },
+    }
+}
+
+/// The pixel size of every picture the book holds, by href.
+fn image_dimensions(book: &mut Book) -> HashMap<String, (u32, u32)> {
+    let assets = book.list_assets().to_vec();
+    assets
+        .iter()
+        .filter(|p| is_media_asset(p) && !is_font_asset(p))
+        .filter_map(|p| {
+            let bytes = book.load_asset(p).ok()?;
+            let dims = crate::util::extract_image_dimensions(&bytes)?;
+            Some((p.to_string_lossy().to_string(), dims))
+        })
+        .collect()
 }
 
 /// The font family in effect at `id` — the nearest self-or-ancestor style that
@@ -191,17 +250,46 @@ fn inherited_font_family(chapter: &Chapter, id: NodeId) -> Option<&str> {
     None
 }
 
-/// The `font-family` stack carrying the book's body text, handed back as
-/// `default`. Chosen by the share of text it sets, `reader_governed` text
-/// competing as a candidate; `None` where that share wins.
-pub(super) fn body_font_stack(book: &mut Book) -> Option<String> {
-    let mut covered: HashMap<String, usize> = HashMap::new();
-    let mut reader_governed = 0usize;
-    let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
-    for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
-            continue;
-        };
+/// How the book's text is set, counted over every chapter.
+#[derive(Default)]
+pub(super) struct TextTally {
+    /// Styles stating `vertical-rl`, and `vertical-lr`.
+    vertical_rl: usize,
+    vertical_lr: usize,
+    /// Characters under each `font-family` stack, and under none.
+    families: HashMap<String, usize>,
+    reader_governed: usize,
+    /// Characters at each font size, in hundredths of a CSS px.
+    sizes: HashMap<i64, usize>,
+    /// Characters at each line height, by the bits of its `lh`.
+    line_heights: HashMap<u64, usize>,
+}
+
+impl TextTally {
+    pub(super) fn of(book: &mut Book) -> Self {
+        let mut tally = Self::default();
+        let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
+        for chapter_id in chapter_ids {
+            if let Ok(chapter) = book.load_chapter_cached(chapter_id) {
+                tally.add(&chapter);
+            }
+        }
+        tally
+    }
+
+    fn add(&mut self, chapter: &Chapter) {
+        use crate::formats::kfx::collapse::font_size_abs_em;
+        use crate::formats::kfx::style_export::line_height_lh;
+        use crate::style::WritingMode;
+
+        for (_, style) in chapter.styles.iter() {
+            match style.writing_mode {
+                WritingMode::VerticalRl => self.vertical_rl += 1,
+                WritingMode::VerticalLr => self.vertical_lr += 1,
+                WritingMode::HorizontalTb => {}
+            }
+        }
+
         for i in 0..chapter.node_count() {
             let id = NodeId(i as u32);
             let Some(node) = chapter.node(id) else {
@@ -214,69 +302,17 @@ pub(super) fn body_font_stack(book: &mut Book) -> Option<String> {
             if len == 0 {
                 continue;
             }
-            match inherited_font_family(&chapter, id) {
-                Some(family) => *covered.entry(family.to_string()).or_default() += len,
-                // `reader_governed` is a rival candidate, not a gap.
-                None => reader_governed += len,
+            match inherited_font_family(chapter, id) {
+                Some(family) => *self.families.entry(family.to_string()).or_default() += len,
+                None => self.reader_governed += len,
             }
         }
-    }
 
-    // Ties break by name, keeping the choice reproducible across runs.
-    let (body, len) = covered
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
-    (len > reader_governed).then_some(body)
-}
-
-/// Recover the book-level writing mode from the content when the OPF declares
-/// no `primary-writing-mode` (see [`book_writing_mode`]), by scanning every
-/// chapter's IR style pool. Runs ahead of Pass 2 style ingest.
-pub(super) fn dominant_writing_mode_from_ir(book: &mut Book) -> KfxSymbol {
-    use crate::style::WritingMode;
-    let mut vrl = 0usize;
-    let mut vlr = 0usize;
-    let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
-    for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
-            continue;
-        };
-        for (_, style) in chapter.styles.iter() {
-            match style.writing_mode {
-                WritingMode::VerticalRl => vrl += 1,
-                WritingMode::VerticalLr => vlr += 1,
-                WritingMode::HorizontalTb => {}
-            }
-        }
-    }
-    pick_document_writing_mode(vrl, vlr)
-}
-
-/// What most of the book's characters are set in.
-pub(super) struct BodyText {
-    /// The computed font size in CSS px, which Kindle Previewer writes as 1rem.
-    pub font_px: f64,
-    /// The line height in `lh`, `line-height: normal` included, which store
-    /// books write as 1lh.
-    pub line_height_lh: f64,
-}
-
-pub(super) fn body_text_from_ir(book: &mut Book) -> BodyText {
-    use crate::formats::kfx::collapse::font_size_abs_em;
-    use crate::formats::kfx::style_export::line_height_lh;
-    use std::collections::HashMap;
-    let mut sizes: HashMap<i64, usize> = HashMap::new();
-    let mut line_heights: HashMap<u64, usize> = HashMap::new();
-    let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
-    for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
-            continue;
-        };
         for id in chapter.iter_dfs() {
             let Some(node) = chapter.node(id) else {
                 continue;
             };
-            if node.role != crate::model::Role::Text || node.text.is_empty() {
+            if node.role != Role::Text || node.text.is_empty() {
                 continue;
             }
             let chars = chapter
@@ -289,25 +325,46 @@ pub(super) fn body_text_from_ir(book: &mut Book) -> BodyText {
                 .and_then(|p| chapter.node(p))
                 .and_then(|p| chapter.styles.get(p.style));
             let px = style.map_or(16.0, |s| font_size_abs_em(s) as f64 * 16.0);
-            *sizes.entry((px * 100.0).round() as i64).or_insert(0) += chars;
+            *self.sizes.entry((px * 100.0).round() as i64).or_insert(0) += chars;
             let lh = style.map_or(1.0, line_height_lh);
-            *line_heights.entry(lh.to_bits()).or_insert(0) += chars;
+            *self.line_heights.entry(lh.to_bits()).or_insert(0) += chars;
         }
     }
-    // Ties keep the larger value: the same pick every run.
-    let font_px = sizes
-        .into_iter()
-        .max_by_key(|(px, n)| (*n, *px))
-        .map(|(px, _)| px as f64 / 100.0)
-        .filter(|px| *px > 0.0)
-        .unwrap_or(16.0);
-    let line_height_lh = line_heights
-        .into_iter()
-        .max_by_key(|(bits, n)| (*n, *bits))
-        .map_or(1.0, |(bits, _)| f64::from_bits(bits));
-    BodyText {
-        font_px,
-        line_height_lh,
+
+    /// The writing mode the content is set in.
+    pub(super) fn writing_mode(&self) -> KfxSymbol {
+        pick_document_writing_mode(self.vertical_rl, self.vertical_lr)
+    }
+
+    /// The `font-family` stack carrying the book's body text, handed back as
+    /// `default`. Chosen by the share of text it sets, `reader_governed` text
+    /// competing as a candidate; `None` where that share wins.
+    fn font_stack(&self) -> Option<String> {
+        // Ties break by name, keeping the choice reproducible across runs.
+        let (body, len) = self
+            .families
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))?;
+        (*len > self.reader_governed).then(|| body.clone())
+    }
+
+    /// The font size, in CSS px, and the line height, in `lh`, most characters are
+    /// set in: Kindle Previewer writes them as 1rem and store books as 1lh.
+    fn body_size(&self) -> (f64, f64) {
+        // Ties keep the larger value: the same pick every run.
+        let font_px = self
+            .sizes
+            .iter()
+            .max_by_key(|(px, n)| (**n, **px))
+            .map(|(px, _)| *px as f64 / 100.0)
+            .filter(|px| *px > 0.0)
+            .unwrap_or(16.0);
+        let line_height_lh = self
+            .line_heights
+            .iter()
+            .max_by_key(|(bits, n)| (**n, **bits))
+            .map_or(1.0, |(bits, _)| f64::from_bits(*bits));
+        (font_px, line_height_lh)
     }
 }
 

@@ -628,7 +628,7 @@ fn a_plain_book_declares_no_media_features() {
 #[test]
 fn mixed_writing_mode_follows_a_horizontal_document_over_vertical_content() {
     let mut ctx = ExportContext::new();
-    ctx.content_language = "ja".to_string();
+    ctx.survey.content_language = "ja".to_string();
 
     for (document, baseline, expected) in [
         (KfxSymbol::HorizontalTb, KfxSymbol::VerticalRl, true),
@@ -636,8 +636,8 @@ fn mixed_writing_mode_follows_a_horizontal_document_over_vertical_content() {
         (KfxSymbol::VerticalRl, KfxSymbol::VerticalRl, false),
         (KfxSymbol::VerticalRl, KfxSymbol::HorizontalTb, false),
     ] {
-        ctx.document_writing_mode = document;
-        ctx.style_writing_mode_baseline = baseline;
+        ctx.survey.document_writing_mode = document;
+        ctx.survey.style_writing_mode_baseline = baseline;
         let keys = feature_keys(&build_content_features_fragment(
             &ctx,
             ContentFacts::default(),
@@ -655,9 +655,9 @@ fn mixed_writing_mode_follows_a_horizontal_document_over_vertical_content() {
 #[test]
 fn the_jp_vertical_marker_follows_vertical_content() {
     let mut ctx = ExportContext::new();
-    ctx.content_language = "ja".to_string();
-    ctx.document_writing_mode = KfxSymbol::HorizontalTb;
-    ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+    ctx.survey.content_language = "ja".to_string();
+    ctx.survey.document_writing_mode = KfxSymbol::HorizontalTb;
+    ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
 
     let keys = feature_keys(&build_content_features_fragment(
         &ctx,

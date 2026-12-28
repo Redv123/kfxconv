@@ -60,14 +60,14 @@ pub(super) fn style_block(
             extras.extend(ctx.inline_style_delta(run_style, node.style, &chapter.styles)?);
             Some((run, run_style))
         });
-    if markerless && ctx.html_source {
+    if markerless && ctx.survey.html_source {
         extras.extend(markerless_padding(chapter, id, adjust.inline));
     }
     let sized = chapter
         .semantics
         .src(id)
         .filter(|_| node.role == Role::Image)
-        .and_then(|src| ctx.image_dimensions.get(src))
+        .and_then(|src| ctx.survey.image_dimensions.get(src))
         .and_then(|natural| {
             let wm = chapter.styles.get(node.style)?.writing_mode;
             let wm = ctx.rendered_writing_mode(wm);

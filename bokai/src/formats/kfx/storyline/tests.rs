@@ -34,7 +34,7 @@ fn test_is_tatechuyoko_run() {
 #[test]
 fn a_digit_run_inside_a_vertical_line_becomes_its_own_element() {
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
     emit_text_with_tatechuyoko(
         "平成30年に、10人が来た。",
@@ -79,8 +79,8 @@ fn digits_combine_only_where_the_line_is_set_vertically() {
         chapter.append_child(p, text);
 
         let mut ctx = ExportContext::new();
-        ctx.document_writing_mode = KfxSymbol::VerticalRl;
-        ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+        ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+        ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
         ir_to_tokens(&chapter, &mut ctx)
             .iter()
             .filter(|t| matches!(t, KfxToken::InlineElement(_)))
@@ -96,7 +96,7 @@ fn digits_combine_only_where_the_line_is_set_vertically() {
 #[test]
 fn digits_touching_latin_text_stay_in_the_line() {
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
     let url = "https://x.com/a/status/1?s=46&t=EO-Z25mFRRkE1REg";
     emit_text_with_tatechuyoko(url, (None, None), &mut ctx, &mut stream);
@@ -126,7 +126,7 @@ fn digits_touching_latin_text_stay_in_the_line() {
 #[test]
 fn short_alphanumerics_with_a_digit_combine_whole() {
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
     emit_text_with_tatechuyoko(
         "A1とB1、4K、OK、A10、B1F",
@@ -147,7 +147,7 @@ fn short_alphanumerics_with_a_digit_combine_whole() {
 #[test]
 fn a_run_too_long_to_combine_stays_in_the_line() {
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
     let mut stream = TokenStream::new();
     emit_text_with_tatechuyoko("平成100年", (None, None), &mut ctx, &mut stream);
 
@@ -189,9 +189,9 @@ fn horizontal_tcy_span_in_vertical_paragraph_emits_inline_element() {
     }
 
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
-    ctx.content_language = "ja".to_string();
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+    ctx.survey.content_language = "ja".to_string();
     let tokens = ir_to_tokens(&chapter, &mut ctx);
 
     let inline: Vec<&str> = tokens
@@ -243,9 +243,9 @@ fn tcy_span_inside_link_emits_inline_element_under_link_span() {
     chapter.append_child(link, rest);
 
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
-    ctx.content_language = "ja".to_string();
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+    ctx.survey.content_language = "ja".to_string();
     let tokens: Vec<KfxToken> = ir_to_tokens(&chapter, &mut ctx).iter().cloned().collect();
 
     let at = tokens
@@ -285,9 +285,9 @@ fn zh_tw_punctuation_tcy_emits_native_combined_unicode_char() {
     }
 
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    ctx.style_writing_mode_baseline = KfxSymbol::VerticalRl;
-    ctx.content_language = "zh-tw".to_string();
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
+    ctx.survey.content_language = "zh-tw".to_string();
     let tokens = ir_to_tokens(&chapter, &mut ctx);
 
     assert!(
@@ -309,8 +309,8 @@ fn zh_tw_punctuation_tcy_emits_native_combined_unicode_char() {
 #[test]
 fn zh_tw_vertical_ellipsis_wraps_prev_char_and_ellipsis_in_nobreak_span() {
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
-    ctx.content_language = "zh-tw".to_string();
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.content_language = "zh-tw".to_string();
     let mut stream = TokenStream::new();
     emit_text_with_tatechuyoko(
         "　　「……所以說，沒事了……」",
@@ -426,7 +426,7 @@ fn stale_japanese_word_boundaries_fall_back_to_ipadic() {
     stream.end_element();
 
     let mut ctx = ExportContext::new();
-    ctx.content_language = "ja".to_string();
+    ctx.survey.content_language = "ja".to_string();
     let ion = tokens_to_ion(&stream, &mut ctx);
     let list =
         first_word_boundaries(&ion).expect("stale Japanese boundaries should fall back to IPADIC");
@@ -451,7 +451,7 @@ fn japanese_word_boundaries_kept_when_ending_with_inline_element() {
         stream.end_element();
 
         let mut ctx = ExportContext::new();
-        ctx.content_language = "ja".to_string();
+        ctx.survey.content_language = "ja".to_string();
         let ion = tokens_to_ion(&stream, &mut ctx);
         first_word_boundaries(&ion)
     };
@@ -1601,7 +1601,7 @@ fn an_id_on_a_tate_chu_yoko_run_anchors_where_the_run_starts() {
     chapter.append_child(span, run);
 
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = KfxSymbol::VerticalRl;
+    ctx.survey.document_writing_mode = KfxSymbol::VerticalRl;
     let chapter_id = ChapterId(1);
     ctx.begin_chapter_export(chapter_id);
     let target = GlobalNodeId::new(chapter_id, span);
@@ -1925,11 +1925,11 @@ fn export_html_over(
     )];
     let chapter = crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
     let mut ctx = ExportContext::new();
-    ctx.document_writing_mode = wm;
-    ctx.style_writing_mode_baseline = baseline;
-    ctx.html_source = true;
+    ctx.survey.document_writing_mode = wm;
+    ctx.survey.style_writing_mode_baseline = baseline;
+    ctx.survey.html_source = true;
     for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
-        ctx.image_dimensions.insert(href.to_string(), size);
+        ctx.survey.image_dimensions.insert(href.to_string(), size);
     }
     let ion = build_storyline_ion(&chapter, &mut ctx);
     let mut out = Vec::new();

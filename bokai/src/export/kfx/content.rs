@@ -55,6 +55,7 @@ pub(super) fn build_chapter_entities_grouped(
     let is_full_page_illustration = !is_cover
         && is_image_only_chapter(chapter)
         && ctx
+            .survey
             .page_viewports
             .get(&chapter_id)
             .is_some_and(|&(w, h)| w > 0 && h > 0);

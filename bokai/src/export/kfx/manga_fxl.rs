@@ -96,13 +96,12 @@ pub(super) fn image_fxl_to_kfx(
     on_progress: &dyn Fn(&str, usize, usize, &str),
 ) -> io::Result<Vec<u8>> {
     let container_id = generate_container_id(&book.metadata().title);
-    let mut ctx = ExportContext::new();
-
     // Book-level layout signals: `document_direction` is the inline axis
     // (`$ltr` for `vertical_rl`, `$rtl` only for horizontal RTL), while
     // `turns_rtl` tracks page-turn progression for spread pairing, spread-image
     // splitting, and `reading_orders[0].page_progression_direction`.
-    let writing_mode = book_writing_mode(book);
+    let writing_mode =
+        stated_writing_mode(book).unwrap_or_else(|| TextTally::of(book).writing_mode());
     let direction = document_direction(book, writing_mode);
     let turns_rtl = book
         .metadata()
@@ -112,11 +111,16 @@ pub(super) fn image_fxl_to_kfx(
         .map(|d| d.eq_ignore_ascii_case("rtl"))
         .unwrap_or(false)
         || writing_mode == KfxSymbol::VerticalRl;
-    ctx.document_writing_mode = writing_mode;
-    // FXL/image path: no reflowable text styles override, and the per-style
-    // baseline tracks the document mode.
-    ctx.style_writing_mode_baseline = writing_mode;
-    ctx.document_direction = direction;
+    let silent_fonts = fonts_drawing_nothing(book);
+    let mut ctx = ExportContext::for_book(BookSurvey {
+        document_writing_mode: writing_mode,
+        // No reflowable text style overrides it: the per-style baseline tracks the
+        // document mode.
+        style_writing_mode_baseline: writing_mode,
+        document_direction: direction,
+        has_publisher_fonts: has_publisher_fonts(book, &silent_fonts),
+        ..Default::default()
+    });
     let ppd_sym = if writing_mode == KfxSymbol::VerticalRl && turns_rtl {
         None
     } else if turns_rtl {
@@ -430,8 +434,6 @@ pub(super) fn image_fxl_to_kfx(
         ContentFacts::default(),
     ));
     // 2. book_metadata ($490) — reuse the reflowable builder (reads Book metadata)
-    let silent_fonts = fonts_drawing_nothing(book);
-    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
     ctx.fixed_layout_book = true;
     ctx.double_page_spread = any_spread;
     ctx.publisher_panels = units
@@ -798,11 +800,11 @@ fn build_manga_document_data_fragment(
     let fields = vec![
         (
             KfxSymbol::WritingMode as u64,
-            IonValue::Symbol(ctx.document_writing_mode as u64),
+            IonValue::Symbol(ctx.survey.document_writing_mode as u64),
         ),
         (
             KfxSymbol::Direction as u64,
-            IonValue::Symbol(ctx.document_direction as u64),
+            IonValue::Symbol(ctx.survey.document_direction as u64),
         ),
         (KfxSymbol::MaxId as u64, IonValue::Int(ctx.max_eid() as i64)),
         (
@@ -1991,8 +1993,8 @@ mod manga_fxl_tests {
     fn document_data_is_horizontal_rtl() {
         let mut ctx = ExportContext::new();
         ctx.register_section("c0");
-        ctx.document_writing_mode = KfxSymbol::HorizontalTb;
-        ctx.document_direction = KfxSymbol::Rtl;
+        ctx.survey.document_writing_mode = KfxSymbol::HorizontalTb;
+        ctx.survey.document_direction = KfxSymbol::Rtl;
         let frag = build_manga_document_data_fragment(&ctx, Some(KfxSymbol::Rtl));
         let FragmentData::Ion(IonValue::Struct(fields)) = &frag.data else {
             panic!("document_data is not an Ion struct");
