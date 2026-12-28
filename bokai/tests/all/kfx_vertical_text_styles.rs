@@ -193,16 +193,23 @@ fn link_coloured_as_its_text_carries_no_colour() {
 
 /// `<p><br/></p>` is a blank line, which Kindle's own conversions write as
 /// block-start margin on the next paragraph (`margin_right` in vertical-rl),
-/// never as a paragraph of its own: 19/32 = 0.59375lh a line at line-height
-/// `normal`.
+/// never as a paragraph of its own. `normal` is 1.75em in a Japanese book, so
+/// a line is 28/32 = 0.875lh, and 1lh, what the body is set in, is 1.75em.
 #[test]
 fn spacer_paragraphs_become_block_start_margin() {
     let body = r#"<p>一</p><p><br/></p><p>二</p><p><br/></p><p><br/></p><p><br/></p><p><br/></p><p>三</p>"#;
     let css = format!("{BASE_CSS}p {{ margin: 0; }}\n");
     let set = style_settings(&css, body);
     assert!(has(&set, "margin_right.unit", "lh"), "{set:?}");
-    assert!(has(&set, "margin_right.value", "0.59375"), "{set:?}");
-    assert!(has(&set, "margin_right.value", "2.375"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "0.875"), "{set:?}");
+    let four_lines = |(field, value): &(String, String)| {
+        field == "margin_right.value" && (value.parse::<f64>().unwrap() - 3.5).abs() < 1e-4
+    };
+    assert!(set.iter().any(four_lines), "{set:?}");
+    let tight = format!("{css}.t {{ line-height: 1.5; margin-right: 1em; }}\n");
+    let set = style_settings(&tight, r#"<p>本文本文</p><p class="t">注</p>"#);
+    assert!(has(&set, "line_height.value", "0.85714"), "{set:?}");
+    assert!(has(&set, "margin_right.value", "0.97222"), "{set:?}");
 
     let dir = build_epub(&css, body);
     let mut book = Book::open(dir.path().join("book.epub")).expect("open epub");

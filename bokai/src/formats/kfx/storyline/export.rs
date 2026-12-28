@@ -322,6 +322,7 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
         chapter,
         ctx.ir_style_baseline_writing_mode(),
         ctx.ir_document_writing_mode(),
+        ctx.survey.normal_line_em,
     );
 
     walk_node_for_export(

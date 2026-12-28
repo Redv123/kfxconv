@@ -65,19 +65,15 @@ pub struct InlineBox {
 /// The block-start space one blank line of a spacer paragraph of `style`
 /// takes, in root-em, as Kindle Previewer's conversions of `<p><br/></p>`
 /// write it: the spacer's line height in whole CSS px, rounded down, over
-/// 32, in units of the 1.2em line `normal` gives. `normal` counts 19px
-/// whatever the spacer's font size. A 1.75 line comes to 0.875lh before the
-/// next block's own line.
-fn spacer_line_abs_em(style: Option<&ComputedStyle>) -> f32 {
+/// 32, in units of a 1.2em line. `normal` counts `normal_em` of 16px, 19px
+/// or a Japanese book's 28px, whatever the spacer's font size. A 1.75 line
+/// comes to 0.875lh before the next block's own line.
+fn spacer_line_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
     let px = match style {
-        Some(s) => match s.line_height {
-            Length::Em(x) | Length::Rem(x) if x > 0.0 => 16.0 * font_size_abs_em(s) * x,
-            Length::Percent(p) if p > 0.0 => 16.0 * font_size_abs_em(s) * p / 100.0,
-            Length::Px(px) if px > 0.0 => px,
-            Length::Pt(pt) if pt > 0.0 => pt * 4.0 / 3.0,
-            _ => 19.2,
-        },
-        None => 19.2,
+        Some(s) if states_line_height(s) => {
+            16.0 * font_size_abs_em(s) * own_line_height_em(s, normal_em)
+        }
+        _ => 16.0 * normal_em,
     };
     // Whole px, cut down: 25.6px counts 25. The epsilon keeps a product
     // that should be whole (1.75 x 16) from falling just short of it.
@@ -109,21 +105,25 @@ struct Collapser<'a> {
     chapter: &'a Chapter,
     baseline_wm: WritingMode,
     doc_wm: WritingMode,
+    normal_line_em: f32,
     map: MarginAdjustMap,
     /// Margins already consumed by a collapse (never touched twice).
     done: HashSet<(NodeId, u8)>,
 }
 
-/// Compute static block-margin collapse overrides for a chapter.
+/// Compute static block-margin collapse overrides for a chapter, in a book
+/// whose `line-height: normal` is `normal_line_em`.
 pub fn compute_margin_collapse(
     chapter: &Chapter,
     baseline_wm: WritingMode,
     doc_wm: WritingMode,
+    normal_line_em: f32,
 ) -> MarginAdjustMap {
     let mut c = Collapser {
         chapter,
         baseline_wm,
         doc_wm,
+        normal_line_em,
         map: MarginAdjustMap::new(),
         done: HashSet::new(),
     };
@@ -200,19 +200,43 @@ pub(crate) fn font_size_abs_em(style: &ComputedStyle) -> f32 {
     }
 }
 
-/// A `line-height` in multiples of the element's own font size; `normal` is
-/// 1.2, as browsers lay it.
-pub(crate) fn line_height_em(len: Length) -> f32 {
-    match len {
-        Length::Em(x) if x > 0.0 => x,
-        Length::Percent(p) if p > 0.0 => p / 100.0,
-        _ => 1.2,
+/// CSS `line-height: normal` in em, as browsers lay it.
+pub(crate) const NORMAL_LINE_EM: f32 = 1.2;
+
+/// `line-height: normal` in em in a Japanese book, as Kindle Previewer lays it.
+pub(crate) const JAPANESE_NORMAL_LINE_EM: f32 = 1.75;
+
+/// Whether `style` has a line height other than `normal`.
+fn states_line_height(style: &ComputedStyle) -> bool {
+    match style.line_height {
+        Length::Auto => false,
+        Length::Em(x) | Length::Rem(x) | Length::Percent(x) | Length::Px(x) | Length::Pt(x) => {
+            x.is_finite() && x > 0.0
+        }
+    }
+}
+
+/// A style's line height in its own em, `normal` being `normal_em`.
+pub(crate) fn own_line_height_em(style: &ComputedStyle, normal_em: f32) -> f32 {
+    if !states_line_height(style) {
+        return normal_em;
+    }
+    let font_px = font_size_abs_em(style) * 16.0;
+    match style.line_height {
+        Length::Em(x) => x,
+        Length::Percent(p) => p / 100.0,
+        Length::Px(v) => v / font_px,
+        Length::Pt(v) => v * 96.0 / 72.0 / font_px,
+        Length::Rem(r) => r * 16.0 / font_px,
+        Length::Auto => normal_em,
     }
 }
 
 /// The height of one line of `style`, in root-em.
-fn line_box_abs_em(style: Option<&ComputedStyle>) -> f32 {
-    style.map_or(1.2, |s| font_size_abs_em(s) * line_height_em(s.line_height))
+fn line_box_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
+    style.map_or(normal_em, |s| {
+        font_size_abs_em(s) * own_line_height_em(s, normal_em)
+    })
 }
 
 /// The share of the page outside a table's content box, for a table in a
@@ -818,7 +842,8 @@ impl<'a> Collapser<'a> {
                         self.zero(id, side);
                     }
                     // Made relative to the next block's line when it takes them.
-                    carry_line_em += lines as f32 * spacer_line_abs_em(self.style(child));
+                    carry_line_em +=
+                        lines as f32 * spacer_line_abs_em(self.style(child), self.normal_line_em);
                     pending = vec![(child, Side::End)];
                     pending_wm = Some(self.rendered_wm(child));
                     first_at_level = false;
@@ -843,7 +868,8 @@ impl<'a> Collapser<'a> {
                 }
                 carry_em = 0.0;
                 if carry_line_em > 0.0 {
-                    let lh = carry_line_em / line_box_abs_em(self.style(child));
+                    let lh =
+                        carry_line_em / line_box_abs_em(self.style(child), self.normal_line_em);
                     self.map.entry(child).or_default().start_extra_lh = lh;
                     carry_line_em = 0.0;
                 }
@@ -924,6 +950,7 @@ mod tests {
             &chapter,
             WritingMode::HorizontalTb,
             WritingMode::HorizontalTb,
+            NORMAL_LINE_EM,
         );
         assert_eq!(
             map.get(&p1),
@@ -1019,8 +1046,12 @@ mod tests {
         let p2 = add_para(&mut chapter, root, style.clone(), "二");
         let s3 = add_spacer(&mut chapter, root, style);
 
-        let map =
-            compute_margin_collapse(&chapter, WritingMode::VerticalRl, WritingMode::VerticalRl);
+        let map = compute_margin_collapse(
+            &chapter,
+            WritingMode::VerticalRl,
+            WritingMode::VerticalRl,
+            NORMAL_LINE_EM,
+        );
         assert!(map[&s1].dropped && map[&s2].dropped);
         // Two lines of 19px each (`normal`), against the next line's 1.2em.
         assert_eq!(map[&p2].start_extra_lh, 2.0 * 19.0 / 32.0);
@@ -1072,6 +1103,7 @@ mod tests {
                 &chapter,
                 WritingMode::HorizontalTb,
                 WritingMode::HorizontalTb,
+                NORMAL_LINE_EM,
             );
             let got = map[&p].start_extra_lh;
             assert!(
@@ -1116,6 +1148,7 @@ mod tests {
                 &chapter,
                 WritingMode::HorizontalTb,
                 WritingMode::HorizontalTb,
+                NORMAL_LINE_EM,
             );
             let got = map[&p].start_abs_em.unwrap_or(after) / 1.2;
             assert!(
@@ -1144,6 +1177,7 @@ mod tests {
                 &chapter,
                 WritingMode::HorizontalTb,
                 WritingMode::HorizontalTb,
+                NORMAL_LINE_EM,
             );
             let dropped = map.get(&sp).is_some_and(|a| a.dropped);
             let extra = map.get(&p).map_or(0.0, |a| a.start_extra_lh);
@@ -1225,6 +1259,7 @@ mod tests {
             &chapter,
             WritingMode::HorizontalTb,
             WritingMode::HorizontalTb,
+            NORMAL_LINE_EM,
         );
         assert!(!map.contains_key(&div_id));
         assert!(!map.contains_key(&p_id));

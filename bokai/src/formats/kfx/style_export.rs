@@ -269,10 +269,10 @@ impl ExportContext {
         }
         merge_uniform_borders(&mut kfx_style);
         self.scale_font_size(&mut kfx_style, &ir_style, parent_prepared.as_deref());
-        line_height_to_lh(&mut kfx_style, &ir_style);
+        line_height_to_lh(&mut kfx_style, &ir_style, self.survey.normal_line_em);
         if ir_style.display != crate::style::Display::Inline {
             let wm = self.rendered_writing_mode(ir_style.writing_mode);
-            block_axis_box_to_lh(&mut kfx_style, &ir_style, wm);
+            block_axis_box_to_lh(&mut kfx_style, &ir_style, wm, self.survey.normal_line_em);
             inline_axis_box_to_percent(&mut kfx_style, &ir_style, wm, inline);
         }
         // Text combines only in a vertical line: the line the run sits in
@@ -623,12 +623,18 @@ impl ExportContext {
             .map(|s| self.rendered_writing_mode(s.writing_mode))
             .unwrap_or_else(|| self.ir_style_baseline_writing_mode());
         if !block.adjust.is_identity() {
-            set_collapsed_margins(&mut kfx_style, ir_style, wm, block.adjust);
+            set_collapsed_margins(
+                &mut kfx_style,
+                ir_style,
+                wm,
+                block.adjust,
+                self.survey.normal_line_em,
+            );
         }
         strip_for_role(&mut kfx_style, block.strip, wm);
         // The collapsed margins are in em; restate the block axis in lh.
         if let Some(ir_style) = ir_style {
-            block_axis_box_to_lh(&mut kfx_style, ir_style, wm);
+            block_axis_box_to_lh(&mut kfx_style, ir_style, wm, self.survey.normal_line_em);
         }
         self.state_foreign_language(&mut kfx_style, block.style, style_pool);
         for symbol in block.drop {
@@ -669,6 +675,7 @@ fn set_collapsed_margins(
     ir_style: Option<&crate::style::ComputedStyle>,
     wm: crate::style::WritingMode,
     adjust: MarginAdjust,
+    normal_line_em: f32,
 ) {
     let (start_sym, end_sym) = match wm {
         crate::style::WritingMode::HorizontalTb => (KfxSymbol::MarginTop, KfxSymbol::MarginBottom),
@@ -698,8 +705,8 @@ fn set_collapsed_margins(
         }
     }
     if adjust.start_extra_lh > 0.0 {
-        let own_lh_em = ir_style.map_or(1.2, |s| {
-            crate::formats::kfx::collapse::line_height_em(s.line_height)
+        let own_lh_em = ir_style.map_or(normal_line_em, |s| {
+            crate::formats::kfx::collapse::own_line_height_em(s, normal_line_em)
         });
         add_lh_to_margin(kfx_style, start_sym, adjust.start_extra_lh, own_lh_em);
     }
@@ -738,24 +745,11 @@ fn strip_for_role(
     }
 }
 
-/// A style's line height in its own em, CSS `normal` taken as 1.2.
-fn own_line_height_em(style: &crate::style::ComputedStyle) -> f32 {
-    use crate::style::Length;
-    let font_px = crate::formats::kfx::collapse::font_size_abs_em(style) * 16.0;
-    let lh = match style.line_height {
-        Length::Em(x) => x,
-        Length::Percent(p) => p / 100.0,
-        Length::Px(v) => v / font_px,
-        Length::Pt(v) => v * 96.0 / 72.0 / font_px,
-        Length::Rem(r) => r * 16.0 / font_px,
-        Length::Auto => 1.2,
-    };
-    if lh.is_finite() && lh > 0.0 { lh } else { 1.2 }
-}
-
-/// [`own_line_height_em`] in `lh`, to the precision KFX states it in.
-pub(crate) fn line_height_lh(style: &crate::style::ComputedStyle) -> f64 {
-    (own_line_height_em(style) as f64 / 1.2 * 1e5).round() / 1e5
+/// [`own_line_height_em`](crate::formats::kfx::collapse::own_line_height_em)
+/// in `lh` of 1.2em, to the precision KFX states it in.
+pub(crate) fn line_height_lh(style: &crate::style::ComputedStyle, normal_em: f32) -> f64 {
+    let own = crate::formats::kfx::collapse::own_line_height_em(style, normal_em);
+    (own as f64 / 1.2 * 1e5).round() / 1e5
 }
 
 /// Write a stated `line_height` as Kindle Previewer does: in `lh`, where 1lh
@@ -764,6 +758,7 @@ pub(crate) fn line_height_lh(style: &crate::style::ComputedStyle) -> f64 {
 fn line_height_to_lh(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
+    normal_line_em: f32,
 ) {
     if kfx_style.get(KfxSymbol::LineHeight).is_none() {
         return;
@@ -771,7 +766,7 @@ fn line_height_to_lh(
     kfx_style.set(
         KfxSymbol::LineHeight,
         KfxValue::Dimensioned {
-            value: line_height_lh(ir_style),
+            value: line_height_lh(ir_style, normal_line_em),
             unit: KfxSymbol::Lh,
         },
     );
@@ -787,6 +782,7 @@ fn block_axis_box_to_lh(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
     wm: crate::style::WritingMode,
+    normal_line_em: f32,
 ) {
     use crate::style::WritingMode;
     let syms = match wm {
@@ -804,7 +800,7 @@ fn block_axis_box_to_lh(
         ],
     };
     let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
-    let lh_em = own_line_height_em(ir_style) as f64;
+    let lh_em = crate::formats::kfx::collapse::own_line_height_em(ir_style, normal_line_em) as f64;
     let page = crate::formats::kfx::collapse::page_line_em(wm) as f64;
     for sym in syms {
         let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(sym).cloned() else {
@@ -1186,14 +1182,14 @@ mod tests {
             },
         );
         let mut ir = Ir::default();
-        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb);
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 1.2);
         assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.25)));
         assert_eq!(k.get(KfxSymbol::MarginBottom), Some(&lh(0.83333)));
         assert_eq!(k.get(KfxSymbol::MarginLeft), Some(&em(2.0)));
 
         k.set(KfxSymbol::MarginTop, em(1.5));
         ir.line_height = Length::Em(1.5);
-        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb);
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 1.2);
         assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.0)));
     }
 

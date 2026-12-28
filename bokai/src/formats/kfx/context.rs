@@ -557,6 +557,9 @@ pub struct BookSurvey {
     /// The line height, in `lh`, most of the text is set in: it becomes 1lh.
     pub body_line_height_lh: f64,
 
+    /// What `line-height: normal` comes to, in em
+    pub normal_line_em: f32,
+
     /// The body-text `font-family` stack; `None` leaves every family untouched
     pub reader_font_family: Option<String>,
 
@@ -592,6 +595,7 @@ impl Default for BookSurvey {
             style_writing_mode_baseline: KfxSymbol::HorizontalTb,
             font_scale: 1.0,
             body_line_height_lh: 1.0,
+            normal_line_em: crate::formats::kfx::collapse::NORMAL_LINE_EM,
             reader_font_family: None,
             publisher_default_font: None,
             content_language: String::new(),

@@ -1,6 +1,7 @@
 //! Whole-book surveys ahead of the build: link targets, writing mode, body font and dominant font size.
 
 use super::*;
+use crate::formats::kfx::collapse::{JAPANESE_NORMAL_LINE_EM, NORMAL_LINE_EM};
 
 // Pass 1: Survey Functions (NO ION GENERATION)
 
@@ -174,7 +175,17 @@ pub(super) fn survey_book(
     book: &mut Book,
     silent_fonts: &HashSet<std::path::PathBuf>,
 ) -> BookSurvey {
-    let text = TextTally::of(book);
+    let html_source = !book.requires_normalized_export();
+    // A device-recognized tag, Amazon's own shape (`zh-tw`).
+    let content_language =
+        crate::formats::kfx::metadata::kfx_content_language(&book.metadata().language);
+    // A KFX source counts its `lh` in 1.2em, whatever its language.
+    let normal_line_em = if html_source && content_language == "ja" {
+        JAPANESE_NORMAL_LINE_EM
+    } else {
+        NORMAL_LINE_EM
+    };
+    let text = TextTally::of(book, normal_line_em);
     let content_mode = text.writing_mode();
     let document_writing_mode = stated_writing_mode(book).unwrap_or(content_mode);
     let (font_px, body_line_height_lh) = text.body_size();
@@ -188,7 +199,6 @@ pub(super) fn survey_book(
             .any(|f| f.font_family.trim_matches('"').eq_ignore_ascii_case(face))
             .then(|| face.to_lowercase())
     });
-    let html_source = !book.requires_normalized_export();
     BookSurvey {
         document_writing_mode,
         document_direction: document_direction(book, document_writing_mode),
@@ -197,12 +207,10 @@ pub(super) fn survey_book(
         style_writing_mode_baseline: content_mode,
         font_scale: 16.0 / font_px,
         body_line_height_lh,
+        normal_line_em,
         reader_font_family,
         publisher_default_font,
-        // A device-recognized tag, Amazon's own shape (`zh-tw`).
-        content_language: crate::formats::kfx::metadata::kfx_content_language(
-            &book.metadata().language,
-        ),
+        content_language,
         has_publisher_fonts: has_publisher_fonts(book, silent_fonts),
         html_source,
         page_viewports: book
@@ -266,18 +274,19 @@ pub(super) struct TextTally {
 }
 
 impl TextTally {
-    pub(super) fn of(book: &mut Book) -> Self {
+    /// Read `book`, whose `line-height: normal` is `normal_line_em`.
+    pub(super) fn of(book: &mut Book, normal_line_em: f32) -> Self {
         let mut tally = Self::default();
         let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
         for chapter_id in chapter_ids {
             if let Ok(chapter) = book.load_chapter_cached(chapter_id) {
-                tally.add(&chapter);
+                tally.add(&chapter, normal_line_em);
             }
         }
         tally
     }
 
-    fn add(&mut self, chapter: &Chapter) {
+    fn add(&mut self, chapter: &Chapter, normal_line_em: f32) {
         use crate::formats::kfx::collapse::font_size_abs_em;
         use crate::formats::kfx::style_export::line_height_lh;
         use crate::style::WritingMode;
@@ -290,6 +299,7 @@ impl TextTally {
             }
         }
 
+        let default = crate::style::ComputedStyle::default();
         for i in 0..chapter.node_count() {
             let id = NodeId(i as u32);
             let Some(node) = chapter.node(id) else {
@@ -326,7 +336,7 @@ impl TextTally {
                 .and_then(|p| chapter.styles.get(p.style));
             let px = style.map_or(16.0, |s| font_size_abs_em(s) as f64 * 16.0);
             *self.sizes.entry((px * 100.0).round() as i64).or_insert(0) += chars;
-            let lh = style.map_or(1.0, line_height_lh);
+            let lh = line_height_lh(style.unwrap_or(&default), normal_line_em);
             *self.line_heights.entry(lh.to_bits()).or_insert(0) += chars;
         }
     }

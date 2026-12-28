@@ -1617,7 +1617,7 @@ fn kfx_style_to_ir(
     symbols: &SymbolTable,
     parent: &ComputedStyle,
 ) -> ComputedStyle {
-    use super::collapse::{font_size_abs_em, line_height_em};
+    use super::collapse::{NORMAL_LINE_EM, font_size_abs_em, own_line_height_em};
     use crate::formats::kfx::style_schema::{StyleSchema, import_kfx_style};
     use crate::style::Length;
 
@@ -1628,7 +1628,7 @@ fn kfx_style_to_ir(
         style.font_size = Length::Em(font_size_abs_em(&style) * font_size_abs_em(parent));
     }
     // The schema reads 1lh as CSS `normal`; a box counts the element's own.
-    let own_lh = line_height_em(style.line_height) / line_height_em(Length::Auto);
+    let own_lh = own_line_height_em(&style, NORMAL_LINE_EM) / NORMAL_LINE_EM;
     for (symbol, length) in [
         (sym!(MarginTop), &mut style.margin_top),
         (sym!(MarginRight), &mut style.margin_right),
