@@ -1138,6 +1138,12 @@ impl Book {
         }
     }
 
+    /// What the book names and cannot deliver. See
+    /// [`crate::import::Importer::lost_resources`].
+    pub fn lost_resources(&self) -> Vec<String> {
+        self.backend.lost_resources()
+    }
+
     /// Load several assets, one result per input path, in parallel where the `Importer` can.
     pub fn load_assets(&mut self, paths: &[std::path::PathBuf]) -> Vec<io::Result<Vec<u8>>> {
         let Some(pictures) = &self.glyph_pictures else {

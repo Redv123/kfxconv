@@ -201,6 +201,12 @@ pub trait Importer: Send + Sync {
     /// Load an asset by path.
     fn load_asset(&mut self, path: &Path) -> std::io::Result<Vec<u8>>;
 
+    /// What the book names and cannot deliver, one line each: pictures, stylesheets and fonts
+    /// a conversion goes on without.
+    fn lost_resources(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Load several assets, one result per input path.
     fn load_assets(&mut self, paths: &[PathBuf]) -> Vec<std::io::Result<Vec<u8>>> {
         paths.iter().map(|p| self.load_asset(p)).collect()

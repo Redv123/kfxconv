@@ -2160,12 +2160,31 @@ fn write_export(
     }
 
     let output_path = output.ok_or("Output path required")?;
+    // Written beside the target and renamed over it, so a failed conversion leaves the
+    // book already there alone. A link is followed; a device is written to as it is.
+    let target = std::fs::canonicalize(output_path).unwrap_or_else(|_| output_path.into());
+    let in_place = target.exists() && !target.is_file();
+    let partial = if in_place {
+        target.clone()
+    } else {
+        let mut name = target.clone().into_os_string();
+        name.push(".partial");
+        name.into()
+    };
     let mut file =
-        std::fs::File::create(output_path).map_err(|e| format!("Failed to create output: {e}"))?;
-    book.export(output_format, &mut file)
-        .map_err(|e| format!("Conversion failed: {e}"))?;
+        std::fs::File::create(&partial).map_err(|e| format!("Failed to create output: {e}"))?;
+    let exported = book.export(output_format, &mut file);
     drop(file);
     drop(book);
+    if let Err(e) = exported {
+        if !in_place {
+            let _ = std::fs::remove_file(&partial);
+        }
+        return Err(format!("Conversion failed: {e}"));
+    }
+    if !in_place {
+        std::fs::rename(&partial, &target).map_err(|e| format!("Failed to write output: {e}"))?;
+    }
 
     #[cfg(feature = "validate")]
     if validate_epub {
@@ -2472,6 +2491,12 @@ fn convert(
         meta.page_progression_direction =
             Some(if wm.ends_with("-rl") { "rtl" } else { "ltr" }.to_string());
         book.set_metadata_override(meta);
+    }
+
+    if !quiet && output_format != Format::Markdown {
+        for lost in book.lost_resources() {
+            eprintln!("Warning: {lost}");
+        }
     }
 
     let validate_epub = validate && output_format == Format::Epub;

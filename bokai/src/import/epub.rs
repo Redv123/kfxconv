@@ -53,6 +53,10 @@ pub struct EpubImporter {
     /// All asset paths in the ZIP.
     assets: Vec<PathBuf>,
 
+    /// Resolved path and media type of every picture, stylesheet and font the
+    /// manifest declares inside the container.
+    declared: Vec<(String, String)>,
+
     /// Cached parsed stylesheets.
     css_cache: HashMap<String, Stylesheet>,
 
@@ -139,6 +143,52 @@ impl Importer for EpubImporter {
 
     fn load_asset(&mut self, path: &Path) -> io::Result<Vec<u8>> {
         self.load_asset_immutable(path)
+    }
+
+    fn lost_resources(&self) -> Vec<String> {
+        let mut missing: std::collections::BTreeMap<String, &str> = Default::default();
+        let mut lost = Vec::new();
+        for (path, media_type) in &self.declared {
+            let kind = resource_kind(media_type).unwrap_or("file");
+            if !self.zip_index.contains_key(path) {
+                missing.insert(path.clone(), kind);
+            } else if matches!(
+                media_type.as_str(),
+                "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp"
+            ) && !self.read_entry(path).is_ok_and(|data| is_picture(&data))
+            {
+                lost.push(format!("unreadable image: {path}"));
+            }
+        }
+        for page in &self.spine_paths {
+            let Ok(bytes) = self.read_entry(page) else {
+                continue;
+            };
+            let html = crate::util::decode_text(&bytes, crate::util::extract_xml_encoding(&bytes));
+            let sheets = crate::html::extract_stylesheets(&html).0;
+            let named = picture_refs(&html)
+                .into_iter()
+                .map(|href| (href, "image"))
+                .chain(sheets.into_iter().map(|href| (href, "stylesheet")));
+            for (href, kind) in named {
+                let href = href.split(['#', '?']).next().unwrap_or_default();
+                // A scheme (`data:`, `https:`, `kindle:`) names nothing in the container.
+                if href.is_empty() || href.contains(':') {
+                    continue;
+                }
+                let path = resolve_href(&dir_of(page), href);
+                if !self.zip_index.contains_key(&path) {
+                    missing.entry(path).or_insert(kind);
+                }
+            }
+        }
+        lost.extend(
+            missing
+                .into_iter()
+                .map(|(path, kind)| format!("missing {kind}: {path}")),
+        );
+        lost.sort();
+        lost
     }
 
     fn load_stylesheet(&mut self, path: &Path) -> Option<Stylesheet> {
@@ -490,9 +540,19 @@ impl EpubImporter {
             })
             .unwrap_or_default();
 
+        let declared = opf
+            .manifest
+            .values()
+            .filter(|(href, media_type)| {
+                !href.contains("://") && resource_kind(media_type).is_some()
+            })
+            .map(|(href, media_type)| (resolve_href(&opf_base, href), media_type.clone()))
+            .collect();
+
         Ok(Self {
             source,
             zip_index,
+            declared,
             metadata,
             toc,
             page_list,
@@ -589,6 +649,57 @@ fn svg_wrapped_image(
     }
     let href = href?;
     (!href.is_empty() && !href.contains("://")).then(|| resolve_href(base, &href))
+}
+
+/// What a manifest media type is to a reader, for the types a book looks
+/// wrong without.
+fn resource_kind(media_type: &str) -> Option<&'static str> {
+    match media_type {
+        "text/css" => Some("stylesheet"),
+        "application/vnd.ms-opentype" => Some("font"),
+        t if t.starts_with("image/") => Some("image"),
+        t if t.starts_with("font/") || t.starts_with("application/") && t.contains("font") => {
+            Some("font")
+        }
+        _ => None,
+    }
+}
+
+/// Whether the header of `data` is a picture's. The pixels are not decoded.
+fn is_picture(data: &[u8]) -> bool {
+    image::ImageReader::new(io::Cursor::new(data))
+        .with_guessed_format()
+        .is_ok_and(|reader| reader.into_dimensions().is_ok())
+}
+
+/// The `src` of every `<img>` and the `href` of every SVG `<image>` in a page,
+/// up to where it stops being XML.
+fn picture_refs(html: &str) -> Vec<String> {
+    let mut reader = Reader::from_str(html);
+    let mut refs = Vec::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) => {
+                let wanted = match local_name_of(e.name().as_ref()) {
+                    "img" => "src",
+                    "image" => "href",
+                    _ => continue,
+                };
+                refs.extend(
+                    e.attributes()
+                        .flatten()
+                        .filter(|a| local_name_of(a.key.as_ref()) == wanted)
+                        .filter_map(|a| {
+                            quick_xml::escape::unescape(&a.value)
+                                .ok()
+                                .map(|v| v.into_owned())
+                        }),
+                );
+            }
+            Ok(Event::Eof) | Err(_) => return refs,
+            Ok(_) => {}
+        }
+    }
 }
 
 /// A qualified XML name without its namespace prefix.
