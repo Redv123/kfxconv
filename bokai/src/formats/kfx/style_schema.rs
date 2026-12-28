@@ -1967,7 +1967,10 @@ pub fn extract_ir_field_with_parent(
         }
         IrField::Language => {
             if ir_style.language != parent.language {
-                ir_style.language.clone()
+                ir_style
+                    .language
+                    .as_deref()
+                    .map(crate::formats::kfx::metadata::normalize_language_tag)
             } else {
                 None
             }

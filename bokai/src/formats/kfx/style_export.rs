@@ -420,6 +420,30 @@ impl ExportContext {
         self.default_style_symbol
     }
 
+    /// State the language `style_id` inherits where it is not the book's: a
+    /// style stating none is stamped with the book's by `drain_to_ion`. A
+    /// `text_combine` style takes its language from the text around it.
+    fn state_foreign_language(
+        &self,
+        kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
+        style_id: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) {
+        use crate::formats::kfx::metadata::{classify_cjk_language, normalize_language_tag};
+        let book = &self.survey.content_language;
+        if !book.is_empty()
+            && kfx_style.get(KfxSymbol::Language).is_none()
+            && kfx_style.get(KfxSymbol::TextCombine).is_none()
+            && let Some(lang) = style_pool.get(style_id).and_then(|s| s.language.as_deref())
+            && classify_cjk_language(lang) != classify_cjk_language(book)
+        {
+            kfx_style.set(
+                KfxSymbol::Language,
+                KfxValue::String(normalize_language_tag(lang)),
+            );
+        }
+    }
+
     /// Register an inline run's style, the properties it states over `parent`,
     /// and return its symbol.
     pub fn register_run_style(
@@ -439,6 +463,7 @@ impl ExportContext {
             return self.cite_default_style();
         }
         let mut kfx_style = built.unwrap_or_default();
+        self.state_foreign_language(&mut kfx_style, run.style, style_pool);
         for (symbol, value) in run.extras {
             kfx_style.set(symbol, value);
         }
@@ -472,6 +497,9 @@ impl ExportContext {
         let mut kfx_style = crate::formats::kfx::style_registry::ComputedStyle::default();
         for (symbol, value) in built.iter().filter(|(symbol, _)| look.contains(symbol)) {
             kfx_style.set(*symbol, value.clone());
+        }
+        if !kfx_style.is_empty() {
+            self.state_foreign_language(&mut kfx_style, style_id, style_pool);
         }
         (!kfx_style.is_empty()).then(|| {
             self.style_registry
@@ -568,6 +596,7 @@ impl ExportContext {
         if let Some(ir_style) = ir_style {
             block_axis_box_to_lh(&mut kfx_style, ir_style, wm);
         }
+        self.state_foreign_language(&mut kfx_style, block.style, style_pool);
         for symbol in block.drop {
             kfx_style.unset(symbol);
         }

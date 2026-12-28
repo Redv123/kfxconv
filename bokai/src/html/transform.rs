@@ -4,7 +4,7 @@ use html5ever::ns;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
+use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId, Attribute};
 use super::element_ref::{ElementRef, PseudoElement};
 use super::is_html_whitespace;
 use crate::model::role_map::element_to_role_known;
@@ -24,6 +24,20 @@ pub fn user_agent_stylesheet() -> Stylesheet {
         static UA_STYLESHEET: Stylesheet = Stylesheet::parse(UA_CSS);
     }
     UA_STYLESHEET.with(|ua| ua.clone())
+}
+
+/// The language an element states. `lang` is also `xml:lang`'s local name, and
+/// wins over it where the two differ, as in Kindle Previewer's conversions.
+fn lang_attribute(attrs: &[Attribute]) -> Option<&str> {
+    let stated = |plain: bool| {
+        attrs
+            .iter()
+            .find(|a| {
+                &*a.name.local == "lang" && (a.name.ns == ns!()) == plain && !a.value.is_empty()
+            })
+            .map(|a| &*a.value)
+    };
+    stated(true).or_else(|| stated(false))
 }
 
 /// U+FFFC, the character an image or an inline-block counts as on its line.
@@ -86,11 +100,7 @@ impl<'a> TransformContext<'a> {
             if let Some(node) = self.dom.get(html_id)
                 && let ArenaNodeData::Element { attrs, .. } = &node.data
             {
-                for attr in attrs {
-                    if &*attr.name.local == "lang" && !attr.value.is_empty() {
-                        return Some(attr.value.clone());
-                    }
-                }
+                return lang_attribute(attrs).map(str::to_string);
             }
             None
         });
@@ -371,11 +381,9 @@ impl<'a> TransformContext<'a> {
                 );
 
                 // A `lang` attribute sets `computed.language`.
-                for attr in attrs {
-                    if &*attr.name.local == "lang" && !attr.value.is_empty() {
-                        computed.language = Some(attr.value.to_string());
-                        break;
-                    }
+                let lang = lang_attribute(attrs);
+                if let Some(lang) = lang {
+                    computed.language = Some(lang.to_string());
                 }
 
                 let block_box = matches!(computed.display, Display::Block | Display::ListItem);
@@ -445,8 +453,7 @@ impl<'a> TransformContext<'a> {
                         "alt" => self.chapter.semantics.set_alt(ir_id, &attr.value),
                         "id" => self.chapter.semantics.set_id(ir_id, &attr.value),
                         "title" => self.chapter.semantics.set_title(ir_id, &attr.value),
-                        // `lang` is also `xml:lang`'s local name.
-                        "lang" => self.chapter.semantics.set_lang(ir_id, &attr.value),
+                        "lang" => self.chapter.semantics.set_lang(ir_id, lang.unwrap_or("")),
                         "start" if &*name.local == "ol" => {
                             if let Ok(start) = attr.value.parse::<u32>() {
                                 self.chapter.semantics.set_list_start(ir_id, start);

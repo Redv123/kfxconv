@@ -394,6 +394,19 @@ mod tests {
 
         assert!(chapter.node_count() >= 3);
 
+        // `lang` wins over `xml:lang`, whichever comes first.
+        for attrs in ["lang='a' xml:lang='b'", "xml:lang='b' lang='a'"] {
+            let xhtml = format!(
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><p {attrs}>x</p></body></html>"
+            );
+            let chapter = compile_html(&xhtml, &[]);
+            let stated: Vec<_> = chapter
+                .iter_dfs()
+                .filter_map(|id| chapter.semantics.lang(id))
+                .collect();
+            assert_eq!(stated, ["a"], "{attrs}");
+        }
+
         let mut found_text = false;
         for id in chapter.iter_dfs() {
             if chapter.node(id).unwrap().role == Role::Text {

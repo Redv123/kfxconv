@@ -815,6 +815,52 @@ fn style_events_split_nested_spans_and_count_a_picture_once() {
     }
 }
 
+/// Text in another language than the book's says so on every style it takes,
+/// inherited or not: a style stating none is stamped with the book's.
+#[test]
+fn text_in_another_language_keeps_it_on_every_style() {
+    let languages = |body: &str| {
+        let mut ctx = ExportContext::new();
+        ctx.survey.content_language = "zh-tw".to_string();
+        let (out, ctx) = export_html_into(body, "", ctx);
+        let language = |style: &crate::formats::kfx::style_registry::ComputedStyle| match style
+            .get(KfxSymbol::Language)
+        {
+            Some(crate::formats::kfx::style_schema::KfxValue::String(s)) => s.clone(),
+            _ => "book".to_string(),
+        };
+        let text = of_kind(&out, KfxSymbol::Text)
+            .into_iter()
+            .next_back()
+            .unwrap();
+        let mut got = vec![language(&text.style)];
+        if let Some(events) = text.field(KfxSymbol::StyleEvents).and_then(|e| e.as_list()) {
+            got.extend(events.iter().map(|e| {
+                let style = struct_field(e, KfxSymbol::Style).and_then(|s| s.as_symbol());
+                language(ctx.style_registry.style_by_symbol(style.unwrap()).unwrap())
+            }));
+        }
+        got.join(" ")
+    };
+    for (body, expected) in [
+        (
+            "<p lang='zh-Hans'>a <b>b</b> <a href='http://e.com'>c</a></p>",
+            "zh-hans zh-hans zh-hans",
+        ),
+        ("<div lang='zh-Hans'><p>a</p><p>b</p></div>", "zh-hans"),
+        ("<p>a <b>b</b></p>", "book book"),
+        ("<p>a <span lang='zh_CN'>b</span></p>", "book zh-cn"),
+        ("<p>a <span lang=' EN-us '>b</span></p>", "book en-us"),
+        ("<p>a <span lang='yue'>b</span></p>", "book yue"),
+        (
+            "<p>a <span lang='zh-Hans'>b <span lang='zh-Hant'>c</span></span></p>",
+            "book zh-hans zh-hant",
+        ),
+    ] {
+        assert_eq!(languages(body), expected, "{body}");
+    }
+}
+
 /// A strut as long as the page and the content beside it, both in the middle
 /// of the line, centre a page: store KFX keep them as inline containers.
 #[test]
@@ -1894,6 +1940,18 @@ fn export_html_over(
     wm: KfxSymbol,
     baseline: KfxSymbol,
 ) -> (Vec<Exported>, ExportContext) {
+    let mut ctx = ExportContext::new();
+    ctx.survey.document_writing_mode = wm;
+    ctx.survey.style_writing_mode_baseline = baseline;
+    export_html_into(body, css, ctx)
+}
+
+/// [`export_html`] into `ctx`, whose survey the caller filled in.
+fn export_html_into(
+    body: &str,
+    css: &str,
+    mut ctx: ExportContext,
+) -> (Vec<Exported>, ExportContext) {
     fn walk(value: &IonValue, ctx: &ExportContext, out: &mut Vec<Exported>) {
         if let Some(items) = value.as_list() {
             for item in items {
@@ -1924,9 +1982,6 @@ fn export_html_over(
         crate::style::Origin::Author,
     )];
     let chapter = crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
-    let mut ctx = ExportContext::new();
-    ctx.survey.document_writing_mode = wm;
-    ctx.survey.style_writing_mode_baseline = baseline;
     ctx.survey.html_source = true;
     for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
         ctx.survey.image_dimensions.insert(href.to_string(), size);

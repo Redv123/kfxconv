@@ -19,14 +19,22 @@ pub enum CjkLang {
     Ko,
 }
 
+/// A language tag as Kindle's renderer reads it: lowercase and hyphenated. It
+/// does not recognise `zh_TW`.
+pub fn normalize_language_tag(tag: &str) -> String {
+    tag.trim().to_ascii_lowercase().replace('_', "-")
+}
+
 /// Classify a book's (BCP-47-ish) language tag into a [`CjkLang`], or `None` for
 /// Latin/other, case- and separator-insensitively (`zh_Hant`, `ZH-HANT`, `zh-hant`).
 pub fn classify_cjk_language(book_lang: &str) -> Option<CjkLang> {
-    let l = book_lang.trim().to_ascii_lowercase().replace('_', "-");
+    let l = normalize_language_tag(book_lang);
     match l.as_str() {
         "zh-hant" | "zh-tw" | "zh-hk" | "zh-mo" => Some(CjkLang::ZhHant),
         "zh-hans" | "zh-cn" | "zh-sg" | "zh-my" => Some(CjkLang::ZhHans),
         "zh" => Some(CjkLang::ZhGeneric),
+        _ if l.starts_with("zh-hant-") => Some(CjkLang::ZhHant),
+        _ if l.starts_with("zh-hans-") => Some(CjkLang::ZhHans),
         _ if l == "ja" || l.starts_with("ja-") => Some(CjkLang::Ja),
         _ if l == "ko" || l.starts_with("ko-") => Some(CjkLang::Ko),
         _ => None,
@@ -588,7 +596,14 @@ mod tests {
     #[test]
     fn test_cjk_language_mappers() {
         // Traditional Chinese: `zh-hant` for the book, `zh-tw` per style.
-        for tag in ["zh-Hant", "zh-TW", "zh_Hant", "ZH-HANT", "zh-HK"] {
+        for tag in [
+            "zh-Hant",
+            "zh-TW",
+            "zh_Hant",
+            "ZH-HANT",
+            "zh-HK",
+            "zh-Hant-TW",
+        ] {
             assert_eq!(kfx_book_language(tag), "zh-hant", "book {tag}");
             assert_eq!(kfx_content_language(tag), "zh-tw", "style {tag}");
             assert_eq!(cjk_reflow_feature(tag), Some(("tcn-reflow-language", 1)));
@@ -596,6 +611,7 @@ mod tests {
         // Simplified Chinese.
         assert_eq!(kfx_book_language("zh-Hans"), "zh-hans");
         assert_eq!(kfx_content_language("zh-CN"), "zh-cn");
+        assert_eq!(kfx_content_language("zh-Hans-CN"), "zh-cn");
         assert_eq!(
             cjk_reflow_feature("zh-hans"),
             Some(("cn-reflow-language", 1))
