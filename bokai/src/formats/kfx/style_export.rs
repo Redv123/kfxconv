@@ -127,13 +127,9 @@ impl ExportContext {
         )
     }
 
-    /// Whether the document's axis or the source's authored axis is vertical.
+    /// Whether the document is vertical, or any style of the source.
     pub fn has_vertical_content(&self) -> bool {
-        self.is_vertical_document()
-            || matches!(
-                self.survey.style_writing_mode_baseline,
-                KfxSymbol::VerticalRl | KfxSymbol::VerticalLr
-            )
+        self.is_vertical_document() || self.survey.has_vertical_styles
     }
 
     /// The axis a style authored in `authored` renders in: the document's for the

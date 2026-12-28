@@ -135,14 +135,15 @@ fn register_chapter_link_targets(
 /// `-rl` `writing_mode` carries the rtl turn on device and keeps `direction:
 /// ltr`; a horizontal right-to-left book states `rtl` here. Everything else ltr.
 pub(super) fn document_direction(book: &Book, writing_mode: KfxSymbol) -> KfxSymbol {
-    let turns_rtl = book
-        .metadata()
+    direction_for_progression(turns_rtl(book), writing_mode)
+}
+
+/// Whether the source's spine turns its pages right to left.
+pub(super) fn turns_rtl(book: &Book) -> bool {
+    book.metadata()
         .page_progression_direction
         .as_deref()
-        .map(str::trim)
-        .map(|d| d.eq_ignore_ascii_case("rtl"))
-        .unwrap_or(false);
-    direction_for_progression(turns_rtl, writing_mode)
+        .is_some_and(|d| d.trim().eq_ignore_ascii_case("rtl"))
 }
 
 /// Pure core of [`document_direction`]: `Rtl` only when the book turns rtl and
@@ -186,8 +187,10 @@ pub(super) fn survey_book(
         NORMAL_LINE_EM
     };
     let text = TextTally::of(book, normal_line_em);
-    let content_mode = text.writing_mode();
-    let document_writing_mode = stated_writing_mode(book).unwrap_or(content_mode);
+    let stated_mode = stated_writing_mode(book);
+    let content_mode =
+        text.writing_mode(turns_rtl(book) || stated_mode == Some(KfxSymbol::VerticalRl));
+    let document_writing_mode = stated_mode.unwrap_or(content_mode);
     let (font_px, body_line_height_lh) = text.body_size();
     let reader_font_family = text.font_stack();
     // A body set in the book's own typeface names it in `document_data`: that is
@@ -205,6 +208,7 @@ pub(super) fn survey_book(
         // The SOURCE's content-derived mode, not the document mode above, which
         // `primary-writing-mode` may force. Unforced, the two coincide.
         style_writing_mode_baseline: content_mode,
+        has_vertical_styles: text.has_vertical_styles(),
         font_scale: 16.0 / font_px,
         body_line_height_lh,
         normal_line_em,
@@ -264,6 +268,9 @@ pub(super) struct TextTally {
     /// Styles stating `vertical-rl`, and `vertical-lr`.
     vertical_rl: usize,
     vertical_lr: usize,
+    /// Characters set in vertical lines, and in horizontal ones.
+    vertical_chars: usize,
+    horizontal_chars: usize,
     /// Characters under each `font-family` stack, and under none.
     families: HashMap<String, usize>,
     reader_governed: usize,
@@ -334,6 +341,10 @@ impl TextTally {
                 .parent
                 .and_then(|p| chapter.node(p))
                 .and_then(|p| chapter.styles.get(p.style));
+            match style.map_or(WritingMode::HorizontalTb, |s| s.writing_mode) {
+                WritingMode::HorizontalTb => self.horizontal_chars += chars,
+                WritingMode::VerticalRl | WritingMode::VerticalLr => self.vertical_chars += chars,
+            }
             let px = style.map_or(16.0, |s| font_size_abs_em(s) as f64 * 16.0);
             *self.sizes.entry((px * 100.0).round() as i64).or_insert(0) += chars;
             let lh = line_height_lh(style.unwrap_or(&default), normal_line_em);
@@ -341,9 +352,25 @@ impl TextTally {
         }
     }
 
-    /// The writing mode the content is set in.
-    pub(super) fn writing_mode(&self) -> KfxSymbol {
-        pick_document_writing_mode(self.vertical_rl, self.vertical_lr)
+    /// The writing mode the content is set in. A book that turns its pages
+    /// right to left is vertical if any of it is, as Kindle Previewer has it;
+    /// any other only if no more of its text is horizontal. Previewer calls
+    /// that one horizontal however much is vertical, which would turn a
+    /// vertical book that leaves its page progression out the wrong way.
+    pub(super) fn writing_mode(&self, turns_rtl: bool) -> KfxSymbol {
+        if !self.has_vertical_styles()
+            || (!turns_rtl && self.horizontal_chars > self.vertical_chars)
+        {
+            KfxSymbol::HorizontalTb
+        } else if self.vertical_rl >= self.vertical_lr {
+            KfxSymbol::VerticalRl
+        } else {
+            KfxSymbol::VerticalLr
+        }
+    }
+
+    fn has_vertical_styles(&self) -> bool {
+        self.vertical_rl + self.vertical_lr > 0
     }
 
     /// The `font-family` stack carrying the book's body text, handed back as
@@ -375,18 +402,5 @@ impl TextTally {
             .max_by_key(|(bits, n)| (**n, **bits))
             .map_or(1.0, |(bits, _)| f64::from_bits(*bits));
         (font_px, line_height_lh)
-    }
-}
-
-/// Choose the book-level writing mode from the count of vertical styles. Any
-/// vertical writing mode is decisive — `horizontal_tb` is the CSS initial value
-/// and floods the tally — picking the more-cited vertical axis.
-pub(super) fn pick_document_writing_mode(vrl: usize, vlr: usize) -> KfxSymbol {
-    if vrl == 0 && vlr == 0 {
-        KfxSymbol::HorizontalTb
-    } else if vrl >= vlr {
-        KfxSymbol::VerticalRl
-    } else {
-        KfxSymbol::VerticalLr
     }
 }

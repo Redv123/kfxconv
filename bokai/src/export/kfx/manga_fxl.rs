@@ -101,17 +101,11 @@ pub(super) fn image_fxl_to_kfx(
     // `turns_rtl` tracks page-turn progression for spread pairing, spread-image
     // splitting, and `reading_orders[0].page_progression_direction`.
     let writing_mode = stated_writing_mode(book).unwrap_or_else(|| {
-        TextTally::of(book, crate::formats::kfx::collapse::NORMAL_LINE_EM).writing_mode()
+        TextTally::of(book, crate::formats::kfx::collapse::NORMAL_LINE_EM)
+            .writing_mode(turns_rtl(book))
     });
     let direction = document_direction(book, writing_mode);
-    let turns_rtl = book
-        .metadata()
-        .page_progression_direction
-        .as_deref()
-        .map(str::trim)
-        .map(|d| d.eq_ignore_ascii_case("rtl"))
-        .unwrap_or(false)
-        || writing_mode == KfxSymbol::VerticalRl;
+    let turns_rtl = turns_rtl(book) || writing_mode == KfxSymbol::VerticalRl;
     let silent_fonts = fonts_drawing_nothing(book);
     let mut ctx = ExportContext::for_book(BookSurvey {
         document_writing_mode: writing_mode,

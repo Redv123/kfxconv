@@ -548,6 +548,9 @@ pub struct BookSurvey {
     /// The SOURCE's dominant mode, which a per-style override is compared against
     pub style_writing_mode_baseline: KfxSymbol,
 
+    /// Whether any style of the source is vertical, whatever the document is.
+    pub has_vertical_styles: bool,
+
     /// `16px` over the book's dominant computed font size (by characters):
     /// every absolute `rem` font size is scaled by it, so the size most of the
     /// text is set in reads at the reader's chosen size, as Kindle Previewer
@@ -593,6 +596,7 @@ impl Default for BookSurvey {
             document_writing_mode: KfxSymbol::HorizontalTb,
             document_direction: KfxSymbol::Ltr,
             style_writing_mode_baseline: KfxSymbol::HorizontalTb,
+            has_vertical_styles: false,
             font_scale: 1.0,
             body_line_height_lh: 1.0,
             normal_line_em: crate::formats::kfx::collapse::NORMAL_LINE_EM,

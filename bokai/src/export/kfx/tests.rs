@@ -1,6 +1,12 @@
 use super::*;
 
 fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookData {
+    kfx_from_epub(identifiers, "", "<p>Text.</p>")
+}
+
+/// The KFX of a one-chapter Japanese EPUB: `metadata` goes into its OPF,
+/// `spine` onto the `<spine>` tag, and `body` is the chapter.
+fn kfx_from_epub(metadata: &str, spine: &str, body: &str) -> crate::formats::kfx::loader::BookData {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -18,19 +24,21 @@ fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookDat
         &format!(
             r#"<?xml version="1.0"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="ASIN">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{identifiers}
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{metadata}
     <dc:title>朝の献立</dc:title>
     <dc:creator>山田 花子</dc:creator>
     <dc:language>ja</dc:language>
   </metadata>
   <manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
-  <spine><itemref idref="c"/></spine>
+  <spine {spine}><itemref idref="c"/></spine>
 </package>"#
         ),
     );
     put(
         "c.xhtml",
-        r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Text.</p></body></html>"#,
+        &format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>{body}</body></html>"#
+        ),
     );
     let epub = zip.finish().unwrap().into_inner();
     let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
@@ -622,49 +630,67 @@ fn a_plain_book_declares_no_media_features() {
     }
 }
 
-/// `yj_mixed_writing_mode` announces that the two axes coexist — what a
-/// horizontally-set document carrying vertical runs states. A vertical
-/// document states it through `document_data.writing_mode`.
+/// A right-to-left book with any vertical text is a vertical document, as in
+/// Kindle Previewer; any other is set the way most of its text is. A horizontal
+/// document over vertical text declares `yj_mixed_writing_mode`.
 #[test]
-fn mixed_writing_mode_follows_a_horizontal_document_over_vertical_content() {
-    let mut ctx = ExportContext::new();
-    ctx.survey.content_language = "ja".to_string();
-
-    for (document, baseline, expected) in [
-        (KfxSymbol::HorizontalTb, KfxSymbol::VerticalRl, true),
-        (KfxSymbol::HorizontalTb, KfxSymbol::HorizontalTb, false),
-        (KfxSymbol::VerticalRl, KfxSymbol::VerticalRl, false),
-        (KfxSymbol::VerticalRl, KfxSymbol::HorizontalTb, false),
+fn the_document_axis_follows_the_page_progression_then_most_of_the_text() {
+    use KfxSymbol as S;
+    let rtl = r#"page-progression-direction="rtl""#;
+    let stated = |mode| format!(r#"<meta name="primary-writing-mode" content="{mode}"/>"#);
+    let block = |mode: &str, text: &str| format!("<p style='writing-mode:{mode}'>{text}</p>");
+    let [long, short] = ["本文がここに続く。", "短文"];
+    let mostly_across = block("horizontal-tb", long) + &block("vertical-rl", short);
+    let mostly_down = block("horizontal-tb", short) + &block("vertical-rl", long);
+    let across = block("horizontal-tb", long);
+    let image = "<div style='writing-mode:vertical-rl'><img src='x.png' alt=''/></div>";
+    for (metadata, spine, body, mode, mixed) in [
+        ("", "", &*mostly_across, S::HorizontalTb, true),
+        ("", rtl, &mostly_across, S::VerticalRl, false),
+        (
+            &*stated("vertical-rl"),
+            "",
+            &mostly_across,
+            S::VerticalRl,
+            false,
+        ),
+        (
+            &*stated("horizontal-lr"),
+            "",
+            &mostly_down,
+            S::HorizontalTb,
+            true,
+        ),
+        ("", "", &mostly_down, S::VerticalRl, false),
+        ("", "", &block("vertical-lr", long), S::VerticalLr, false),
+        ("", "", image, S::VerticalRl, false),
+        ("", rtl, &across, S::HorizontalTb, false),
     ] {
-        ctx.survey.document_writing_mode = document;
-        ctx.survey.style_writing_mode_baseline = baseline;
-        let keys = feature_keys(&build_content_features_fragment(
-            &ctx,
-            ContentFacts::default(),
+        let data = kfx_from_epub(metadata, spine, body);
+        let only = |kind: S| data.by_type[&(kind as u64)].values().next().unwrap();
+        let document = only(S::DocumentData)
+            .unwrap_annotated()
+            .as_struct()
+            .unwrap();
+        let features = feature_keys(&KfxFragment::nameless(
+            S::ContentFeatures,
+            only(S::ContentFeatures).clone(),
         ));
+        let declares = |key: &str| features.iter().any(|k| k == key);
+        let what = format!("{metadata} {spine} {body}");
         assert_eq!(
-            keys.contains(&"yj_mixed_writing_mode".to_string()),
-            expected,
-            "document {document:?} over baseline {baseline:?}"
+            get_field(document, S::WritingMode as u64).and_then(|v| v.as_symbol()),
+            Some(mode as u64),
+            "{what}"
+        );
+        assert_eq!(declares("yj_mixed_writing_mode"), mixed, "{what}");
+        assert!(declares("jp-reflow-language"), "{what}");
+        assert_eq!(
+            declares("jpvertical-reflow-language"),
+            mixed || mode != S::HorizontalTb,
+            "{what}"
         );
     }
-}
-
-/// The Japanese vertical marker tracks vertical runs, not the document
-/// default: a book forced horizontal over vertical content carries it.
-#[test]
-fn the_jp_vertical_marker_follows_vertical_content() {
-    let mut ctx = ExportContext::new();
-    ctx.survey.content_language = "ja".to_string();
-    ctx.survey.document_writing_mode = KfxSymbol::HorizontalTb;
-    ctx.survey.style_writing_mode_baseline = KfxSymbol::VerticalRl;
-
-    let keys = feature_keys(&build_content_features_fragment(
-        &ctx,
-        ContentFacts::default(),
-    ));
-    assert!(keys.contains(&"jp-reflow-language".to_string()));
-    assert!(keys.contains(&"jpvertical-reflow-language".to_string()));
 }
 
 #[test]
@@ -742,24 +768,6 @@ fn content_facts_read_media_off_the_fragments() {
         vec![0x00, 0x01, 0x00, 0x00, 0xFF, 0xD0],
     );
     assert!(!ContentFacts::from_fragments(&[font]).jpeg_restart_markers);
-}
-
-#[test]
-fn pick_document_writing_mode_any_vertical_beats_horizontal_majority() {
-    // The LV999 case: 63 vertical-rl styles against 91 horizontal from
-    // fixed-layout image pages. Vertical wins, for a right-to-left
-    // page turn.
-    assert_eq!(
-        pick_document_writing_mode(63, 0),
-        KfxSymbol::VerticalRl,
-        "vertical-rl text must win even when outnumbered by horizontal scaffolding"
-    );
-    // No vertical text at all → horizontal (the common English/LTR book).
-    assert_eq!(pick_document_writing_mode(0, 0), KfxSymbol::HorizontalTb);
-    // A predominantly vertical-lr book (rare) picks that axis.
-    assert_eq!(pick_document_writing_mode(1, 5), KfxSymbol::VerticalLr);
-    // vertical-rl wins ties against vertical-lr.
-    assert_eq!(pick_document_writing_mode(4, 4), KfxSymbol::VerticalRl);
 }
 
 #[test]
