@@ -1893,6 +1893,39 @@ fn an_element_states_only_what_its_parent_does_not() {
     assert_eq!(out[0].sym(S::WritingMode), Some(S::HorizontalTb));
 }
 
+/// `<body>` is not exported: its first and last blocks take its margin, the
+/// larger of the two, and its padding, which adds up. Kindle Previewer's
+/// values, 1lh being 1.2em.
+#[test]
+fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
+    use KfxSymbol as S;
+    for (css, start, end) in [
+        ("", 0.833, 0.833),
+        ("body { margin: 3em }", 2.5, 2.5),
+        ("body { margin: 0.5em }", 0.833, 0.833),
+        ("body { margin-top: 3em }", 2.5, 0.833),
+        ("body { margin: 10% }", 2.667, 2.667),
+        ("body { margin: 48px }", 1.5, 1.5),
+        ("body { margin: 36pt }", 2.5, 2.5),
+        ("body { margin: -2em }", -0.833, -0.833),
+        ("body { padding: 48px }", 2.333, 2.333),
+        ("body { margin: 3em; padding: 2em }", 5.0, 5.0),
+        ("div { margin: 3em }", 2.5, 2.5),
+    ] {
+        let css = format!("p {{ margin: 1em 0 }} {css}");
+        let out = export_html("<div><p>a</p></div><p>b</p><div><p>c</p></div>", &css);
+        let total = |pair: &[Exported], side| -> f64 {
+            pair.iter().filter_map(|e| Some(e.dim(side)?.0)).sum()
+        };
+        assert_eq!(total(&out[..2], S::MarginTop), start, "{css}");
+        assert_eq!(total(&out[3..], S::MarginBottom), end, "{css}");
+    }
+    let css = "* { writing-mode: vertical-rl } p { margin: 0 1em } body { margin: 0 3em 0 2em }";
+    let (out, _) = export_html_over("<p>a</p><p>b</p>", css, S::VerticalRl, S::VerticalRl);
+    assert_eq!(out[0].dim(S::MarginRight), Some((2.5, S::Lh)));
+    assert_eq!(out[1].dim(S::MarginLeft), Some((1.667, S::Lh)));
+}
+
 #[test]
 fn a_table_states_its_viewer_features_columns_and_container_cells() {
     use KfxSymbol as S;

@@ -10,6 +10,9 @@
 //! in root-relative `em` and stopping at borders, padding, inline content, or
 //! writing-mode axis boundaries.
 //!
+//! `<body>` takes part as the outermost box: it is not exported, so its margin
+//! and padding go to the first and the last block of the page.
+//!
 //! A spacer paragraph, one holding nothing but line breaks (`<p><br/></p>`),
 //! is not exported: its lines become block-start margin on the block that
 //! follows it, in `lh`, as Kindle Previewer's own conversions write it.
@@ -156,6 +159,15 @@ pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
     }
 }
 
+/// A block-axis margin or padding in root-em, a percentage against the 32em
+/// page; `None` for `auto`.
+fn block_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
+    match len {
+        Length::Percent(p) => Some(p / 100.0 * 32.0),
+        other => inline_length_root_em(other, abs_font),
+    }
+}
+
 fn is_nonzero(len: Length) -> bool {
     match len {
         Length::Auto => false,
@@ -264,17 +276,25 @@ impl<'a> Collapser<'a> {
     /// `None` when the margin is `auto` or the style is missing.
     fn abs_margin(&self, id: NodeId, side: Side) -> Option<f32> {
         let style = self.style(id)?;
-        let abs = font_size_abs_em(style);
-        match Self::margin_length(style, side) {
-            Length::Auto => None,
-            Length::Em(x) => Some(x * abs),
-            Length::Rem(x) => Some(x),
-            Length::Px(x) => Some(x / 16.0),
-            // KFX writes points as authored and 1px as 0.45pt.
-            Length::Pt(x) => {
-                Some(x / crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX as f32 / 16.0)
-            }
-            Length::Percent(p) => Some(p / 100.0 * 32.0),
+        block_length_root_em(Self::margin_length(style, side), font_size_abs_em(style))
+    }
+
+    /// The root's padding on `side`, in root-em.
+    fn root_padding(&self, side: Side) -> f32 {
+        self.style(self.chapter.root()).map_or(0.0, |s| {
+            block_length_root_em(Self::padding_length(s, side), font_size_abs_em(s)).unwrap_or(0.0)
+        })
+    }
+
+    /// The authored padding on the block-axis `side` of `style`.
+    fn padding_length(style: &ComputedStyle, side: Side) -> Length {
+        match (style.writing_mode, side) {
+            (WritingMode::HorizontalTb, Side::Start) => style.padding_top,
+            (WritingMode::HorizontalTb, Side::End) => style.padding_bottom,
+            (WritingMode::VerticalRl, Side::Start) => style.padding_right,
+            (WritingMode::VerticalRl, Side::End) => style.padding_left,
+            (WritingMode::VerticalLr, Side::Start) => style.padding_left,
+            (WritingMode::VerticalLr, Side::End) => style.padding_right,
         }
     }
 
@@ -553,18 +573,18 @@ impl<'a> Collapser<'a> {
     }
 
     /// CSS adjoining-margin value: largest positive plus smallest negative.
-    /// A dropped spacer's own margin counts its px over 32, as its lines do
-    /// (see [`spacer_line_abs_em`]) and as Kindle Previewer writes it: 3em of
-    /// a 2em spacer comes to 3lh, not 5lh. Its percentages keep their size.
+    /// A dropped spacer's own margin in em counts its px over 32, as its lines
+    /// do (see [`spacer_line_abs_em`]) and as Kindle Previewer writes it: 3em
+    /// of a 2em spacer comes to 3lh, not 5lh. The other units keep their size.
     fn collapse_value(&self, set: &[(NodeId, Side)]) -> f32 {
         let mut max_pos = 0.0f32;
         let mut min_neg = 0.0f32;
         for &(id, side) in set {
             if let Some(mut v) = self.abs_margin(id, side) {
                 if self.map.get(&id).is_some_and(|a| a.dropped)
-                    && !self
-                        .style(id)
-                        .is_some_and(|s| matches!(Self::margin_length(s, side), Length::Percent(_)))
+                    && self.style(id).is_some_and(|s| {
+                        matches!(Self::margin_length(s, side), Length::Em(_) | Length::Rem(_))
+                    })
                 {
                     v *= SPACER_PX_SCALE;
                 }
@@ -736,12 +756,25 @@ impl<'a> Collapser<'a> {
             // margins and their lines, both in root-em.
             let mut carry_em = 0.0f32;
             let mut carry_line_em = 0.0f32;
+            // `<body>` is not exported: its margin adjoins the first block's,
+            // or, with padding between, both add up.
+            let is_root = id == self.chapter.root();
+            if is_root {
+                let padding = self.root_padding(Side::Start);
+                if padding > 0.0 {
+                    carry_em = padding + self.abs_margin(id, Side::Start).unwrap_or(0.0);
+                } else {
+                    pending.push((id, Side::Start));
+                    pending_wm = Some(self.rendered_wm(id));
+                }
+            }
 
             for (at, &child) in kids.iter().enumerate() {
                 if self.is_blocking_inline(child) {
                     self.flush_pending(&mut pending);
                     pending_wm = None;
                     first_at_level = true;
+                    carry_em = 0.0;
                     continue;
                 }
                 if !self.is_flow_block(child) {
@@ -784,14 +817,14 @@ impl<'a> Collapser<'a> {
                     let mut set = std::mem::take(&mut pending);
                     set.extend(leading.iter().map(|&n| (n, Side::Start)));
                     self.collapse_set(set, (child, Side::Start), carry_em);
-                } else if first_at_level && leading.len() > 1 {
+                } else if first_at_level && (leading.len() > 1 || carry_em != 0.0) {
                     let set: Vec<_> = leading.iter().map(|&n| (n, Side::Start)).collect();
-                    self.collapse_set(set, (child, Side::Start), 0.0);
+                    self.collapse_set(set, (child, Side::Start), carry_em);
                 }
+                carry_em = 0.0;
                 if carry_line_em > 0.0 {
                     let lh = carry_line_em / line_box_abs_em(self.style(child));
                     self.map.entry(child).or_default().start_extra_lh = lh;
-                    carry_em = 0.0;
                     carry_line_em = 0.0;
                 }
                 first_at_level = false;
@@ -800,6 +833,16 @@ impl<'a> Collapser<'a> {
                 self.margin_chain(child, Side::End, &mut trailing);
                 pending = trailing.into_iter().map(|n| (n, Side::End)).collect();
                 pending_wm = Some(child_wm);
+            }
+            if is_root && let Some(&carrier) = pending.first() {
+                let padding = self.root_padding(Side::End);
+                let mut extra_em = 0.0;
+                if padding > 0.0 {
+                    extra_em = padding + self.abs_margin(id, Side::End).unwrap_or(0.0);
+                } else {
+                    pending.push((id, Side::End));
+                }
+                self.collapse_set(std::mem::take(&mut pending), carrier, extra_em);
             }
             self.flush_pending(&mut pending);
         }
