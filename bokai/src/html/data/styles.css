@@ -162,14 +162,14 @@ td, th {
 }
 
 th {
-  font-weight: bold;
+  font-weight: bolder;
   text-align: center;
 }
 
 /* Text formatting */
 
 strong, b {
-  font-weight: bold;
+  font-weight: bolder;
 }
 
 em, i, cite, var, address, dfn {

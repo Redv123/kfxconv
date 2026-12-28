@@ -77,8 +77,9 @@ pub(crate) fn parse_font_weight(input: &mut Parser<'_, '_>) -> Option<FontWeight
         let weight = match token.as_ref() {
             "normal" => FontWeight::NORMAL,
             "bold" => FontWeight::BOLD,
-            "lighter" => FontWeight(300),
-            "bolder" => FontWeight(700),
+            // Kindle Previewer's fixed steps, whatever weight is inherited.
+            "lighter" => FontWeight(200),
+            "bolder" => FontWeight(800),
             _ => return None,
         };
         return Some(weight);

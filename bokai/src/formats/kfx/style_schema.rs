@@ -273,8 +273,8 @@ impl StyleSchema {
                 ("800".into(), KfxValue::Symbol(KfxSymbol::UltraBold)),
                 ("900".into(), KfxValue::Symbol(KfxSymbol::Heavy)),
                 // Behind the weights: a symbol reads back as its first entry.
-                ("lighter".into(), KfxValue::Symbol(KfxSymbol::Light)),
-                ("bolder".into(), KfxValue::Symbol(KfxSymbol::Bold)),
+                ("lighter".into(), KfxValue::Symbol(KfxSymbol::UltraLight)),
+                ("bolder".into(), KfxValue::Symbol(KfxSymbol::UltraBold)),
             ]),
         });
 

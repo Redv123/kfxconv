@@ -1861,6 +1861,23 @@ fn an_element_states_only_what_its_parent_does_not() {
         assert!(inherits.style.get(inherited).is_none(), "{inherited:?}");
     }
 
+    // A relative weight is one fixed step, in bold text and in any language.
+    for (css, weight) in [
+        ("b { display: block }", S::UltraBold),
+        ("b { display: block; font-weight: bolder }", S::UltraBold),
+        ("b { display: block; font-weight: lighter }", S::UltraLight),
+        ("b { display: block; font-weight: 700 }", S::Bold),
+    ] {
+        let css = format!("div {{ font-weight: 600 }} {css}");
+        let out = export_html("<div lang='zh-Hans'><b>a</b></div>", &css);
+        assert_eq!(out[1].sym(S::FontWeight), Some(weight), "{css}");
+    }
+    let out = export_html("<table><tr><th>a</th></tr></table>", "");
+    assert!(
+        out.iter()
+            .any(|e| e.sym(S::FontWeight) == Some(S::UltraBold))
+    );
+
     for (baseline, css, own) in [
         (S::HorizontalTb, "vertical-rl", S::VerticalRl),
         (S::VerticalRl, "horizontal-tb", S::HorizontalTb),
