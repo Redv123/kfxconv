@@ -73,7 +73,7 @@ pub(super) fn register_link_targets(
     ctx: &mut ExportContext,
 ) -> io::Result<()> {
     for (chapter_id, _) in spine_info {
-        let chapter = book.load_chapter(*chapter_id)?;
+        let chapter = book.load_chapter_cached(*chapter_id)?;
         register_chapter_link_targets(&chapter, *chapter_id, resolved, ctx);
     }
     Ok(())
@@ -199,7 +199,7 @@ pub(super) fn body_font_stack(book: &mut Book) -> Option<String> {
     let mut reader_governed = 0usize;
     let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
     for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter(chapter_id) else {
+        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
             continue;
         };
         for i in 0..chapter.node_count() {
@@ -238,7 +238,7 @@ pub(super) fn dominant_writing_mode_from_ir(book: &mut Book) -> KfxSymbol {
     let mut vlr = 0usize;
     let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
     for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter(chapter_id) else {
+        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
             continue;
         };
         for (_, style) in chapter.styles.iter() {
@@ -269,7 +269,7 @@ pub(super) fn body_text_from_ir(book: &mut Book) -> BodyText {
     let mut line_heights: HashMap<u64, usize> = HashMap::new();
     let chapter_ids: Vec<_> = book.spine().iter().map(|e| e.id).collect();
     for chapter_id in chapter_ids {
-        let Ok(chapter) = book.load_chapter(chapter_id) else {
+        let Ok(chapter) = book.load_chapter_cached(chapter_id) else {
             continue;
         };
         for id in chapter.iter_dfs() {

@@ -157,7 +157,7 @@ fn build_kfx_container(
     let first_chapter_id = book.spine().first().map(|e| e.id);
 
     let (standalone_cover_path, cover_path): (Option<String>, Option<String>) = first_chapter_id
-        .and_then(|first_id| book.load_chapter(first_id).ok())
+        .and_then(|first_id| book.load_chapter_cached(first_id).ok())
         .map(|first_chapter| {
             let in_spine_image = get_chapter_image_path(&first_chapter);
             let Some(cover_img) = cover_image else {
@@ -259,7 +259,7 @@ fn build_kfx_container(
         }
 
         // Load and survey chapter
-        if let Ok(chapter) = book.load_chapter(*chapter_id) {
+        if let Ok(chapter) = book.load_chapter_cached(*chapter_id) {
             survey_chapter(&chapter, *chapter_id, &source_path, &mut ctx);
         }
     }
@@ -280,7 +280,7 @@ fn build_kfx_container(
 
     if !has_cover || !has_srl {
         for (chapter_id, _section_name) in &spine_info {
-            if let Ok(chapter) = book.load_chapter(*chapter_id) {
+            if let Ok(chapter) = book.load_chapter_cached(*chapter_id) {
                 let is_cover = is_image_only_chapter(&chapter);
                 let fragment_id = ctx.chapter_fragments.get(chapter_id).copied();
 
@@ -449,7 +449,7 @@ fn build_kfx_container(
 
     for (i, (chapter_id, section_name)) in spine_info.iter().enumerate() {
         on_progress("chapters", i + 1, n_chapters, "Converting text");
-        if let Ok(chapter) = book.load_chapter(*chapter_id) {
+        if let Ok(chapter) = book.load_chapter_cached(*chapter_id) {
             // Set up chapter-start anchor before generating content
             ctx.begin_chapter_export(*chapter_id);
 
