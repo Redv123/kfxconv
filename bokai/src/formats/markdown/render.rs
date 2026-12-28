@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::math::latex::to_latex;
 use crate::model::ChapterId;
 use crate::model::{AnchorTarget, Chapter, GlobalNodeId, NodeId, ResolvedLinks, Role};
 use crate::style::Display;
@@ -369,6 +370,26 @@ impl<'a> RenderContext<'a> {
                 self.end_block(role);
             }
 
+            Role::Math => {
+                if let Some(math) = self.chapter.math(id) {
+                    if math.display {
+                        self.start_block();
+                        for (i, line) in to_latex(math).lines().enumerate() {
+                            if i > 0 {
+                                self.write_newline();
+                                self.ensure_line_started();
+                            }
+                            self.output.push_str(line);
+                        }
+                        self.end_block(role);
+                    } else {
+                        self.ensure_line_started();
+                        self.output.push_str(&to_latex(math));
+                        self.has_line_content = true;
+                    }
+                }
+            }
+
             Role::Break => {
                 self.write_hard_break();
             }
@@ -623,15 +644,9 @@ impl<'a> RenderContext<'a> {
     }
 
     fn collect_text_recursive(&self, id: NodeId, result: &mut String, verbatim: bool) {
-        let Some(node) = self.chapter.node(id) else {
-            return;
-        };
-
-        if node.role == Role::Text && !node.text.is_empty() {
-            let text = self.chapter.text(node.text);
-
+        if let Some(text) = self.chapter.leaf_text(id) {
             if verbatim {
-                result.push_str(text);
+                result.push_str(&text);
             } else {
                 let has_leading = text.starts_with(char::is_whitespace);
                 let has_trailing = text.ends_with(char::is_whitespace);

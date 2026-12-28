@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::math::kvg::PathBundles;
 use crate::model::ChapterId;
 use crate::model::{GlobalNodeId, LandmarkType, NodeId, NoteRole};
 use crate::style::StyleId;
@@ -738,6 +739,9 @@ pub struct ExportContext {
 
     /// Set when any exported storyline contains a `Role::Table`.
     pub has_tables: bool,
+
+    /// The glyph paths the book's equations draw with.
+    pub(crate) math_paths: PathBundles,
 }
 
 /// Ruby annotation string → `(ruby_name, ruby_id)`. Annotations group into
@@ -869,6 +873,7 @@ impl ExportContext {
             note_roles: HashMap::new(),
             note_citations: Default::default(),
             has_tables: false,
+            math_paths: PathBundles::default(),
         }
     }
 

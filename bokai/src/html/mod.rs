@@ -12,9 +12,7 @@ pub(crate) fn is_html_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r')
 }
 
-#[cfg(feature = "validate")]
-pub use arena::ArenaNodeId;
-pub use arena::{ArenaDom, ArenaNodeData};
+pub use arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
 #[cfg(feature = "validate")]
 pub use element_ref::BokoSelectors;
 pub(crate) use element_ref::any_element_matches;

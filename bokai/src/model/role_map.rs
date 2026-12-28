@@ -71,7 +71,9 @@ pub fn element_to_role_known(local_name: &LocalName) -> Option<Role> {
 
         "head" | "title" | "meta" | "link" | "style" | "script" | "noscript" => Role::Container,
 
-        "svg" | "math" | "audio" | "video" | "source" | "track" | "object" | "embed" | "iframe"
+        "math" => Role::Math,
+
+        "svg" | "audio" | "video" | "source" | "track" | "object" | "embed" | "iframe"
         | "canvas" => Role::Container,
 
         "form" | "input" | "button" | "select" | "option" | "optgroup" | "textarea"

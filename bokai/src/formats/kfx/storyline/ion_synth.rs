@@ -532,6 +532,14 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     }
                 }
             }
+            KfxToken::Math(element) => {
+                if let Some(ion) = math::to_ion(element, ctx)
+                    && let Some(current) = stack.last_mut()
+                {
+                    current.inline_leading_images();
+                    current.absorb_inline_element(ion);
+                }
+            }
             KfxToken::InlineElement(inline) => {
                 let id = ctx.claim_id(None);
                 ctx.record_content_id(id);

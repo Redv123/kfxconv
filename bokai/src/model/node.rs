@@ -95,6 +95,9 @@ pub enum Role {
     /// HTML `<rt>` — ruby annotation text. Rendered as a smaller inline span
     /// adjacent to the base text via the cascade-applied style.
     RubyText,
+    /// An equation (`<math>`): a leaf set on the line. Its [`crate::math::Math`]
+    /// is in the chapter's side table.
+    Math,
 }
 
 /// Range into the global text buffer.

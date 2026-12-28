@@ -26,3 +26,9 @@ src/validate/source/epub/xml/schema/20/
     and DTBook from the DAISY Consortium, OPF and OEB from the Open eBook Forum
     and its successor the IDPF. Each file states its own copyright and
     permission notice in its header.
+
+src/math/font/
+    STIX Two Math, version 2.13 b171, copyright the STIX Fonts Project Authors
+    (https://github.com/stipub/stixfonts), under the SIL Open Font License 1.1
+    in that directory's OFL.txt. Its outlines are drawn into the equations of
+    KFX output.

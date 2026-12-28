@@ -1,33 +1,10 @@
 //! `NoteRole` from an EPUB's reciprocal links, and the popup markers its KFX
 //! export carries.
 
-use std::io::Write;
-
 use bokai::Book;
 use bokai::model::NoteRole;
 
-/// An EPUB 2 package holding `members` beside its `mimetype` and container.
-fn build_epub(members: &[(&str, &[u8])]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let file = std::fs::File::create(dir.path().join("book.epub")).expect("create epub");
-    let mut zip = zip::ZipWriter::new(file);
-    let stored: zip::write::SimpleFileOptions =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    let container: &[u8] = br#"<?xml version="1.0"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"#;
-    let head: [(&str, &[u8]); 2] = [
-        ("mimetype", b"application/epub+zip"),
-        ("META-INF/container.xml", container),
-    ];
-    for (name, bytes) in head.iter().chain(members) {
-        zip.start_file(*name, stored).expect("start_file");
-        zip.write_all(bytes).expect("write entry");
-    }
-    zip.finish().expect("finish zip");
-    dir
-}
+use super::common::build_epub;
 
 /// A two-document EPUB 2 in the shape retail books use: a chapter whose
 /// superscript marker links into a back-of-book notes file, and notes that

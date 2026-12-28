@@ -23,7 +23,7 @@ pub struct Styles<'a> {
 
 impl Styles<'_> {
     /// The properties `name` stands for.
-    fn get(&self, name: &str) -> Option<&Vec<(u64, IonValue)>> {
+    pub(super) fn get(&self, name: &str) -> Option<&Vec<(u64, IonValue)>> {
         self.by_name?.get(name)
     }
 }
@@ -92,6 +92,15 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
     let kfx_type_id = get_field(fields, sym!(Type))
         .and_then(|v| v.as_symbol())
         .unwrap_or(sym!(Container)) as u32;
+
+    // An equation is what its annotations say: its content only draws it.
+    if get_field(fields, sym!(YjClassification)).and_then(|v| v.as_symbol()) == Some(sym!(Math)) {
+        stream.push(KfxToken::Math(Box::new(math::annotations(
+            fields,
+            ctx.symbols,
+        ))));
+        return;
+    }
 
     // Use schema to resolve role with attribute lookup closure
     let mut role = schema().resolve_element_role(kfx_type_id, |symbol| {
@@ -165,16 +174,7 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
     }
 
     // Get content reference (for text)
-    let content_ref = get_field(fields, sym!(Content))
-        .and_then(|v| v.as_struct())
-        .and_then(|content_fields| {
-            let name = get_field(content_fields, sym!(Name))
-                .and_then(|v| resolve_symbol_or_string(v, ctx.symbols))?;
-            let index = get_field(content_fields, sym!(Index))
-                .and_then(|v| v.as_int())
-                .map(|n| n as usize)?;
-            Some(ContentRef { name, index })
-        });
+    let content_ref = get_field(fields, sym!(Content)).and_then(|v| content_ref_of(v, ctx.symbols));
 
     // Get style events (inline spans) - fully schema-driven
     let style_events = get_field(fields, sym!(StyleEvents))
@@ -263,6 +263,16 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
 
     // Emit EndElement token
     stream.push(KfxToken::EndElement);
+}
+
+/// The `{name, index}` a `$145 content` states its text by.
+pub(super) fn content_ref_of(value: &IonValue, symbols: &SymbolTable) -> Option<ContentRef> {
+    let fields = value.as_struct()?;
+    let name = get_field(fields, sym!(Name)).and_then(|v| resolve_symbol_or_string(v, symbols))?;
+    let index = get_field(fields, sym!(Index))
+        .and_then(|v| v.as_int())
+        .map(|n| n as usize)?;
+    Some(ContentRef { name, index })
 }
 
 /// Turn a table's `$152 column_format` list into a `<colgroup>`, one `<col>`
@@ -981,6 +991,28 @@ where
             KfxToken::InlineElement(_) => {
                 // Emitted only on export.
             }
+            KfxToken::Math(element) => {
+                let mut covering = Vec::new();
+                if let Some((_, _, Some(iv))) = stack.last_mut() {
+                    covering = clamp_events_to_run(&iv.events, iv.cursor, iv.cursor + 1);
+                    iv.cursor += 1;
+                }
+                covering.retain(|e| !math::is_upright(e, symbols, styles));
+                let parent = stack
+                    .last()
+                    .map(|(n, _, _)| *n)
+                    .unwrap_or_else(|| chapter.root());
+                let host = wrap_in_spans(&mut chapter, parent, &covering, symbols);
+                if let Some(node) = math::read(element, &mut chapter, host, &mut content_lookup)
+                    && let Some(eid) = element.id
+                {
+                    eid_nodes.push((eid, node));
+                    chapter.semantics.set_source_element(node, eid);
+                    if let Some(id) = anchor_table.and_then(|table| table.id_at(eid, 0)) {
+                        chapter.semantics.set_id(node, &id);
+                    }
+                }
+            }
         }
     }
 
@@ -1002,6 +1034,7 @@ fn is_inline_only_ir(chapter: &Chapter, node: NodeId) -> bool {
     };
     match n.role {
         Role::Text => !chapter.text(n.text).contains('\n'),
+        Role::Math => true,
         Role::Link | Role::Image | Role::Ruby | Role::RubyText | Role::Inline => chapter
             .children(node)
             .collect::<Vec<_>>()
@@ -1377,8 +1410,8 @@ fn locate_offset_in_ir(chapter: &mut Chapter, node: NodeId, mut offset: i64) -> 
             }
             Located::Remaining(offset - countable)
         }
-        // `Role::Image` counts one position and takes the id itself.
-        Role::Image => {
+        // An image or an equation counts one position and takes the id itself.
+        Role::Image | Role::Math => {
             if offset == 0 {
                 return Located::Found(node);
             }

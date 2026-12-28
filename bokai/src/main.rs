@@ -2638,6 +2638,7 @@ fn role_to_string(role: Role) -> String {
         Role::Caption => "Caption".to_string(),
         Role::Ruby => "Ruby".to_string(),
         Role::RubyText => "RubyText".to_string(),
+        Role::Math => "Math".to_string(),
     }
 }
 

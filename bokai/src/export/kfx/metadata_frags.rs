@@ -492,6 +492,10 @@ pub(super) fn build_content_features_fragment(
         ));
     }
 
+    if !ctx.math_paths.is_empty() {
+        features.push(content_feature("com.amazon.yjconversion", "yj_mathml", 1));
+    }
+
     let content_features =
         IonValue::Struct(vec![(KfxSymbol::Features as u64, IonValue::List(features))]);
 

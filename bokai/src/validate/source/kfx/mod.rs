@@ -1906,9 +1906,12 @@ fn walk_refs(
             let element_type =
                 get_field(fields, KfxSymbol::Type as u64).and_then(|v| v.as_symbol());
             if let Some(type_id) = element_type {
-                if crate::formats::kfx::schema::schema()
-                    .element_strategy(type_id as u32)
-                    .is_none()
+                // A drawing and its shapes, which an equation is read past.
+                let drawn = type_id == KfxSymbol::Kvg as u64 || type_id == KfxSymbol::Shape as u64;
+                if !drawn
+                    && crate::formats::kfx::schema::schema()
+                        .element_strategy(type_id as u32)
+                        .is_none()
                 {
                     out.unknown_types
                         .insert(book.symbols.resolve(type_id).to_string());
@@ -4423,11 +4426,13 @@ mod tests {
         assert_eq!(out[0].rule, "element-type-unknown");
         assert_eq!(out[0].severity, Severity::Info);
 
-        let known = book_with_element(IonValue::Struct(vec![(
-            KfxSymbol::Type as u64,
-            IonValue::Symbol(KfxSymbol::HorizontalRule as u64),
-        )]));
-        assert!(check_references(&known).is_empty());
+        for known in [KfxSymbol::HorizontalRule, KfxSymbol::Kvg] {
+            let book = book_with_element(IonValue::Struct(vec![(
+                KfxSymbol::Type as u64,
+                IonValue::Symbol(known as u64),
+            )]));
+            assert!(check_references(&book).is_empty(), "{known:?}");
+        }
     }
 
     #[test]

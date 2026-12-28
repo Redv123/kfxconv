@@ -36,6 +36,7 @@ pub fn is_inline_role(role: Role) -> bool {
             | Role::Break
             | Role::Ruby
             | Role::RubyText
+            | Role::Math
     )
 }
 

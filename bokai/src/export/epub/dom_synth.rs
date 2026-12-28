@@ -446,6 +446,14 @@ impl Builder<'_, '_> {
                 }
             }
             Role::Image => self.emit_image(id, parent),
+            Role::Math => {
+                if let Some(math) = self.ir.math(id) {
+                    let el = self.dom.sub_element(parent, "math");
+                    self.dom.get_mut(el).raw = Some(math.after_tag_name().to_string());
+                    self.stamp_source_element(id, el);
+                    self.stamp_id(id, el);
+                }
+            }
             Role::Break => {
                 self.dom.sub_element(parent, "br");
             }

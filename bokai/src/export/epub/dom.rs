@@ -20,6 +20,9 @@ pub struct Element {
     /// optional trailing "tail" text.
     pub text: Option<String>,
     pub tail: Option<String>,
+    /// XML written in place of `text` and `children`, from the end of `attrs`
+    /// through the closing tag: an equation's own.
+    pub raw: Option<String>,
     pub children: Vec<NodeId>,
     pub parent: Option<NodeId>,
 }
@@ -31,6 +34,7 @@ impl Element {
             attrs: Vec::new(),
             text: None,
             tail: None,
+            raw: None,
             children: Vec::new(),
             parent: None,
         }
@@ -157,6 +161,10 @@ impl Dom {
             out.push_str("=\"");
             xml_attr_escape(v, out);
             out.push('"');
+        }
+        if let Some(raw) = &e.raw {
+            out.push_str(raw);
+            return;
         }
         let void = is_void_element(&e.tag);
         if void && e.children.is_empty() && e.text.is_none() {

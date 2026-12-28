@@ -17,6 +17,7 @@ mod epub_single_cover;
 #[cfg(feature = "validate")]
 mod epub_spine_reorder;
 mod epub_toc_declared_order;
+mod equations;
 mod kfx_chapter_summary;
 mod kfx_data_eid_placement;
 mod kfx_font_extraction;

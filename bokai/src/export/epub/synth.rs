@@ -141,6 +141,21 @@ fn walk_node(id: NodeId, ctx: &mut SynthesisContext<'_>) {
         return;
     }
 
+    // A display equation centres itself, and may stand inside a `<p>` where
+    // the block the IR sets it in may not.
+    if role == Role::Container
+        && let mut children = ctx.ir.children(id)
+        && let (Some(only), None) = (children.next(), children.next())
+        && ctx.ir.math(only).is_some_and(|math| math.display)
+    {
+        write_math(only, ctx.ir.semantics.id(id), ctx);
+        return;
+    }
+    if role == Role::Math {
+        write_math(id, None, ctx);
+        return;
+    }
+
     // Map role to tag
     let (mut tag, is_void, is_block) = role_to_tag(role);
 
@@ -303,6 +318,20 @@ fn walk_node(id: NodeId, ctx: &mut SynthesisContext<'_>) {
     }
 }
 
+/// Restate an equation's MathML under the id of the node, or `id`.
+fn write_math(node: NodeId, id: Option<&str>, ctx: &mut SynthesisContext<'_>) {
+    let Some(math) = ctx.ir.math(node) else {
+        return;
+    };
+    ctx.out.push_str("<math");
+    if let Some(id) = ctx.ir.semantics.id(node).or(id) {
+        ctx.out.push_str(" id=\"");
+        escape_xml_into(&mut ctx.out, id);
+        ctx.out.push('"');
+    }
+    ctx.out.push_str(math.after_tag_name());
+}
+
 /// Map an IR Role to an HTML tag name.
 ///
 /// Returns (tag_name, is_void_element, is_block_element).
@@ -362,6 +391,8 @@ fn role_to_tag(role: Role) -> (&'static str, bool, bool) {
         // Ruby annotations (CJK furigana).
         Role::Ruby => ("ruby", false, false),
         Role::RubyText => ("rt", false, false),
+
+        Role::Math => ("math", false, false),
     }
 }
 

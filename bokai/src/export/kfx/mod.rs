@@ -46,6 +46,7 @@ use crate::formats::kfx::serialization::{
     SerializedEntity, create_entity_data, generate_container_id, serialize_annotated_ion,
     serialize_container,
 };
+use crate::formats::kfx::storyline::build_path_bundle_fragments;
 use crate::formats::kfx::style_export::BlockStyle;
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::transforms::format_to_kfx_symbol;
@@ -469,6 +470,9 @@ fn build_kfx_container(
     // by storyline style_events via ruby_name/ruby_id pairs.
     let ruby_fragments = build_ruby_content_fragments(&mut ctx);
     fragments.extend(ruby_fragments);
+
+    // 2g-3. The glyph paths the equations' shapes name.
+    fragments.extend(build_path_bundle_fragments(&mut ctx));
 
     // 2h. Anchor fragments - must come after sections/storylines/content/styles
     let (anchor_frags, anchor_ids_by_fragment) = build_anchor_fragments(&mut ctx);

@@ -203,6 +203,9 @@ fn text_beside(chapter: &Chapter, leaf: NodeId) -> (Option<char>, Option<char>) 
         if one_glyph {
             return Some(None);
         }
+        if node.role == Role::Math {
+            return Some(None);
+        }
         if node.role == Role::Text {
             let mut chars = chapter.text(node.text).chars();
             let c = if last {
@@ -299,11 +302,17 @@ pub(super) fn emit_text_with_tatechuyoko(
 
 /// True for a role that flattens into its parent's inline text run with no
 /// KFX structure of its own: `Text` and `Break` become characters, `Link`,
-/// `Inline` and `Ruby` become style_events.
+/// `Inline` and `Ruby` become style_events, and `Math` a character's place.
 pub(super) fn is_inline_like_role(role: Role) -> bool {
     matches!(
         role,
-        Role::Text | Role::Inline | Role::Link | Role::Ruby | Role::RubyText | Role::Break
+        Role::Text
+            | Role::Inline
+            | Role::Link
+            | Role::Ruby
+            | Role::RubyText
+            | Role::Break
+            | Role::Math
     )
 }
 
@@ -367,7 +376,7 @@ fn walk_node_for_export(
             };
             if matches!(
                 child.role,
-                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby | Role::Math
             ) {
                 // Wrap in a synthetic Paragraph, the element holding the run's
                 // style_events.
@@ -417,9 +426,12 @@ fn walk_node_for_export(
         return;
     }
 
-    // Inline elements (Link, Inline, Ruby): `emit_inline_content_flat`, its
+    // Inline elements (Link, Inline, Ruby, Math): `emit_inline_content_flat`, its
     // style_events never overlapping, each carrying its ancestors' state.
-    if node.role == Role::Link || node.role == Role::Inline || node.role == Role::Ruby {
+    if matches!(
+        node.role,
+        Role::Link | Role::Inline | Role::Ruby | Role::Math
+    ) {
         emit_inline_content_flat(chapter, node_id, parent_style, adjust, sch, ctx, stream);
         return;
     }
@@ -652,7 +664,7 @@ fn walk_node_for_export(
             }
             if matches!(
                 child_node.role,
-                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+                Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby | Role::Math
             ) {
                 open_run(ctx, stream, &mut run_open);
             } else if run_open {
@@ -726,12 +738,7 @@ fn walk_node_for_export(
 /// is authored, estimated from non-spanning text volume per column.
 fn table_column_widths(chapter: &Chapter, table_id: NodeId) -> Vec<f64> {
     fn subtree_text_chars(chapter: &Chapter, id: NodeId) -> usize {
-        let mut n = 0;
-        if let Some(node) = chapter.node(id)
-            && !node.text.is_empty()
-        {
-            n += chapter.text(node.text).chars().count();
-        }
+        let mut n = chapter.leaf_text(id).map_or(0, |t| t.chars().count());
         for child in chapter.children(id) {
             n += subtree_text_chars(chapter, child);
         }
@@ -1010,6 +1017,34 @@ pub(super) struct InlineState {
     drop_cap: bool,
 }
 
+impl InlineState {
+    /// Give the span over a run the link, note, reading and anchor it stands in.
+    pub(super) fn describe(&self, span: &mut SpanStart, ctx: &mut ExportContext) {
+        // Add link_to when the href reaches an anchor this book holds
+        if let Some(ref href) = self.link_to
+            && let Some(anchor_symbol) = ctx.anchor_registry.link_symbol(href)
+        {
+            span.kfx_attrs.push((sym!(LinkTo), anchor_symbol));
+        }
+
+        // `yj.display: yj.note` marks a note reference.
+        if is_note_reference(self, ctx) {
+            span.kfx_attrs
+                .push((sym!(YjDisplay), (KfxSymbol::YjNote as u64).to_string()));
+        }
+
+        if let Some(ref annotation) = self.ruby_annotation {
+            span.kfx_attrs.extend(ruby_attrs(annotation, ctx));
+        }
+
+        // Store element ID and node_id for anchor creation
+        if let Some(ref id) = self.element_id {
+            span.set_semantic(SemanticTarget::Id, id.clone());
+        }
+        span.node_id = self.node_id;
+    }
+}
+
 /// True when `state` names a `noteref` `epub:type` or a `NoteRole::Reference`.
 fn is_note_reference(state: &InlineState, ctx: &ExportContext) -> bool {
     if let Some(epub_type) = &state.epub_type
@@ -1038,10 +1073,16 @@ pub(super) enum FlatSegment {
         node_id: NodeId,
         ruby_annotation: Option<String>,
     },
+    Math {
+        node_id: NodeId,
+        state: InlineState,
+    },
     /// An id with no text of its own (an empty `<a id=…>`, an id on an inline
     /// element around only an image), emitted as a zero-length span at its
     /// offset.
-    Marker { state: InlineState },
+    Marker {
+        state: InlineState,
+    },
 }
 
 /// The most characters taken for a drop cap: as many as Kindle Previewer was
@@ -1133,14 +1174,11 @@ fn exported_text(chapter: &Chapter, node_id: NodeId) -> std::borrow::Cow<'_, str
     }
 }
 
-/// Concatenate every `Text` descendant of a node into `out`, which the
+/// Concatenate the text of every descendant of a node into `out`, which the
 /// `Role::Ruby` flatten arm reads the annotation content through.
 fn collect_text_recursive(chapter: &Chapter, node_id: NodeId, out: &mut String) {
-    let Some(node) = chapter.node(node_id) else {
-        return;
-    };
-    if node.role == Role::Text && !node.text.is_empty() {
-        out.push_str(chapter.text(node.text));
+    if let Some(text) = chapter.leaf_text(node_id) {
+        out.push_str(&text);
     }
     for cid in chapter.children(node_id) {
         collect_text_recursive(chapter, cid, out);
@@ -1168,6 +1206,7 @@ pub(super) fn flatten_inline_content(
     // whose background and borders it does not inherit.
     let styles_run = match node.role {
         Role::Inline | Role::Link => true,
+        Role::Math => state.style.is_none(),
         Role::Ruby => state.style.is_none() || chapter.semantics.class(node_id).is_some(),
         _ => false,
     };
@@ -1266,6 +1305,10 @@ pub(super) fn flatten_inline_content(
                 ruby_annotation: effective_state.ruby_annotation,
             });
         }
+        Role::Math => segments.push(FlatSegment::Math {
+            node_id,
+            state: effective_state,
+        }),
         // `Role::RubyText`: read by the `Role::Ruby` arm as the annotation;
         // outside a `<ruby>`, dropped.
         Role::RubyText => {}
@@ -1377,6 +1420,21 @@ fn emit_flattened_segments(
     stream: &mut TokenStream,
 ) {
     for segment in segments {
+        // An equation with something in it no shape is known for is set as text.
+        let segment = match segment {
+            FlatSegment::Math { node_id, state } => {
+                let Some(text) = math::emit(chapter, node_id, &state, block_style, ctx, stream)
+                else {
+                    continue;
+                };
+                FlatSegment::Text {
+                    text,
+                    state,
+                    leaf: node_id,
+                }
+            }
+            segment => segment,
+        };
         let vertical = match &segment {
             FlatSegment::Text { state, .. } => {
                 let style = state.style.unwrap_or(block_style);
@@ -1410,6 +1468,7 @@ fn emit_flattened_segments(
                 }
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
+            FlatSegment::Math { .. } => {}
             FlatSegment::Text { text, state, leaf } => {
                 // A vertical run whose style is `TextCombineUpright::All`
                 // (tate-chu-yoko): an element in the parent's flow.
@@ -1552,32 +1611,7 @@ fn emit_flattened_segments(
                         }
                     }
 
-                    // Build KFX attributes
-                    let mut kfx_attrs = Vec::new();
-
-                    // Add link_to when the href reaches an anchor this book holds
-                    if let Some(ref href) = state.link_to
-                        && let Some(anchor_symbol) = ctx.anchor_registry.link_symbol(href)
-                    {
-                        kfx_attrs.push((sym!(LinkTo), anchor_symbol));
-                    }
-
-                    // `yj.display: yj.note` marks a note reference.
-                    if is_note_reference(&state, ctx) {
-                        kfx_attrs.push((sym!(YjDisplay), (KfxSymbol::YjNote as u64).to_string()));
-                    }
-
-                    if let Some(ref annotation) = state.ruby_annotation {
-                        kfx_attrs.extend(ruby_attrs(annotation, ctx));
-                    }
-
-                    span.kfx_attrs = kfx_attrs;
-
-                    // Store element ID and node_id for anchor creation
-                    if let Some(ref id) = state.element_id {
-                        span.set_semantic(SemanticTarget::Id, id.clone());
-                    }
-                    span.node_id = state.node_id;
+                    state.describe(&mut span, ctx);
 
                     stream.push(KfxToken::StartSpan(span));
                     if let Some(tcy_style) = spanned_tcy {

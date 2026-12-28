@@ -40,6 +40,7 @@ fn is_inline(role: Role) -> bool {
             | Role::Break
             | Role::Ruby
             | Role::RubyText
+            | Role::Math
     )
 }
 
@@ -70,7 +71,7 @@ fn fills_block(chapter: &Chapter, block: NodeId, node: NodeId) -> bool {
             Role::Text => {
                 chapter.semantics.is_generated(child) || chapter.text(n.text).trim().is_empty()
             }
-            Role::Image => false,
+            Role::Image | Role::Math => false,
             role if is_inline(role) => fills_block(chapter, child, node),
             _ => true,
         }
@@ -121,11 +122,10 @@ fn textless_beside(chapter: &Chapter, node: NodeId, other: NodeId) -> bool {
 /// space and none leading.
 fn leading_text(chapter: &Chapter, node: NodeId, limit: usize) -> String {
     fn walk(chapter: &Chapter, node: NodeId, limit: usize, out: &mut String, count: &mut usize) {
-        let Some(n) = chapter.node(node) else {
-            return;
-        };
-        if n.role == Role::Text && !chapter.semantics.is_generated(node) {
-            for c in chapter.text(n.text).chars() {
+        if !chapter.semantics.is_generated(node)
+            && let Some(text) = chapter.leaf_text(node)
+        {
+            for c in text.chars() {
                 if *count == limit {
                     return;
                 }

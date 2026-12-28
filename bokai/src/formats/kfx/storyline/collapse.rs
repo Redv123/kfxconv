@@ -385,7 +385,7 @@ impl<'a> Collapser<'a> {
         };
         match node.role {
             Role::Text => !css_collapsible_blank(self.chapter.text(node.text)),
-            Role::Break => true,
+            Role::Break | Role::Math => true,
             Role::Link | Role::Inline => self.has_visible_content(id),
             _ => false,
         }
@@ -408,7 +408,7 @@ impl<'a> Collapser<'a> {
             return false;
         };
         match node.role {
-            Role::Break | Role::Image | Role::Rule | Role::Table => return true,
+            Role::Break | Role::Image | Role::Math | Role::Rule | Role::Table => return true,
             Role::Text => return !css_collapsible_blank(self.chapter.text(node.text)),
             _ => {}
         }
@@ -704,7 +704,7 @@ impl<'a> Collapser<'a> {
             if style.display == Display::Inline
                 || matches!(
                     node.role,
-                    Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby
+                    Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby | Role::Math
                 )
             {
                 continue;

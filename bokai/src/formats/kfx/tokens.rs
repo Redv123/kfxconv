@@ -2,6 +2,7 @@
 
 use crate::formats::kfx::schema::SemanticTarget;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::math::kvg::Drawing;
 use crate::model::{NodeId, Role};
 use std::collections::HashMap;
 
@@ -22,6 +23,28 @@ pub enum KfxToken {
     EndSpan,
     /// A styled text run that is its own element in the parent's inline flow.
     InlineElement(InlineElement),
+    /// An equation set on the line.
+    Math(Box<MathElement>),
+}
+
+/// An equation: read as its MathML and the words for it, and on export also
+/// what to draw.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MathElement {
+    /// The element id the source states.
+    pub id: Option<i64>,
+    pub mathml: Option<Annotation>,
+    pub alt_text: Option<Annotation>,
+    pub drawing: Option<Drawing>,
+    /// The text's colour as 0xAARRGGBB, where it is not the reader's own.
+    pub color: Option<i64>,
+}
+
+/// An annotation's text: in place, or in a content fragment.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Annotation {
+    Text(String),
+    Content(ContentRef),
 }
 
 /// A text run carried as a `render: inline` element inside its parent's

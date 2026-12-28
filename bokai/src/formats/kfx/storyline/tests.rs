@@ -2253,6 +2253,49 @@ fn column_widths_come_from_the_cells_that_state_them() {
         ),
         [Some(20.0), Some(80.0)]
     );
+    // An equation counts as the characters it reads as.
+    let out = export_html(
+        "<table><tr><td>ab</td><td><math><mi>x</mi><mi>y</mi></math></td></tr></table>",
+        "",
+    );
+    assert_eq!(
+        of_kind(&out, S::Table)[0].column_widths(),
+        [Some(45.0), Some(45.0)]
+    );
+}
+
+#[test]
+fn an_equation_is_one_drawing_that_carries_its_mathml() {
+    use KfxSymbol as S;
+    let equation = "<math><mo>-</mo><mi>x</mi></math>";
+    let (out, ctx) = export_html_with(&format!("<p>a {equation} b</p>"), "", S::HorizontalTb);
+    let math = of_kind(&out, S::Container)
+        .into_iter()
+        .find(|e| {
+            has_symbol_field(
+                &IonValue::Struct(e.fields.clone()),
+                S::YjClassification,
+                S::Math,
+            )
+        })
+        .expect("an equation");
+    let annotations = math.field(S::Annotations).and_then(|v| v.as_list());
+    assert_eq!(annotations.map(<[_]>::len), Some(2), "its words and MathML");
+
+    let canvas = of_kind(&out, S::Kvg)[0];
+    let shapes = canvas.field(S::ShapeList).and_then(|v| v.as_list());
+    assert_eq!(shapes.map(<[_]>::len), Some(2), "a shape to each glyph");
+    let (shift, unit) = canvas.dim(S::BaselineShift).expect("a baseline");
+    assert!(shift < 0.0 && unit == S::Em);
+    assert_eq!(ctx.math_paths.bundles().len(), 1);
+
+    // The font has no Chinese, so the line sets the words itself.
+    let (out, ctx) = export_html_with(
+        "<p><math><mtext>速度</mtext></math></p>",
+        "",
+        S::HorizontalTb,
+    );
+    assert!(of_kind(&out, S::Kvg).is_empty() && ctx.math_paths.is_empty());
 }
 
 #[test]

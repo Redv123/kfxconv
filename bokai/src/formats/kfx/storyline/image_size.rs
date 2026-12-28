@@ -309,6 +309,7 @@ fn walk_line(chapter: &Chapter, id: NodeId, image: NodeId, line: &mut Line) {
         match node.role {
             _ if child == image => line.found = true,
             Role::Text => line.shared |= renders(chapter.text(node.text)),
+            Role::Math => line.shared = true,
             Role::Break => line.end(),
             // A floated or block image leaves the line it stands in.
             Role::Image => match style {

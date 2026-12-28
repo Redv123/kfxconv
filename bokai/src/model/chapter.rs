@@ -1,7 +1,11 @@
 //! Chapter representation for normalized ebook content.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
+
 use super::node::{Node, NodeId, Role, TextRange};
 use super::semantic::SemanticMap;
+use crate::math::Math;
 use crate::style::StylePool;
 
 /// Unique identifier for a chapter/spine item within a book.
@@ -17,6 +21,8 @@ pub struct Chapter {
     pub styles: StylePool,
     /// Sparse semantic attributes (href, src, alt, id).
     pub semantics: SemanticMap,
+    /// The equation of each `Role::Math` node.
+    math: HashMap<NodeId, Math>,
     /// Global text buffer (nodes reference ranges into this).
     text: String,
 }
@@ -34,6 +40,7 @@ impl Chapter {
             nodes: vec![Node::new(Role::Root)],
             styles: StylePool::new(),
             semantics: SemanticMap::new(),
+            math: HashMap::new(),
             text: String::new(),
         }
     }
@@ -63,6 +70,33 @@ impl Chapter {
         let id = NodeId(self.nodes.len() as u32);
         self.nodes.push(node);
         id
+    }
+
+    /// Append an equation to `parent`.
+    pub(crate) fn append_math(&mut self, parent: NodeId, node: Node, math: Math) -> NodeId {
+        let id = self.alloc_node(Node {
+            role: Role::Math,
+            ..node
+        });
+        self.append_child(parent, id);
+        self.math.insert(id, math);
+        id
+    }
+
+    /// The equation a node stands for.
+    pub(crate) fn math(&self, id: NodeId) -> Option<&Math> {
+        self.math.get(&id)
+    }
+
+    /// The characters a leaf shows: a text node's own, an equation as a line of
+    /// text, and `None` for any other node.
+    pub fn leaf_text(&self, id: NodeId) -> Option<Cow<'_, str>> {
+        let node = self.node(id)?;
+        match node.role {
+            Role::Text => Some(Cow::Borrowed(self.text(node.text))),
+            Role::Math => self.math(id).map(|math| Cow::Owned(math.text())),
+            _ => None,
+        }
     }
 
     /// Append text to the global buffer and return the range.
@@ -238,8 +272,8 @@ impl Chapter {
             match n.role {
                 // `Role::RubyText` glosses the base text and stays out of `text_chars`.
                 Role::RubyText => continue,
-                Role::Text => {
-                    for c in self.text(n.text).chars() {
+                Role::Text | Role::Math => {
+                    for c in self.leaf_text(child).unwrap_or_default().chars() {
                         // An `EOL` character is neither a character nor a word boundary.
                         if EOL.contains(&c) {
                             continue;

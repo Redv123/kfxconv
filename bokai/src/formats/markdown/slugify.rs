@@ -36,12 +36,7 @@ pub fn collect_heading_text(chapter: &Chapter, id: NodeId) -> String {
 }
 
 fn collect_text_recursive(chapter: &Chapter, id: NodeId, result: &mut String) {
-    let Some(node) = chapter.node(id) else {
-        return;
-    };
-
-    if node.role == Role::Text && !node.text.is_empty() {
-        let text = chapter.text(node.text);
+    if let Some(text) = chapter.leaf_text(id) {
         let has_leading = text.starts_with(char::is_whitespace);
         let has_trailing = text.ends_with(char::is_whitespace);
         let words: Vec<&str> = text.split_whitespace().collect();

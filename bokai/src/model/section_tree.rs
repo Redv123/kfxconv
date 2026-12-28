@@ -285,8 +285,7 @@ fn collect_text_recursive(chapter: &Chapter, node_id: NodeId, result: &mut Strin
         return;
     }
 
-    if node.role == Role::Text && !node.text.is_empty() {
-        let text = chapter.text(node.text);
+    if let Some(text) = chapter.leaf_text(node_id) {
         let has_leading = text.starts_with(char::is_whitespace);
         let has_trailing = text.ends_with(char::is_whitespace);
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -316,12 +315,8 @@ fn collect_text_verbatim(chapter: &Chapter, node_id: NodeId) -> String {
 }
 
 fn collect_text_verbatim_recursive(chapter: &Chapter, node_id: NodeId, result: &mut String) {
-    let Some(node) = chapter.node(node_id) else {
-        return;
-    };
-
-    if node.role == Role::Text && !node.text.is_empty() {
-        result.push_str(chapter.text(node.text));
+    if let Some(text) = chapter.leaf_text(node_id) {
+        result.push_str(&text);
     }
 
     for child_id in chapter.children(node_id) {

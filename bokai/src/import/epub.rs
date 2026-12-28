@@ -17,9 +17,7 @@ use crate::formats::epub::{
 use crate::html::{Stylesheet, inline_css_imports};
 use crate::import::{ChapterId, Importer, SpineEntry, resolve_path_based_href, viewport_meta};
 use crate::io::{ByteSource, ByteSourceCursor, FileSource, MemorySource};
-use crate::model::{
-    AnchorTarget, Chapter, GlobalNodeId, Landmark, Metadata, NodeId, Role, TocEntry,
-};
+use crate::model::{AnchorTarget, Chapter, GlobalNodeId, Landmark, Metadata, NodeId, TocEntry};
 use crate::util::percent_decode;
 
 /// EPUB format importer with random-access ZIP reading.
@@ -948,8 +946,10 @@ fn collect_subtree_text(chapter: &Chapter, node: NodeId, cap: usize, out: &mut S
         return;
     };
     // A TOC label repeats the document's text, not its stylesheet's.
-    if n.role == Role::Text && !chapter.semantics.is_generated(node) {
-        out.push_str(chapter.text(n.text));
+    if !chapter.semantics.is_generated(node)
+        && let Some(text) = chapter.leaf_text(node)
+    {
+        out.push_str(&text);
     }
     let mut child = n.first_child;
     while let Some(c) = child {

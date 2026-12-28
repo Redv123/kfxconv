@@ -11,6 +11,7 @@
 //! - `block_style`: the style export gives one block element.
 //! - `image_size`, `list_format`: what export writes for an image's size and a
 //!   list's markers.
+//! - `math`: an equation's drawing, and its MathML both ways.
 //! - `collapse`: the margin-collapsing pre-pass export runs before emitting.
 //! - `tests`: both directions' tests.
 //!
@@ -24,7 +25,8 @@ use crate::formats::kfx::schema::{SemanticTarget, schema};
 use crate::formats::kfx::style_export::{BlockStyle, RoleStrip, RunStyle};
 use crate::formats::kfx::symbols::KfxSymbol;
 use crate::formats::kfx::tokens::{
-    ColumnFormat, ContentRef, ElementStart, InlineElement, KfxToken, SpanStart, TokenStream,
+    ColumnFormat, ContentRef, ElementStart, InlineElement, KfxToken, MathElement, SpanStart,
+    TokenStream,
 };
 use crate::formats::kfx::transforms::ImportContext;
 use crate::formats::kfx::yj_properties::{
@@ -49,6 +51,7 @@ mod image_size;
 mod import;
 mod ion_synth;
 mod list_format;
+mod math;
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests;
@@ -60,6 +63,7 @@ pub use import::{SectionTemplate, Styles, apply_section_template, parse_storylin
 pub use ion_synth::tokens_to_ion;
 #[cfg(test)]
 use ion_synth::*;
+pub use math::build_path_bundle_fragments;
 
 /// Build a storyline Ion structure from an IR chapter.
 #[cfg(test)]

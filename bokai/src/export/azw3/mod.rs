@@ -2,6 +2,7 @@
 //!
 //! Creates KF8 (Kindle Format 8) files from Book structures.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Seek, Write};
 
@@ -17,6 +18,7 @@ use crate::formats::mobi::skeleton::{Chunker, ChunkerResult};
 use crate::formats::mobi::writer_transform::{
     rewrite_css_references_fast, rewrite_html_references_fast, write_base32_4, write_base32_10,
 };
+use crate::math::mathml;
 use crate::model::{Book, Resource, TocEntry};
 
 use super::Exporter;
@@ -110,10 +112,25 @@ struct SpineItem {
 impl BookContext {
     /// Collect all data from a Book into internal structures.
     fn from_book(book: &mut Book, normalize: bool) -> io::Result<Self> {
-        if normalize {
-            Self::from_normalized(book)
+        let mut out = if normalize {
+            Self::from_normalized(book)?
         } else {
-            Self::from_raw(book)
+            Self::from_raw(book)?
+        };
+        out.set_equations_as_text();
+        Ok(out)
+    }
+
+    /// KF8 draws no MathML: its text would run together, `x²` as `x2`.
+    fn set_equations_as_text(&mut self) {
+        for SpineItem { href } in &self.spine {
+            if let Some(resource) = self.resources.get_mut(href)
+                && memchr::memmem::find(&resource.data, b"math>").is_some()
+                && let Ok(document) = std::str::from_utf8(&resource.data)
+                && let Cow::Owned(rewritten) = mathml::as_text(document)
+            {
+                resource.data = rewritten.into_bytes();
+            }
         }
     }
 

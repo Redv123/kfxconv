@@ -490,10 +490,8 @@ fn extract_chapter_title(ir: &Chapter) -> Option<String> {
 
 /// Recursively collect text content from a node and its descendants.
 fn collect_text_recursive(ir: &Chapter, node_id: NodeId, buf: &mut String) {
-    if let Some(node) = ir.node(node_id)
-        && node.role == Role::Text
-    {
-        buf.push_str(ir.text(node.text));
+    if let Some(text) = ir.leaf_text(node_id) {
+        buf.push_str(&text);
     }
 
     for child_id in ir.children(node_id) {

@@ -7,12 +7,13 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::arena::{ArenaDom, ArenaNodeData, ArenaNodeId, Attribute};
 use super::element_ref::{ElementRef, PseudoElement};
 use super::is_html_whitespace;
+use crate::math::mathml;
 use crate::model::role_map::element_to_role_known;
 use crate::model::{Chapter, Generated, Node, NodeId, Role, TextRange};
 use crate::style::{
     CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet,
-    WhiteSpace, compute_first_letter_style, compute_generated_text, compute_styles_indexed,
-    dimension_attr,
+    TextAlign, WhiteSpace, compute_first_letter_style, compute_generated_text,
+    compute_styles_indexed, dimension_attr, inherit_from_parent,
 };
 
 /// User agent stylesheet.
@@ -362,6 +363,10 @@ impl<'a> TransformContext<'a> {
                 }
             }
 
+            ArenaNodeData::Element { attrs, .. } if mathml::is_math(self.dom, dom_id) => {
+                self.lay_math(dom_id, attrs, ir_parent, parent_style);
+            }
+
             ArenaNodeData::Element { name, attrs, .. } => {
                 let known = element_to_role_known(&name.local);
                 let initial_display =
@@ -547,6 +552,66 @@ impl<'a> TransformContext<'a> {
         }
     }
 
+    /// Set an equation on its line, or in a centred block of its own.
+    fn lay_math(
+        &mut self,
+        dom_id: ArenaNodeId,
+        attrs: &[Attribute],
+        ir_parent: NodeId,
+        parent_style: Option<&ComputedStyle>,
+    ) {
+        let math = mathml::from_dom(self.dom, dom_id);
+        let mut style = compute_styles_indexed(
+            ElementRef::new(self.dom, dom_id),
+            &self.cascade_index,
+            parent_style,
+            if math.display {
+                Display::Block
+            } else {
+                Display::Inline
+            },
+            &mut self.chapter.styles,
+            &mut self.cascade_scratch,
+        );
+        if style.display == Display::None {
+            self.hidden.push(dom_id);
+            return;
+        }
+        if math.expr.is_empty() && math.alttext.is_none() {
+            return;
+        }
+        if let Some(lang) = lang_attribute(attrs) {
+            style.language = Some(lang.to_string());
+        }
+        let block = matches!(style.display, Display::Block | Display::ListItem);
+        let (parent, inline) = if block {
+            self.break_line();
+            style.text_align = TextAlign::Center;
+            style.text_indent = Length::Px(0.0);
+            let mut line = Node::new(Role::Container);
+            line.style = self.chapter.styles.intern(style.clone());
+            let line = self.chapter.alloc_node(line);
+            self.chapter.append_child(ir_parent, line);
+            (line, inherit_from_parent(&style))
+        } else {
+            self.settle(OBJECT);
+            (ir_parent, style)
+        };
+        let mut node = Node::new(Role::Math);
+        node.style = self.chapter.styles.intern(inline);
+        let ir_id = self.chapter.append_math(parent, node, math);
+        let outer = if block { parent } else { ir_id };
+        self.node_map.insert(dom_id, outer);
+        if let Some(id) = mathml::first_id(self.dom, dom_id) {
+            self.chapter.semantics.set_id(outer, id);
+        }
+        if block {
+            self.break_line();
+        } else {
+            self.run.last = Some(OBJECT);
+        }
+    }
+
     /// Append `text` to `ir_parent`, its white space treated as `style` says;
     /// `None` where none of it is left.
     fn lay_text(&mut self, ir_parent: NodeId, text: &str, style: &ComputedStyle) -> Option<NodeId> {
@@ -679,7 +744,7 @@ fn first_text(chapter: &Chapter, block: NodeId, blanks: &mut Vec<NodeId>) -> Opt
                     None
                 }
                 Role::Text => Some(child),
-                Role::Image | Role::Break | Role::Rule | Role::Table => return Err(()),
+                Role::Image | Role::Math | Role::Break | Role::Rule | Role::Table => return Err(()),
                 _ => walk(chapter, child, blanks)?,
             };
             if found.is_some() {
@@ -739,7 +804,6 @@ fn generates_text(role: Role) -> bool {
     )
 }
 
-/// Transform an ArenaDom to Chapter.
 /// The size of the `<svg>` that `image` is drawn in: 100% on a side it leaves
 /// out, as SVG has it.
 fn svg_box(dom: &ArenaDom, image: ArenaNodeId) -> (Length, Length) {
@@ -758,6 +822,7 @@ fn svg_box(dom: &ArenaDom, image: ArenaNodeId) -> (Length, Length) {
     (side("width"), side("height"))
 }
 
+/// Transform an ArenaDom to Chapter.
 pub fn transform(dom: &ArenaDom, stylesheets: &[(Stylesheet, Origin)]) -> Chapter {
     TransformContext::new(dom, stylesheets).transform().0
 }
