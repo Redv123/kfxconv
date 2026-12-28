@@ -80,6 +80,16 @@ fn converting_kfx_to_kfx_keeps_the_file() {
         .unwrap();
     assert!(status.success());
     assert!(std::fs::read(&out).unwrap() == kfx, "the bytes moved");
+
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_bokai"))
+        .args(["convert", "--quiet", FIXTURE, "-t", "kfx"])
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "no output path is an error, not a panic"
+    );
 }
 
 /// Both location maps are written, parallel, and ordered — and the word

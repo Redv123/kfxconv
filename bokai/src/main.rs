@@ -24,7 +24,7 @@ struct Cli {
 enum Command {
     /// Show book metadata and structure
     Info {
-        /// Input file (EPUB, AZW3, or MOBI)
+        /// Input file (EPUB, KFX, AZW3, or MOBI)
         file: String,
 
         /// Output as JSON
@@ -33,18 +33,35 @@ enum Command {
     },
 
     /// Convert between ebook formats
+    ///
+    /// Reads EPUB, KFX, `.kfx-zip`, AZW3 and MOBI; writes EPUB, KFX, AZW3 and Markdown.
+    ///
+    /// KFX to KFX copies the file unless `--grayscale` or `--writing-mode` asks for a rebuild.
+    /// KFX and AZW3 output keeps the ASIN of a Kindle store book.
+    ///
+    /// A KFX that wraps a PDF gives the PDF back when the output ends in `.pdf`.
+    #[cfg_attr(
+        feature = "pdf",
+        doc = "",
+        doc = "A PDF converts to KFX only, wrapped page for page."
+    )]
+    #[cfg_attr(
+        feature = "aozora",
+        doc = "",
+        doc = "An Aozora Bunko `.zip` converts to EPUB only."
+    )]
     Convert {
-        /// Input file (use - for stdin)
+        /// Input file (use - for stdin, with --from)
         input: String,
 
-        /// Output file (default: stdout for text formats)
+        /// Output file (use - for stdout, with --to)
         output: Option<String>,
 
         /// Input format (epub, azw3, mobi, kfx). Required when reading from stdin.
         #[arg(short = 'f', long = "from")]
         from_format: Option<String>,
 
-        /// Output format (md, txt, epub, azw3). Inferred from output extension if not specified.
+        /// Output format (epub, kfx, azw3, md, txt). Inferred from output extension if not specified.
         #[arg(short = 't', long = "to")]
         to_format: Option<String>,
 
@@ -63,9 +80,12 @@ enum Command {
         #[arg(long = "ppd")]
         ppd: Option<String>,
 
-        /// Force the book's writing mode (EPUB → KFX): `vertical-rl`, `vertical-lr`,
-        /// `horizontal-lr` or `horizontal-rl`, a `-rl` mode turning pages right-to-left.
-        #[arg(long = "writing-mode")]
+        /// Force the book's writing mode, a `-rl` mode turning pages right-to-left. Not for
+        /// KFX → EPUB or Markdown output.
+        #[arg(
+            long = "writing-mode",
+            value_parser = ["vertical-rl", "vertical-lr", "horizontal-lr", "horizontal-rl"]
+        )]
         writing_mode: Option<String>,
 
         /// Turn color pictures black-and-white in KFX output, the cover included, for a
@@ -94,7 +114,7 @@ enum Command {
 
     /// Extract hierarchical section tree (JSON)
     Sections {
-        /// Input file (EPUB, AZW3, or MOBI)
+        /// Input file (EPUB, KFX, AZW3, or MOBI)
         file: String,
     },
 
@@ -119,7 +139,7 @@ enum Command {
 
     /// Dump the IR (Intermediate Representation) for a book
     Dump {
-        /// Input file (EPUB, AZW3, or MOBI)
+        /// Input file (EPUB, KFX, AZW3, or MOBI)
         file: String,
 
         /// Output as JSON
@@ -2192,6 +2212,8 @@ fn convert(
     validate: bool,
     max_workers: usize,
 ) -> Result<(), String> {
+    const NO_OUTPUT: &str = "Output path required: a .epub, .kfx, .azw3, .txt or .md file, \
+                             or - for stdout with -t";
     let from_stdin = input == "-";
 
     // KFX → PDF (the return leg of the PDF↔KFX dual format): extract the
@@ -2237,20 +2259,20 @@ fn convert(
     {
         Format::from_path(out).ok_or_else(|| {
             format!(
-                "Unknown output format: {}. Supported: .epub, .kfx, .txt, .md",
+                "Unknown output format: {}. Supported: .epub, .kfx, .azw3, .txt, .md",
                 out
             )
         })?
     } else {
-        return Err(
-            "Output path required. Supported targets: .epub, .kfx, .txt, .md (use -t to override)"
-                .to_string(),
-        );
+        return Err(NO_OUTPUT.to_string());
     };
+    if output.is_none() {
+        return Err(NO_OUTPUT.to_string());
+    }
 
     if !output_format.can_export() {
         return Err(format!(
-            "{:?} cannot be used as output format. Supported: epub, kfx, md/txt",
+            "{:?} cannot be used as output format. Supported: epub, kfx, azw3, md/txt",
             output_format
         ));
     }
@@ -2265,6 +2287,25 @@ fn convert(
         return Err(
             "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
         );
+    }
+
+    // Routes that never read the metadata override `--writing-mode` installs.
+    if writing_mode.is_some() {
+        let input_is = |ext: &str| {
+            !from_stdin
+                && std::path::Path::new(input)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        };
+        let unread = match output_format {
+            Format::Markdown => true,
+            Format::Epub => input_is("kfx") || input_is("zip"),
+            Format::Kfx => input_is("kfx-zip") || input_is("pdf"),
+            _ => false,
+        };
+        if unread {
+            return Err("--writing-mode has no effect on this conversion".into());
+        }
     }
 
     let to_stdout = output == Some("-");
@@ -2422,7 +2463,7 @@ fn convert(
         book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
     }
 
-    // Force the writing mode via a metadata override (EPUB → KFX) — the same
+    // Force the writing mode via a metadata override — the same
     // `Book::set_metadata` hook an embedding caller uses to bake its own edited
     // metadata. A `-rl` mode also turns the page right-to-left.
     if let Some(wm) = writing_mode {

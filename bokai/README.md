@@ -79,6 +79,7 @@ Commands:
   info               Show book metadata and structure
   convert            Convert between ebook formats
   sections           Extract hierarchical section tree (JSON)
+  position           Read the source text at a reading position without converting the book: a position on its own reading axis (a KFX position id, a MOBI or KF8 text offset) or the `<element>:<offset>` pair an anchor and a TOC entry state
   dump               Dump the IR (Intermediate Representation) for a book
   validate           Validate a conversion. Works in both directions: EPUB→KFX (default) or KFX→EPUB (via `--direction kfx-to-epub`). The ground truth is always the source format of the named direction
   repair-toc         Rebuild a book's table of contents from its own structure (KFX or EPUB). Prints the chapters the proposer derives; with `output`, writes the repaired book
@@ -97,6 +98,9 @@ Options:
   -h, --help     Print help
   -V, --version  Print version
 ```
+
+`bokai <command> --help` lists the options of one command. A command or option
+whose feature was left out of the build is not listed.
 
 [^1]: Forked from upstream commit `a3df89622afa2e413a9b70f71a4822c8262ee22f`
     (master HEAD as of 2026-05-17). To diff against upstream:
