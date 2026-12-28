@@ -237,7 +237,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     ctx.record_content_id(inner_id);
 
                     // `inner_style`: the default style, no borders.
-                    let inner_style = ctx.cite_default_style();
+                    let inner_style = ctx.default_style_within(elem.style_symbol);
                     inner_fields.push((sym!(Style), IonValue::Symbol(inner_style)));
 
                     // Type: text - inner element holds the actual content
@@ -248,6 +248,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     let mut inner_builder = IonBuilder::with_fields(inner_fields, inner_id);
                     inner_builder.is_inner_wrapper_text = true;
                     inner_builder.outer_container_id = Some(outer_id);
+                    inner_builder.is_chinese = states_chinese(inner_style, ctx);
                     // `inner_builder` takes the word segmentation with the text.
                     inner_builder.word_boundaries = elem.word_boundaries.clone();
                     stack.push(inner_builder);
@@ -440,6 +441,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     let mut builder = IonBuilder::with_fields(fields, container_id);
                     builder.is_image = elem.role == Role::Image;
                     builder.render_inline = elem.render_inline;
+                    builder.is_chinese = states_chinese(style_sym, ctx);
                     builder.word_boundaries = elem.word_boundaries.clone();
                     stack.push(builder);
                 }
@@ -584,6 +586,14 @@ fn is_image_struct(value: &IonValue) -> bool {
     }))
 }
 
+/// Whether the style named `style` states Chinese, which takes no Japanese
+/// word segmentation.
+fn states_chinese(style: u64, ctx: &ExportContext) -> bool {
+    ctx.style_registry
+        .language(style)
+        .is_some_and(crate::formats::kfx::metadata::is_chinese)
+}
+
 fn valid_word_boundaries(list: &[i64], span: i64, trimmed_span: i64) -> bool {
     if list.is_empty() || !list.len().is_multiple_of(2) || list.iter().any(|&n| n < 0) {
         return false;
@@ -629,6 +639,8 @@ pub(super) struct IonBuilder {
     /// The source's `$696 word_boundary_list`, carried through from the IR; `build`
     /// re-emits it where it sums to the element's span.
     word_boundaries: Vec<i64>,
+    /// True where the element's style states Chinese.
+    is_chinese: bool,
 }
 
 impl IonBuilder {
@@ -648,6 +660,7 @@ impl IonBuilder {
             is_image: false,
             render_inline: false,
             word_boundaries: Vec::new(),
+            is_chinese: false,
         }
     }
 
@@ -667,6 +680,7 @@ impl IonBuilder {
             is_image: false,
             render_inline: false,
             word_boundaries: Vec::new(),
+            is_chinese: false,
         }
     }
 
@@ -800,7 +814,7 @@ impl IonBuilder {
             // Re-emit the source's word segmentation where it matches the span
             // (or the span excluding trailing newlines and trailing inline
             // elements); otherwise, for Japanese content, derive IPADIC word
-            // boundaries.
+            // boundaries. A Chinese element states none, as in a Chinese book.
             let span = self.accumulated_char_count as i64;
             let mut trailing_skipped: i64 = 0;
             let trailing_runs = self
@@ -834,6 +848,7 @@ impl IonBuilder {
                 #[cfg(feature = "ja-segment")]
                 {
                     if crate::text::ja_segment::is_japanese_lang(&ctx.survey.content_language)
+                        && !self.is_chinese
                         && (!self.accumulated_text.is_empty() || !self.inline_runs.is_empty())
                     {
                         let generated = if self.inline_runs.is_empty() {

@@ -126,6 +126,9 @@ pub struct StyleRegistry {
     /// the name; a later `ComputedStyle` under the same hint takes `s<N>`.
     taken_names: std::collections::HashSet<String>,
 
+    /// The language each style states, by name symbol.
+    languages: HashMap<u64, String>,
+
     /// Next style ID to assign
     next_style_id: u64,
 
@@ -149,6 +152,7 @@ impl StyleRegistry {
         Self {
             styles: HashMap::new(),
             taken_names,
+            languages: HashMap::new(),
             next_style_id: 1, // Start at 1, 0 is default
             default_style_symbol,
             default_cited: false,
@@ -221,10 +225,19 @@ impl StyleRegistry {
 
         let name_symbol = symbols.get_or_intern(&style_name);
         self.taken_names.insert(style_name.clone());
+        if let Some(KfxValue::String(language)) = style.get(KfxSymbol::Language) {
+            self.languages.insert(name_symbol, language.clone());
+        }
         self.styles
             .insert(hash, (style_id, name_symbol, style_name, style));
 
         name_symbol
+    }
+
+    /// The language the style named `name_symbol` states. `None` where it
+    /// states none, and [`Self::drain_to_ion`] stamps the book's.
+    pub fn language(&self, name_symbol: u64) -> Option<&str> {
+        self.languages.get(&name_symbol).map(String::as_str)
     }
 
     /// Look up a registered style by its name symbol.

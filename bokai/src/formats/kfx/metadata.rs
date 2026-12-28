@@ -41,6 +41,14 @@ pub fn classify_cjk_language(book_lang: &str) -> Option<CjkLang> {
     }
 }
 
+/// Whether `lang` names Chinese, in either script.
+pub fn is_chinese(lang: &str) -> bool {
+    matches!(
+        classify_cjk_language(lang),
+        Some(CjkLang::ZhHant | CjkLang::ZhHans | CjkLang::ZhGeneric)
+    )
+}
+
 /// The book-level `language` metadata value in Amazon's device form: the
 /// lowercase script-subtag form (`zh-hant`, not `zh-Hant`). Non-CJK tags pass
 /// through. [`kfx_content_language`] stamps `zh-tw` on each `$style`.

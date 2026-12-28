@@ -444,6 +444,40 @@ impl ExportContext {
         }
     }
 
+    /// The default style for loose text under a node styled `parent`, stating
+    /// the node's language where it is not the book's.
+    pub fn default_text_style(
+        &mut self,
+        parent: StyleId,
+        style_pool: &crate::style::StylePool,
+    ) -> u64 {
+        let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
+        self.state_foreign_language(&mut style, parent, style_pool);
+        // An empty style resolves to the default one.
+        self.style_registry
+            .register_with_hint(style, None, &mut self.symbols)
+    }
+
+    /// The default style for the text of a container styled `container`, stating
+    /// the container's language where it is not the book's.
+    pub fn default_style_within(&mut self, container: Option<u64>) -> u64 {
+        use crate::formats::kfx::metadata::classify_cjk_language;
+        let book = &self.survey.content_language;
+        let foreign = container
+            .and_then(|symbol| self.style_registry.language(symbol))
+            .filter(|lang| {
+                !book.is_empty() && classify_cjk_language(lang) != classify_cjk_language(book)
+            })
+            .map(str::to_string);
+        let Some(lang) = foreign else {
+            return self.cite_default_style();
+        };
+        let mut style = crate::formats::kfx::style_registry::ComputedStyle::new();
+        style.set(KfxSymbol::Language, KfxValue::String(lang));
+        self.style_registry
+            .register_with_hint(style, None, &mut self.symbols)
+    }
+
     /// Register an inline run's style, the properties it states over `parent`,
     /// and return its symbol.
     pub fn register_run_style(

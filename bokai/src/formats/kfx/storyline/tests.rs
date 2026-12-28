@@ -434,6 +434,47 @@ fn stale_japanese_word_boundaries_fall_back_to_ipadic() {
     assert_ne!(list, vec![0, 99]);
 }
 
+/// In a Japanese book, an element stated to be Chinese is not cut into Japanese
+/// words. The element's own language decides, not that of a run inside it.
+#[cfg(feature = "ja-segment")]
+#[test]
+fn chinese_text_in_a_japanese_book_takes_no_japanese_segmentation() {
+    for (body, expected) in [
+        ("<p>学生です</p>", Some(vec![0, 2, 0, 2])),
+        ("<p lang='zh-Hans'>学生 <b>学生</b></p>", None),
+        ("<div lang='zh-TW'><p>学生</p><p>学生</p></div>", None),
+        (
+            "<table lang='zh-Hans'><tr><td style='border:1px solid'>学生</td></tr></table>",
+            None,
+        ),
+        (
+            "<p>学生<span lang='zh-Hant'>学生</span>学生</p>",
+            Some(vec![0, 2, 0, 2, 0, 2]),
+        ),
+        ("<p>学生<b lang='en'>学生</b></p>", Some(vec![0, 2, 0, 2])),
+    ] {
+        let mut ctx = ExportContext::new();
+        ctx.survey.content_language = "ja".to_string();
+        let (out, ctx) = export_html_into(body, "", ctx);
+        let lists: Vec<Vec<i64>> = out
+            .iter()
+            .filter_map(|e| e.field(KfxSymbol::WordBoundaryList)?.as_list())
+            .map(|l| l.iter().filter_map(|v| v.as_int()).collect())
+            .collect();
+        assert_eq!(lists.first().cloned(), expected, "{body}");
+        // The text of a wrapped element states its container's language.
+        if expected.is_none() {
+            for text in of_kind(&out, KfxSymbol::Text) {
+                let style = text
+                    .field(KfxSymbol::Style)
+                    .and_then(|s| s.as_symbol())
+                    .unwrap();
+                assert!(ctx.style_registry.language(style).is_some(), "{body}");
+            }
+        }
+    }
+}
+
 #[cfg(feature = "ja-segment")]
 #[test]
 fn japanese_word_boundaries_kept_when_ending_with_inline_element() {
