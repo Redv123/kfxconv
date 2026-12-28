@@ -711,45 +711,18 @@ impl Book {
     /// Open an ebook file with an explicit format.
     pub fn open_format(path: impl AsRef<Path>, format: Format) -> io::Result<Self> {
         let path = path.as_ref();
-        let backend: Box<dyn Importer> = match format {
-            Format::Epub => Box::new(EpubImporter::open(path)?),
-            Format::Azw3 => Box::new(Azw3Importer::open(path)?),
-            // `Format::Mobi` covers pure MOBI6, pure KF8, and the two
-            // combined. `Azw3Importer` carries the KF8 shapes' CSS, spine and
-            // per-chapter `xml:lang`; `MobiImporter` takes pure MOBI6.
-            Format::Mobi => {
-                let file = std::fs::File::open(path)?;
-                let source: Arc<dyn crate::io::ByteSource> =
-                    Arc::new(crate::io::FileSource::new(file)?);
-                if crate::formats::mobi::sniff_format(&*source)?.is_kf8() {
-                    Box::new(Azw3Importer::from_source(source)?)
-                } else {
-                    Box::new(MobiImporter::from_source(source)?)
-                }
-            }
-            Format::Kfx => {
-                // `kfx::merge` folds a `.kfx-zip` bundle into one in-memory
-                // container, unifying the per-container symbol tables a
-                // cross-container reference resolves through.
-                if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx-zip"))
-                {
-                    let bytes = crate::formats::kfx::merge::merge_kfx_zip(path)?;
-                    let source = Arc::new(MemorySource::new(bytes));
-                    Box::new(KfxImporter::from_source(source)?)
-                } else {
-                    Box::new(KfxImporter::open(path)?)
-                }
-            }
-            Format::Markdown => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "Markdown format is export-only",
-                ));
-            }
-        };
-        Ok(Self::from_importer(backend))
+        // `kfx::merge` folds a `.kfx-zip` bundle into one in-memory
+        // container, unifying the per-container symbol tables a
+        // cross-container reference resolves through.
+        if format == Format::Kfx
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx-zip"))
+        {
+            return Self::from_vec(crate::formats::kfx::merge::merge_kfx_zip(path)?, format);
+        }
+        let source = crate::io::FileSource::new(std::fs::File::open(path)?)?;
+        Self::from_source(Arc::new(source), format)
     }
 
     /// Create a Book from borrowed in-memory bytes with an explicit format,
@@ -763,13 +736,17 @@ impl Book {
     /// taking the buffer as the handle's byte source. The entry point for
     /// stdin and other non-file sources.
     pub fn from_vec(data: Vec<u8>, format: Format) -> io::Result<Self> {
-        let source: Arc<dyn crate::io::ByteSource> = Arc::new(MemorySource::new(data));
+        Self::from_source(Arc::new(MemorySource::new(data)), format)
+    }
+
+    /// Create a Book over any byte source with an explicit format.
+    pub fn from_source(source: Arc<dyn crate::io::ByteSource>, format: Format) -> io::Result<Self> {
         let backend: Box<dyn Importer> = match format {
             Format::Epub => Box::new(EpubImporter::from_source(source)?),
             Format::Azw3 => Box::new(Azw3Importer::from_source(source)?),
-            // `Format::Mobi` covers pure MOBI6, pure KF8 and the two combined:
-            // `sniff_format` reads the PDB header and record 0 to tell them
-            // apart, as the matching arm in `open_format` does.
+            // `Format::Mobi` covers pure MOBI6, pure KF8, and the two
+            // combined. `Azw3Importer` carries the KF8 shapes' CSS, spine and
+            // per-chapter `xml:lang`; `MobiImporter` takes pure MOBI6.
             Format::Mobi => {
                 if crate::formats::mobi::sniff_format(&*source)?.is_kf8() {
                     Box::new(Azw3Importer::from_source(source)?)

@@ -2,6 +2,7 @@
 //!
 //! A high-performance, format-agnostic ebook processing engine.
 
+pub mod convert;
 pub mod export;
 pub mod font;
 pub mod formats;

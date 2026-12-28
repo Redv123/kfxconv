@@ -118,6 +118,32 @@ fn the_page_reader_recovers_what_the_fixture_declares() {
         ],
         "outline nesting and page targets"
     );
+
+    // `bokai convert` knows the container by its content, whatever its name: it
+    // gives the PDF back and no book without it.
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["in.kfx", "in.bin"] {
+        let input = dir.path().join(name);
+        std::fs::write(&input, &kfx).unwrap();
+        for (output, converts) in [
+            ("out.pdf", true),
+            ("out.epub", false),
+            ("out.azw3", false),
+            ("out.md", false),
+        ] {
+            let output = dir.path().join(output);
+            let status = std::process::Command::new(env!("CARGO_BIN_EXE_bokai"))
+                .args(["convert", "--quiet", "-f", "kfx"])
+                .args([&input, &output])
+                .status()
+                .unwrap();
+            assert_eq!(status.success(), converts, "{name} -> {output:?}");
+            assert_eq!(output.exists(), converts, "{name} -> {output:?}");
+        }
+        let pdf = std::fs::read(dir.path().join("out.pdf")).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"), "{name}");
+        std::fs::remove_file(dir.path().join("out.pdf")).unwrap();
+    }
 }
 
 /// The layer-only entry takes a different path into the same walk — it is what

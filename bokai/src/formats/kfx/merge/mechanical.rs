@@ -11,13 +11,8 @@ use super::structure::{finalize, rebuild_fragments_and_container_map, rebuild_sy
 use super::symtab::LocalSymbolTable;
 use crate::trace::Trace;
 
-pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
-    merge_kfx_zip_reader(std::fs::File::open(path)?, keep_ebook)
-}
-
-/// Same as [`merge_kfx_zip`] but reads the `.kfx-zip` from any `Read + Seek`
-/// source instead of a path — merges in-memory bytes (`Cursor<&[u8]>`) with no
-/// filesystem, and is thread-free.
+/// Merge a `.kfx-zip` read from any `Read + Seek` source, in-memory bytes
+/// (`Cursor<&[u8]>`) included; thread-free.
 pub fn merge_kfx_zip_reader<R: Read + Seek>(reader: R, keep_ebook: bool) -> io::Result<Vec<u8>> {
     let trace = Trace::new("merge-mechanical", "BOKO_MERGE_TRACE");
     let mut archive = zip::ZipArchive::new(reader)

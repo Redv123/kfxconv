@@ -1,10 +1,13 @@
 //! bokai - Fast ebook converter
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
+use bokai::convert::{Edits, Output, Route};
+use bokai::io::{ByteSource, FileSource, MemorySource};
 use bokai::model::{Coordinate, Point};
 use bokai::{
     Book, Chapter, ChapterId, Format, NodeId, Role, ToCss, TocEntry, extract_section_tree,
@@ -61,7 +64,7 @@ enum Command {
         #[arg(short = 'f', long = "from")]
         from_format: Option<String>,
 
-        /// Output format (epub, kfx, azw3, md, txt). Inferred from output extension if not specified.
+        /// Output format (epub, kfx, azw3, md, txt, pdf). Inferred from output extension if not specified.
         #[arg(short = 't', long = "to")]
         to_format: Option<String>,
 
@@ -2141,7 +2144,7 @@ fn report_epub_validation(bytes: &[u8], validate: bool, quiet: bool) {
 fn write_export(
     mut book: Book,
     output_format: Format,
-    output: Option<&str>,
+    output_path: &str,
     to_stdout: bool,
     validate_epub: bool,
     quiet: bool,
@@ -2159,7 +2162,6 @@ fn write_export(
         return Ok(());
     }
 
-    let output_path = output.ok_or("Output path required")?;
     // Written beside the target and renamed over it, so a failed conversion leaves the
     // book already there alone. A link is followed; a device is written to as it is.
     let target = std::fs::canonicalize(output_path).unwrap_or_else(|_| output_path.into());
@@ -2216,6 +2218,53 @@ fn report_edit_regressions(before: &[u8], after: &[u8], what: &str) {
     }
 }
 
+/// Write a finished file to `output`, `-` for stdout.
+fn write_bytes(output: &str, bytes: &[u8]) -> Result<(), String> {
+    if output == "-" {
+        use std::io::Write;
+        std::io::stdout()
+            .write_all(bytes)
+            .map_err(|e| format!("Write failed: {e}"))
+    } else {
+        std::fs::write(output, bytes).map_err(|e| format!("Failed to write output: {e}"))
+    }
+}
+
+/// The whole of `source`.
+fn read_all(source: &dyn ByteSource) -> Result<Vec<u8>, String> {
+    source
+        .read_at(0, source.len() as usize)
+        .map_err(|e| format!("Failed to read input: {e}"))
+}
+
+/// The output `-t` names, else the one `output`'s extension does.
+fn parse_output(output: &str, to_format: Option<&str>) -> Result<Output, String> {
+    let is_pdf = |name: &str| name.eq_ignore_ascii_case("pdf");
+    if let Some(name) = to_format {
+        return if is_pdf(name) {
+            Ok(Output::Pdf)
+        } else {
+            parse_format(name).map(Output::Book)
+        };
+    }
+    if output == "-" {
+        return Err(NO_OUTPUT.to_string());
+    }
+    if std::path::Path::new(output)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(is_pdf)
+    {
+        return Ok(Output::Pdf);
+    }
+    Format::from_path(output).map(Output::Book).ok_or_else(|| {
+        format!("Unknown output format: {output}. Supported: .epub, .kfx, .azw3, .txt, .md, .pdf")
+    })
+}
+
+const NO_OUTPUT: &str = "Output path required: a .epub, .kfx, .azw3, .txt, .md or .pdf file, \
+                         or - for stdout with -t";
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
 fn convert(
@@ -2231,281 +2280,125 @@ fn convert(
     validate: bool,
     max_workers: usize,
 ) -> Result<(), String> {
-    const NO_OUTPUT: &str = "Output path required: a .epub, .kfx, .azw3, .txt or .md file, \
-                             or - for stdout with -t";
     let from_stdin = input == "-";
-
-    // KFX → PDF (the return leg of the PDF↔KFX dual format): extract the
-    // verbatim embedded PDF from a PDF-backed/container KFX. Dispatched here by
-    // extension, before format parsing (PDF isn't in the `Format` enum).
-    if !from_stdin
-        && std::path::Path::new(input)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx"))
-        && let Some(out) = output
-        && out != "-"
-        && std::path::Path::new(out)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-    {
-        return convert_kfx_to_pdf(input, out, quiet);
-    }
-
-    let input_format = if let Some(fmt) = from_format {
-        Some(parse_format(fmt)?)
-    } else if from_stdin {
+    let stated = from_format.map(parse_format).transpose()?;
+    if from_stdin && stated.is_none() {
         return Err(
             "Input format required when reading from stdin. Use -f (epub|azw3|mobi|kfx)"
                 .to_string(),
         );
-    } else {
-        Format::from_path(input)
-    };
-
-    if let Some(fmt) = input_format
-        && !fmt.can_import()
-    {
-        return Err(format!("{:?} cannot be used as input format", fmt));
     }
+    let output = output.ok_or(NO_OUTPUT)?;
+    let target = parse_output(output, to_format)?;
+    let to_stdout = output == "-";
+    let quiet_progress = quiet || to_stdout;
 
-    // Determine output format. A non-stdout target needs a real output path; a
-    // recognized extension (.epub/.kfx/.txt/.md) selects the exporter. Use `-t`
-    // to force the format (e.g. when writing Markdown to stdout via `-`).
-    let output_format = if let Some(fmt) = to_format {
-        parse_format(fmt)?
-    } else if let Some(out) = output
-        && out != "-"
-    {
-        Format::from_path(out).ok_or_else(|| {
-            format!(
-                "Unknown output format: {}. Supported: .epub, .kfx, .azw3, .txt, .md",
-                out
-            )
-        })?
-    } else {
-        return Err(NO_OUTPUT.to_string());
-    };
-    if output.is_none() {
-        return Err(NO_OUTPUT.to_string());
-    }
-
-    if !output_format.can_export() {
-        return Err(format!(
-            "{:?} cannot be used as output format. Supported: epub, kfx, azw3, md/txt",
-            output_format
-        ));
-    }
-
-    // A `.kfx-zip` merge and a wrapped PDF carry their pictures over as they are.
-    if grayscale
-        && (output_format != Format::Kfx
-            || std::path::Path::new(input).extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("kfx-zip") || ext.eq_ignore_ascii_case("pdf")
-            }))
-    {
-        return Err(
-            "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
-        );
-    }
-
-    // Routes that never read the metadata override `--writing-mode` installs.
-    if writing_mode.is_some() {
-        let input_is = |ext: &str| {
-            !from_stdin
-                && std::path::Path::new(input)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-        };
-        let unread = match output_format {
-            Format::Markdown => true,
-            Format::Epub => input_is("kfx") || input_is("zip"),
-            Format::Kfx => input_is("kfx-zip") || input_is("pdf"),
-            _ => false,
-        };
-        if unread {
-            return Err("--writing-mode has no effect on this conversion".into());
-        }
-    }
-
-    let to_stdout = output == Some("-");
-
-    if !quiet && !to_stdout {
-        let input_name = if from_stdin { "stdin" } else { input };
-        eprintln!(
-            "Converting {} -> {}",
-            input_name,
-            output.unwrap_or("stdout")
-        );
-    }
-
-    // KFX -> EPUB, through the IR. Refuses a PDF-backed container.
-    if !from_stdin
-        && output_format == Format::Epub
-        && std::path::Path::new(input)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx"))
-    {
-        let source = std::fs::File::open(input)
-            .and_then(bokai::io::FileSource::new)
-            .map_err(|e| format!("Failed to read input: {e}"))?;
-        if bokai::formats::kfx::pdf_container::source_is_pdf_backed(&source) {
-            return Err(
-                "this KFX is a PDF-backed container; extract it with a .pdf output \
-                 (e.g. `bokai convert in.kfx out.pdf`), not EPUB"
-                    .to_string(),
-            );
-        }
-        let mut book = Book::open_format(input, Format::Kfx)
-            .map_err(|e| format!("Failed to open input: {e}"))?;
-        book.set_max_workers(max_workers);
-        write_export(book, Format::Epub, output, to_stdout, validate, quiet)?;
-        if !quiet && !to_stdout {
-            eprintln!("Done.");
-        }
-        return Ok(());
-    }
-
-    // Aozora Bunko `.zip` → `.epub`. A zip holding a `.txt` with `底本：` or
-    // `［＃` markers takes the `aozora` pipeline: parse → cover → build_epub.
-    #[cfg(feature = "aozora")]
-    if !from_stdin
-        && output_format == Format::Epub
-        && std::path::Path::new(input)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-        && let Some(()) = aozora_dispatch(input, output, to_stdout, quiet, validate)?
-    {
-        return Ok(());
-    }
-
-    // Fast path: .kfx-zip -> .kfx merges fragments without the IR pipeline,
-    // skipping storyline/section resolution. See `kfx::merge`.
-    if !from_stdin
-        && output_format == Format::Kfx
-        && std::path::Path::new(input)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("kfx-zip"))
-    {
-        let mode = match merge_mode {
-            "fast" => bokai::formats::kfx::merge::MergeMode::Fast,
-            "mechanical" | "" => bokai::formats::kfx::merge::MergeMode::Mechanical,
-            other => {
-                return Err(format!(
-                    "--mode must be 'mechanical' or 'fast', got '{other}'"
-                ));
-            }
-        };
-        let bytes = bokai::formats::kfx::merge::merge_kfx_zip_with_mode(
-            std::path::Path::new(input),
-            mode,
-            true,
-        )
-        .map_err(|e| format!("Conversion failed: {e}"))?;
-        if to_stdout {
-            use std::io::Write;
-            std::io::stdout()
-                .write_all(&bytes)
-                .map_err(|e| format!("Write failed: {e}"))?;
-        } else {
-            std::fs::write(output.unwrap(), &bytes)
-                .map_err(|e| format!("Failed to write output: {e}"))?;
-        }
-        if !quiet && !to_stdout {
-            eprintln!("Done.");
-        }
-        return Ok(());
-    }
-
-    // PDF → KFX: wrap the PDF verbatim into a fixed-layout PDOC KFX.
-    #[cfg(feature = "pdf")]
-    if !from_stdin
-        && output_format == Format::Kfx
-        && std::path::Path::new(input)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-    {
-        return convert_pdf_to_kfx(input, output, to_stdout, quiet, ppd);
-    }
-
-    let stdin_data = if from_stdin {
+    let source: Arc<dyn ByteSource> = if from_stdin {
         use std::io::Read;
         let mut data = Vec::new();
         std::io::stdin()
             .read_to_end(&mut data)
             .map_err(|e| format!("Failed to read stdin: {e}"))?;
-        Some(data)
+        Arc::new(MemorySource::new(data))
     } else {
-        None
+        let source = std::fs::File::open(input)
+            .and_then(FileSource::new)
+            .map_err(|e| format!("Failed to open input: {e}"))?;
+        Arc::new(source)
     };
-
-    // KFX -> KFX with nothing to change is the source itself: the IR holds less
-    // than a store book's layout.
-    if output_format == Format::Kfx
-        && input_format.or_else(|| Format::from_path(input)) == Some(Format::Kfx)
-        && !grayscale
-        && writing_mode.is_none()
-    {
-        let bytes = match stdin_data {
-            Some(data) => data,
-            None => std::fs::read(input).map_err(|e| format!("Failed to read input: {e}"))?,
-        };
-        Book::from_bytes(&bytes, Format::Kfx).map_err(|e| format!("Failed to open input: {e}"))?;
-        if to_stdout {
-            use std::io::Write;
-            std::io::stdout()
-                .write_all(&bytes)
-                .map_err(|e| format!("Write failed: {e}"))?;
-        } else {
-            std::fs::write(output.unwrap(), &bytes)
-                .map_err(|e| format!("Failed to write output: {e}"))?;
-        }
-        if !quiet && !to_stdout {
-            eprintln!("Done.");
-        }
-        return Ok(());
-    }
-
-    let mut book = if let Some(data) = stdin_data {
-        Book::from_vec(data, input_format.unwrap())
-            .map_err(|e| format!("Failed to parse input: {e}"))?
-    } else {
-        let fmt = input_format.or_else(|| Format::from_path(input));
-        if let Some(fmt) = fmt {
-            Book::open_format(input, fmt).map_err(|e| format!("Failed to open input: {e}"))?
-        } else {
-            Book::open(input).map_err(|e| format!("Failed to open input: {e}"))?
-        }
+    let path = (!from_stdin).then(|| std::path::Path::new(input));
+    let (source, kind) = bokai::convert::open(source, stated, path, target)?;
+    let edits = Edits {
+        grayscale,
+        writing_mode: writing_mode.is_some(),
     };
-    book.set_max_workers(max_workers);
-    book.set_keep_store_identity(true);
-    if grayscale {
-        book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
+    let route = bokai::convert::plan(kind, target, edits)?;
+
+    if !quiet_progress {
+        let input_name = if from_stdin { "stdin" } else { input };
+        eprintln!("Converting {input_name} -> {output}");
     }
 
-    // Force the writing mode via a metadata override — the same
-    // `Book::set_metadata` hook an embedding caller uses to bake its own edited
-    // metadata. A `-rl` mode also turns the page right-to-left.
-    if let Some(wm) = writing_mode {
-        let mut meta = book.metadata().clone();
-        meta.primary_writing_mode = Some(wm.to_string());
-        meta.page_progression_direction =
-            Some(if wm.ends_with("-rl") { "rtl" } else { "ltr" }.to_string());
-        book.set_metadata_override(meta);
-    }
+    match route {
+        Route::Export(format) => {
+            let from = kind.format().ok_or("not a format bokai can read")?;
+            let mut book = Book::from_source(source, from)
+                .map_err(|e| format!("Failed to open input: {e}"))?;
+            book.set_max_workers(max_workers);
+            book.set_keep_store_identity(true);
+            if grayscale {
+                book.set_image_color_mode(bokai::jxr::ColorMode::Grayscale);
+            }
 
-    if !quiet && output_format != Format::Markdown {
-        for lost in book.lost_resources() {
-            eprintln!("Warning: {lost}");
+            // Force the writing mode via a metadata override — the same
+            // `Book::set_metadata_override` hook an embedding caller uses to bake
+            // its own edited metadata. A `-rl` mode also turns the page right-to-left.
+            if let Some(wm) = writing_mode {
+                let mut meta = book.metadata().clone();
+                meta.primary_writing_mode = Some(wm.to_string());
+                meta.page_progression_direction =
+                    Some(if wm.ends_with("-rl") { "rtl" } else { "ltr" }.to_string());
+                book.set_metadata_override(meta);
+            }
+
+            if !quiet && format != Format::Markdown {
+                for lost in book.lost_resources() {
+                    eprintln!("Warning: {lost}");
+                }
+            }
+
+            let validate_epub = validate && format == Format::Epub;
+            write_export(book, format, output, to_stdout, validate_epub, quiet)?;
         }
+        Route::Copy => {
+            let bytes = read_all(&*source)?;
+            Book::from_source(source, Format::Kfx)
+                .map_err(|e| format!("Failed to open input: {e}"))?;
+            write_bytes(output, &bytes)?;
+        }
+        Route::MergeKfxZip => {
+            use bokai::formats::kfx::merge::{MergeMode, merge_kfx_zip_source};
+            let mode = match merge_mode {
+                "fast" => MergeMode::Fast,
+                "mechanical" | "" => MergeMode::Mechanical,
+                other => {
+                    return Err(format!(
+                        "--mode must be 'mechanical' or 'fast', got '{other}'"
+                    ));
+                }
+            };
+            let bytes = merge_kfx_zip_source(source, mode, true)
+                .map_err(|e| format!("Conversion failed: {e}"))?;
+            write_bytes(output, &bytes)?;
+        }
+        Route::ExtractPdf => {
+            let pdf = bokai::formats::kfx::pdf_container::kfx_extract_pdf(&read_all(&*source)?)
+                .map_err(|e| format!("PDF extraction failed: {e}"))?;
+            write_bytes(output, &pdf)?;
+            if !quiet_progress {
+                eprintln!("Extracted embedded PDF: {} bytes", pdf.len());
+            }
+        }
+        #[cfg(feature = "pdf")]
+        Route::WrapPdf => {
+            let kfx = wrap_pdf(read_all(&*source)?, input, quiet_progress, ppd)?;
+            write_bytes(output, &kfx)?;
+        }
+        #[cfg(feature = "aozora")]
+        Route::Aozora => {
+            let epub = aozora_epub(source)?;
+            write_bytes(output, &epub)?;
+            #[cfg(feature = "validate")]
+            report_epub_validation(&epub, validate, quiet);
+        }
+        // `plan` picks no route this build leaves out.
+        #[cfg(not(all(feature = "pdf", feature = "aozora")))]
+        _ => return Err("this build does not support the conversion".into()),
     }
 
-    let validate_epub = validate && output_format == Format::Epub;
-    write_export(book, output_format, output, to_stdout, validate_epub, quiet)?;
-
-    if !quiet && !to_stdout {
+    if !quiet_progress {
         eprintln!("Done.");
     }
-
     Ok(())
 }
 
@@ -2858,17 +2751,16 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
 }
 
 // =========================================================================
-// PDF → KFX dispatch (called from `convert` when input is .pdf → .kfx)
+// PDF → KFX (`Route::WrapPdf`)
 // =========================================================================
 
 #[cfg(feature = "pdf")]
-fn convert_pdf_to_kfx(
+fn wrap_pdf(
+    bytes: Vec<u8>,
     input: &str,
-    output: Option<&str>,
-    to_stdout: bool,
     quiet: bool,
     ppd: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     // The page progression direction is normalized and validated up front:
     // `--ppd RTL` lowercases, `--ppd r2l` errors.
     let ppd = match ppd.map(|s| s.trim().to_ascii_lowercase()) {
@@ -2879,7 +2771,6 @@ fn convert_pdf_to_kfx(
         }
     };
 
-    let bytes = std::fs::read(input).map_err(|e| format!("Failed to read input: {e}"))?;
     let doc = bokai::import::probe_pdf(bytes).map_err(|e| format!("PDF parse failed: {e}"))?;
 
     // Title: PDF /Info, title-cased if ALL CAPS, else the file stem. Author: PDF /Info.
@@ -2899,7 +2790,7 @@ fn convert_pdf_to_kfx(
         page_progression_direction: ppd.clone(),
     };
 
-    if !quiet && !to_stdout {
+    if !quiet {
         eprintln!(
             "PDF: {} pages → fixed-layout PDOC KFX\n  title:  {title}\n  author: {}\n  ppd:    {}",
             doc.pages.len(),
@@ -2919,13 +2810,13 @@ fn convert_pdf_to_kfx(
     );
     let cover_jpeg = match &cover {
         Ok(jpeg) => {
-            if !quiet && !to_stdout {
+            if !quiet {
                 eprintln!("  cover:  page 1 rendered ({} bytes)", jpeg.len());
             }
             Some(jpeg.as_slice())
         }
         Err(e) => {
-            if !quiet && !to_stdout {
+            if !quiet {
                 eprintln!("  cover:  skipped ({e})");
             }
             None
@@ -2937,48 +2828,22 @@ fn convert_pdf_to_kfx(
     let text = bokai::formats::pdf::render::extract_pdf_text(&doc.bytes);
     let text_pages = match &text {
         Ok(pages) => {
-            if !quiet && !to_stdout {
+            if !quiet {
                 let runs: usize = pages.iter().map(|p| p.runs.len()).sum();
                 eprintln!("  text:   {runs} runs across {} pages", pages.len());
             }
             Some(pages.as_slice())
         }
         Err(e) => {
-            if !quiet && !to_stdout {
+            if !quiet {
                 eprintln!("  text:   skipped ({e})");
             }
             None
         }
     };
 
-    let kfx = bokai::export::pdf_to_kfx(&doc, &meta, cover_jpeg, text_pages)
-        .map_err(|e| format!("write KFX: {e}"))?;
-
-    if to_stdout {
-        use std::io::Write;
-        std::io::stdout()
-            .write_all(&kfx)
-            .map_err(|e| format!("Write failed: {e}"))?;
-    } else {
-        std::fs::write(output.unwrap(), &kfx)
-            .map_err(|e| format!("Failed to write output: {e}"))?;
-    }
-    if !quiet && !to_stdout {
-        eprintln!("Done ({} bytes).", kfx.len());
-    }
-    Ok(())
-}
-
-/// KFX → PDF: extract the verbatim embedded PDF from a PDF-backed container KFX.
-fn convert_kfx_to_pdf(input: &str, output: &str, quiet: bool) -> Result<(), String> {
-    let kfx = std::fs::read(input).map_err(|e| format!("Failed to read input: {e}"))?;
-    let pdf = bokai::formats::kfx::pdf_container::kfx_extract_pdf(&kfx)
-        .map_err(|e| format!("PDF extraction failed: {e}"))?;
-    std::fs::write(output, &pdf).map_err(|e| format!("Failed to write output: {e}"))?;
-    if !quiet {
-        eprintln!("Extracted embedded PDF: {} bytes", pdf.len());
-    }
-    Ok(())
+    bokai::export::pdf_to_kfx(&doc, &meta, cover_jpeg, text_pages)
+        .map_err(|e| format!("write KFX: {e}"))
 }
 
 /// Title-case a string only if it is "shouting": letters and no lowercase.
@@ -3013,24 +2878,16 @@ fn pdf_file_stem(path: &str) -> String {
 }
 
 // =========================================================================
-// Aozora dispatch (called from `convert` when input is .zip → .epub)
+// Aozora Bunko → EPUB (`Route::Aozora`)
 // =========================================================================
 
 #[cfg(feature = "aozora")]
-fn aozora_dispatch(
-    input: &str,
-    output: Option<&str>,
-    to_stdout: bool,
-    quiet: bool,
-    validate: bool,
-) -> Result<Option<()>, String> {
+fn aozora_epub(source: Arc<dyn ByteSource>) -> Result<Vec<u8>, String> {
     use std::io::Read;
 
-    let file = std::fs::File::open(input).map_err(|e| format!("Failed to open input: {e}"))?;
-    let mut archive = match zip::ZipArchive::new(file) {
-        Ok(a) => a,
-        Err(_) => return Ok(None),
-    };
+    const NOT_AOZORA: &str = "the .zip holds no Aozora Bunko text (底本 or ［＃ markers)";
+    let mut archive = zip::ZipArchive::new(bokai::io::ByteSourceCursor::new(source))
+        .map_err(|e| format!("Failed to open input: {e}"))?;
 
     let mut txt_buf: Option<Vec<u8>> = None;
     let mut images: Vec<(String, Vec<u8>)> = Vec::new();
@@ -3063,38 +2920,21 @@ fn aozora_dispatch(
         }
     }
 
-    let Some(txt) = txt_buf else {
-        return Ok(None);
-    };
+    let txt = txt_buf.ok_or(NOT_AOZORA)?;
     let text = bokai::formats::aozora::parser_txt::decode_bytes(&txt);
     // Sniff: must look like an Aozora source (底本：/［＃ markers).
     if !text.contains("底本") && !text.contains("［＃") {
-        return Ok(None);
+        return Err(NOT_AOZORA.into());
     }
     let doc = bokai::formats::aozora::parse_txt(&text);
     let cover = bokai::formats::aozora::render_cover_jpeg(&doc.title, &doc.author)
         .map_err(|e| format!("cover render: {e}"))?;
-    let epub_bytes = bokai::formats::aozora::build_epub(bokai::formats::aozora::EpubInput {
+    bokai::formats::aozora::build_epub(bokai::formats::aozora::EpubInput {
         document: &doc,
         images: &images,
         cover_jpeg: &cover,
     })
-    .map_err(|e| format!("build epub: {e}"))?;
-
-    if to_stdout {
-        use std::io::Write;
-        std::io::stdout()
-            .write_all(&epub_bytes)
-            .map_err(|e| format!("Write failed: {e}"))?;
-    } else {
-        std::fs::write(output.unwrap(), &epub_bytes)
-            .map_err(|e| format!("Failed to write output: {e}"))?;
-    }
-    report_epub_validation(&epub_bytes, validate, quiet);
-    if !quiet && !to_stdout {
-        eprintln!("Done.");
-    }
-    Ok(Some(()))
+    .map_err(|e| format!("build epub: {e}"))
 }
 
 /// `bokai kfx …` — read and compare KFX containers at the entity level.

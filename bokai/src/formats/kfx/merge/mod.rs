@@ -12,6 +12,9 @@ mod symtab;
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
+
+use crate::io::{ByteSource, ByteSourceCursor, FileSource};
 
 /// Which merge implementation to use.
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,8 +48,20 @@ pub fn merge_kfx_zip_with_mode(
     mode: MergeMode,
     keep_ebook: bool,
 ) -> io::Result<Vec<u8>> {
+    let source = Arc::new(FileSource::new(std::fs::File::open(path)?)?);
+    merge_kfx_zip_source(source, mode, keep_ebook)
+}
+
+/// [`merge_kfx_zip_with_mode`] over a bundle read from any byte source.
+pub fn merge_kfx_zip_source(
+    source: Arc<dyn ByteSource>,
+    mode: MergeMode,
+    keep_ebook: bool,
+) -> io::Result<Vec<u8>> {
     match mode {
-        MergeMode::Mechanical => mechanical::merge_kfx_zip(path, keep_ebook),
-        MergeMode::Fast => fast::merge_kfx_zip(path, keep_ebook),
+        MergeMode::Mechanical => {
+            mechanical::merge_kfx_zip_reader(ByteSourceCursor::new(source), keep_ebook)
+        }
+        MergeMode::Fast => fast::merge_kfx_zip(source, keep_ebook),
     }
 }

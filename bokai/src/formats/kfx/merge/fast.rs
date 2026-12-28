@@ -2,10 +2,12 @@
 
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 use super::node::{ION_BVM, IonNode, parse_single_value, serialize_single_value};
 use super::symtab::{LocalSymbolTable, SYSTEM_SIZE, SymbolTableImport};
 use crate::formats::kfx::container::{GeneratorTrailer, clamp_usize, slice_at};
+use crate::io::{ByteSource, ByteSourceCursor};
 use crate::trace::Trace;
 
 const CONT_SIGNATURE: &[u8] = b"CONT";
@@ -38,12 +40,11 @@ struct RawEntityRow {
     body_length: usize,
 }
 
-pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
+pub fn merge_kfx_zip(source: Arc<dyn ByteSource>, keep_ebook: bool) -> io::Result<Vec<u8>> {
     let trace = Trace::new("merge-fast", "BOKO_MERGE_TRACE");
 
     // ---- 1. Read zip + sort entries.
-    let file = std::fs::File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file)
+    let mut archive = zip::ZipArchive::new(ByteSourceCursor::new(source.clone()))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
     let mut kfx_names: Vec<String> = Vec::new();
@@ -74,7 +75,7 @@ pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
     // ---- 2. Per-container parse: header + entity table only.
     // Every entity table lands before the hasher thread starts, and
     // container_info names only SYSTEM + YJ symbols, which a fresh symtab reads.
-    let raws = decompress_containers_parallel(path, &kfx_names)?;
+    let raws = decompress_containers_parallel(&source, &kfx_names)?;
     let raws_refs: Vec<&RawContainer> = raws.iter().collect();
     trace.mark("unzip + shallow parse");
 
@@ -101,20 +102,23 @@ pub fn merge_kfx_zip(path: &Path, keep_ebook: bool) -> io::Result<Vec<u8>> {
 }
 
 fn decompress_containers_parallel(
-    path: &Path,
+    source: &Arc<dyn ByteSource>,
     kfx_names: &[String],
 ) -> io::Result<Vec<RawContainer>> {
     // One OS thread per source `.kfx`, each opening its own `ZipArchive` and
     // decompressing one entry. Wall time is bound by the largest source.
     if kfx_names.len() <= 1 {
-        return kfx_names.iter().map(|n| decompress_one(path, n)).collect();
+        return kfx_names
+            .iter()
+            .map(|n| decompress_one(source, n))
+            .collect();
     }
     let mut results: Vec<Option<io::Result<RawContainer>>> =
         (0..kfx_names.len()).map(|_| None).collect();
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(kfx_names.len());
         for name in kfx_names {
-            handles.push(scope.spawn(move || decompress_one(path, name)));
+            handles.push(scope.spawn(move || decompress_one(source, name)));
         }
         for (i, h) in handles.into_iter().enumerate() {
             results[i] = Some(
@@ -301,9 +305,8 @@ fn finalize_sha1_backfill(mut out: Vec<u8>, digest: [u8; 20]) -> Vec<u8> {
 
 // =========================================================================
 
-fn decompress_one(path: &Path, name: &str) -> io::Result<RawContainer> {
-    let file = std::fs::File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file)
+fn decompress_one(source: &Arc<dyn ByteSource>, name: &str) -> io::Result<RawContainer> {
+    let mut archive = zip::ZipArchive::new(ByteSourceCursor::new(source.clone()))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     let mut entry = archive
         .by_name(name)
