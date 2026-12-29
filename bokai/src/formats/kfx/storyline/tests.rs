@@ -2418,6 +2418,11 @@ fn an_image_on_a_line_of_text_is_sized_in_em() {
         image_box("<p>text<img src='h.png'/></p>", S::HorizontalTb),
         em(32.0, 24.0)
     );
+    // Ideographic spaces indent the image, so they are text on its line.
+    assert_eq!(
+        image_box("<p>\u{3000}\u{3000}<img src='l.png'/></p>", S::HorizontalTb),
+        em(25.0, 18.75)
+    );
     // Two images share a line; a break gives each its own.
     assert!(
         image_box(

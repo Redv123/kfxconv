@@ -10,7 +10,7 @@
 
 use super::export::is_inline_like_role;
 use super::*;
-use crate::formats::kfx::collapse::{InlineBox, font_size_abs_em};
+use crate::formats::kfx::collapse::{InlineBox, css_collapsible_blank, font_size_abs_em};
 use crate::formats::kfx::style_schema::KfxValue;
 use crate::style::{Display, Float, WritingMode};
 
@@ -325,5 +325,5 @@ fn walk_line(chapter: &Chapter, id: NodeId, image: NodeId, line: &mut Line) {
 }
 
 fn renders(text: &str) -> bool {
-    !text.chars().all(char::is_whitespace)
+    !css_collapsible_blank(text)
 }

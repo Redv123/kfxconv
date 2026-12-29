@@ -86,7 +86,7 @@ const SPACER_PX_SCALE: f32 = 19.2 / 32.0;
 
 /// Whether `s` is only whitespace CSS collapses away: an ideographic space
 /// or a no-break space renders, so a paragraph of them has a line.
-fn css_collapsible_blank(s: &str) -> bool {
+pub(super) fn css_collapsible_blank(s: &str) -> bool {
     s.chars()
         .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
 }
