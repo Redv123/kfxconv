@@ -23,17 +23,65 @@ use lindera::segmenter::Segmenter;
 
 const MAX_UNKNOWN_HIRAGANA_RESEGMENT_CHARS: usize = 32;
 
-fn segmenter() -> &'static Segmenter {
-    static SEG: OnceLock<Segmenter> = OnceLock::new();
+/// The environment variable naming the IPADIC folder.
+pub const IPADIC_ENV: &str = "BOKAI_IPADIC";
+
+/// The folder IPADIC loads from: the one [`IPADIC_ENV`] names, else the nearest
+/// `dictionaries/japanese/ipadic` above the executable, above the working
+/// directory, or in Sidle's data directory.
+fn ipadic_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(IPADIC_ENV) {
+        return Some(PathBuf::from(dir));
+    }
+    let above = |start: PathBuf| {
+        start
+            .ancestors()
+            .map(|dir| dir.join("dictionaries/japanese/ipadic"))
+            .find(|dir| dir.is_dir())
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(above)
+        .or_else(|| std::env::current_dir().ok().and_then(above))
+        .or_else(|| {
+            default_sidle_dictionaries_dir()
+                .map(|dir| dir.join("japanese/ipadic"))
+                .filter(|dir| dir.is_dir())
+        })
+}
+
+/// Whether IPADIC is there to segment with. The first call that finds it
+/// missing or unreadable says so on stderr.
+pub fn is_available() -> bool {
+    segmenter().is_some()
+}
+
+fn segmenter() -> Option<&'static Segmenter> {
+    static SEG: OnceLock<Option<Segmenter>> = OnceLock::new();
     SEG.get_or_init(|| {
-        let dict =
-            load_dictionary("embedded://ipadic").expect("embedded IPADIC dictionary should load");
+        let Some(dir) = ipadic_dir() else {
+            eprintln!(
+                "bokai: no dictionaries/japanese/ipadic folder: Japanese text goes without word boundaries"
+            );
+            return None;
+        };
+        let dict = match load_dictionary(&dir.to_string_lossy()) {
+            Ok(dict) => dict,
+            Err(e) => {
+                eprintln!(
+                    "bokai: {}: {e}: Japanese text goes without word boundaries",
+                    dir.display()
+                );
+                return None;
+            }
+        };
         // Amazon's native Japanese KFX files emit `(0, 1)` for each full-width
         // space (U+3000, verified against `tests/fixtures/[太宰 治] 人間失格.kfx`),
         // while ASCII spaces are skipped via `gap`. Keep whitespace tokens from
         // lindera so `U+3000` is emitted and ASCII whitespace runs feed `pending_gap`.
-        Segmenter::new(Mode::Normal, dict, None).keep_whitespace(true)
+        Some(Segmenter::new(Mode::Normal, dict, None).keep_whitespace(true))
     })
+    .as_ref()
 }
 
 /// The environment variable naming a Kindle dictionary (`.azw`/`.mobi`),
@@ -449,12 +497,14 @@ pub fn word_boundaries_for_runs<'a>(runs: impl Iterator<Item = Option<&'a str>>)
 }
 
 /// [`word_boundaries_for_runs`] against an explicit lookup dictionary rather
-/// than the one in force.
+/// than the one in force. Empty without IPADIC.
 pub fn word_boundaries_for_runs_with<'a>(
     runs: impl Iterator<Item = Option<&'a str>>,
     dict: Option<&LookupDict>,
 ) -> Vec<i64> {
-    let seg = segmenter();
+    let Some(seg) = segmenter() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     let mut pending_gap: i64 = 0;
 

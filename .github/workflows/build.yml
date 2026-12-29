@@ -15,6 +15,7 @@ on:
             - 'Cargo.toml'
             - 'Cargo.lock'
             - 'rust-toolchain.toml'
+            - 'dictionaries/japanese/ipadic/**'
             - '.github/workflows/build.yml'
     workflow_dispatch:
         inputs:
@@ -59,7 +60,10 @@ jobs:
             - uses: actions/upload-artifact@v4
               with:
                   name: ${{ steps.name.outputs.artifact }}
+                  # bokai looks for dictionaries/japanese/ipadic above itself: the
+                  # artifact keeps both paths.
                   path: |
                       target/fast/bokai
                       target/fast/kfx-compare
+                      dictionaries/japanese/ipadic
                   retention-days: 14

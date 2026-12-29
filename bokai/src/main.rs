@@ -2897,6 +2897,9 @@ fn load_lookup_dict_arg(path: &str) -> Result<bokai::text::lookup_dict::LookupDi
 
 #[cfg(feature = "ja-segment")]
 fn kfx_resegment(input: &str, output: &str, dict: Option<&str>) -> Result<(), String> {
+    if !bokai::text::ja_segment::is_available() {
+        return Err("resegmenting needs IPADIC".to_string());
+    }
     let bytes = std::fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
     let dict = match dict {
         Some(path) => Some(std::sync::Arc::new(load_lookup_dict_arg(path)?)),
