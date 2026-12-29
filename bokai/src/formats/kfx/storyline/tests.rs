@@ -1979,8 +1979,9 @@ fn a_vertical_book_turns_default_margins_and_measures_percent_by_height() {
     let out = page("<p style='margin: 10% 0 0 2em'>a</p>");
     assert_eq!(out[0].dim(S::MarginTop), lh(3.333));
     assert_eq!(out[0].dim(S::MarginLeft), percent(5.0));
-    let out = page("<div><p><img src='l.png' style='height: 3em'/></p></div>");
-    assert_eq!(of_kind(&out, S::Image)[0].dim(S::Width), percent(10.0));
+    let out =
+        page("<div style='padding: 0 1em'><p><img src='l.png' style='height: 3em'/></p></div>");
+    assert_eq!(of_kind(&out, S::Image)[0].dim(S::Width), percent(10.526));
 }
 
 #[test]
@@ -2391,6 +2392,16 @@ fn a_block_image_is_as_wide_as_its_share_of_the_page() {
         ),
         block(89.286)
     );
+    // A box with a width of its own is what the share is of.
+    for (css, width) in [
+        ("width:20em", 20.0),
+        ("max-width:20em;padding:0 2em", 20.0),
+        ("width:50%", 25.0),
+        ("width:60em", 12.5),
+    ] {
+        let body = format!("<div style='{css}'><p><img src='l.png' style='height:3em'/></p></div>");
+        assert_eq!(image_box(&body, S::HorizontalTb), block(width), "{css}");
+    }
 }
 
 /// Vertical text sizes a block image down the page.

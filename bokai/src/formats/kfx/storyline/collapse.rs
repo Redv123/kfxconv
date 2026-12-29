@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{Chapter, NodeId, Role};
-use crate::style::{BorderStyle, ComputedStyle, Display, Float, Length, WritingMode};
+use crate::style::{BorderStyle, BoxSizing, ComputedStyle, Display, Float, Length, WritingMode};
 
 /// Margin override for one node along its block-progression axis, in absolute
 /// em (multiples of the 16px root size). `Some(0.0)` removes the margin;
@@ -128,17 +128,16 @@ pub fn compute_margin_collapse(
         done: HashSet::new(),
     };
     c.process_container(chapter.root());
-    if doc_wm == WritingMode::HorizontalTb {
-        let root = chapter.root();
-        let left_inset = c.style(root).is_some_and(has_left_inset);
-        c.place_inline(
-            root,
-            InlineBox {
-                inset: 0.0,
-                left_inset,
-            },
-        );
-    }
+    let root = chapter.root();
+    let left_inset = c.rendered_wm(root) == WritingMode::HorizontalTb
+        && c.style(root).is_some_and(has_left_inset);
+    c.place_inline(
+        root,
+        InlineBox {
+            inset: 0.0,
+            left_inset,
+        },
+    );
     c.map.retain(|_, adj| !adj.is_identity());
     c.map
 }
@@ -684,9 +683,10 @@ impl<'a> Collapser<'a> {
     }
 
     /// Record where each block below `id` sits across the page, given where
-    /// `id`'s own content box does. A table's cells count against the table's
-    /// content box; their widths come from its columns, so nothing passes
-    /// into one.
+    /// `id`'s own content box does. Vertical text has no place across the page,
+    /// and horizontal text inside it starts from the whole page. A table's
+    /// cells count against the table's content box; their widths come from its
+    /// columns, so nothing passes into one.
     fn place_inline(&mut self, id: NodeId, inner: InlineBox) {
         if inner != InlineBox::default() {
             self.place_images(id, inner);
@@ -706,6 +706,10 @@ impl<'a> Collapser<'a> {
                     Role::Text | Role::Break | Role::Inline | Role::Link | Role::Ruby | Role::Math
                 )
             {
+                continue;
+            }
+            if self.rendered_wm(child) != WritingMode::HorizontalTb {
+                self.place_inline(child, InlineBox::default());
                 continue;
             }
             if inner != InlineBox::default() {
@@ -747,7 +751,20 @@ impl<'a> Collapser<'a> {
                 inset += share;
                 left |= start && share != 0.0;
             }
-            let inset = inset.clamp(0.0, 0.9);
+            // A box that states its width leaves that much, page permitting.
+            let padding = match style.box_sizing {
+                BoxSizing::BorderBox => [style.padding_left, style.padding_right]
+                    .into_iter()
+                    .filter_map(share)
+                    .sum(),
+                BoxSizing::ContentBox => 0.0,
+            };
+            for len in [style.width, style.max_width] {
+                if let Some(content) = share(len).filter(|w| *w > 0.0) {
+                    inset = inset.max(1.0 - (content - padding));
+                }
+            }
+            let inset = inset.clamp(0.0, 0.99);
             self.place_inline(
                 child,
                 InlineBox {
