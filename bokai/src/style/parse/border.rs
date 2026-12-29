@@ -5,7 +5,7 @@ use cssparser::Parser;
 use crate::style::Declaration;
 use crate::style::properties::{BorderStyle, Color, Length};
 
-use super::box_model::expand_shorthand_4;
+use super::box_model::parse_four_sides;
 use super::keywords::parse_border_style_value;
 use super::values::{parse_color, parse_length};
 
@@ -173,18 +173,7 @@ pub(crate) fn parse_border_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declarat
 pub(crate) fn parse_border_style_shorthand_values(
     input: &mut Parser<'_, '_>,
 ) -> Option<(BorderStyle, BorderStyle, BorderStyle, BorderStyle)> {
-    let mut values = Vec::with_capacity(4);
-
-    // Parse up to 4 border-style values
-    while values.len() < 4 {
-        if let Some(style) = parse_border_style_value(input) {
-            values.push(style);
-        } else {
-            break;
-        }
-    }
-
-    expand_shorthand_4(values)
+    parse_four_sides(input, parse_border_style_value)
 }
 
 /// Parse border-color shorthand with 1-4 values.
@@ -192,16 +181,5 @@ pub(crate) fn parse_border_style_shorthand_values(
 pub(crate) fn parse_color_shorthand_values(
     input: &mut Parser<'_, '_>,
 ) -> Option<(Color, Color, Color, Color)> {
-    let mut values = Vec::with_capacity(4);
-
-    // Parse up to 4 color values
-    while values.len() < 4 {
-        if let Some(color) = parse_color(input) {
-            values.push(color);
-        } else {
-            break;
-        }
-    }
-
-    expand_shorthand_4(values)
+    parse_four_sides(input, parse_color)
 }

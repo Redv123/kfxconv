@@ -575,6 +575,23 @@ mod tests {
         assert_eq!(margin("0pt"), Length::Px(0.0));
     }
 
+    /// A four-sided shorthand with a value that does not read is void as a
+    /// whole, so that it cannot reset what a declaration before it set.
+    #[test]
+    fn a_four_sided_shorthand_reads_whole_or_not_at_all() {
+        for (name, value) in [
+            ("margin", "0 0 bogus 0"),
+            ("padding", "1em bogus"),
+            ("margin", "0 0 0 0 0"),
+            ("border-width", "1px bogus"),
+            ("border-style", "solid bogus"),
+            ("border-color", "red bogus"),
+        ] {
+            assert!(parse_decl(name, value).is_empty(), "{name}: {value}");
+        }
+        assert_eq!(parse_decl("margin", "0 auto !important").len(), 4);
+    }
+
     /// Every CSS named colour reads, not only the basic sixteen: publishers
     /// write `steelblue` and `olive` as readily as `red`.
     #[test]

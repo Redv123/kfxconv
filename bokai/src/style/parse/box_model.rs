@@ -1,6 +1,6 @@
 //! Box model shorthand parsing (margin, padding).
 
-use cssparser::Parser;
+use cssparser::{Parser, Token};
 
 use crate::style::properties::Length;
 
@@ -19,23 +19,25 @@ pub(crate) fn parse_box_shorthand_values(
 /// `thin`/`medium`/`thick` keywords as well as ordinary lengths.
 pub(crate) fn parse_box_shorthand_with<F>(
     input: &mut Parser<'_, '_>,
-    mut parse_one: F,
+    parse_one: F,
 ) -> Option<(Length, Length, Length, Length)>
 where
     F: FnMut(&mut Parser<'_, '_>) -> Option<Length>,
 {
+    parse_four_sides(input, parse_one)
+}
+
+/// Parse the 1-4 values of a four-sided shorthand, up to the end of the
+/// declaration or its `!important`. A value `parse_one` cannot read voids the
+/// whole declaration, as CSS has it: `0 0 9vh 0` is not `0 0`.
+pub(crate) fn parse_four_sides<T: Copy>(
+    input: &mut Parser<'_, '_>,
+    mut parse_one: impl FnMut(&mut Parser<'_, '_>) -> Option<T>,
+) -> Option<(T, T, T, T)> {
     let mut values = Vec::with_capacity(4);
-
-    // Parse up to 4 values
-    while values.len() < 4 {
-        if let Some(len) = parse_one(input) {
-            values.push(len);
-        } else {
-            break;
-        }
+    while !at_declaration_end(input) {
+        values.push(parse_one(input)?);
     }
-
-    // Expand according to CSS shorthand rules:
     // 1 value: all sides
     // 2 values: top/bottom, left/right
     // 3 values: top, left/right, bottom
@@ -43,8 +45,16 @@ where
     expand_shorthand_4(values)
 }
 
+/// Whether nothing but `!important` is left of the declaration.
+fn at_declaration_end(input: &mut Parser<'_, '_>) -> bool {
+    let start = input.state();
+    let end = matches!(input.next(), Err(_) | Ok(Token::Delim('!')));
+    input.reset(&start);
+    end
+}
+
 /// Expand 1-4 values to (top, right, bottom, left) following CSS shorthand rules.
-pub(crate) fn expand_shorthand_4<T: Copy>(values: Vec<T>) -> Option<(T, T, T, T)> {
+fn expand_shorthand_4<T: Copy>(values: Vec<T>) -> Option<(T, T, T, T)> {
     match values.len() {
         1 => {
             let v = values[0];
