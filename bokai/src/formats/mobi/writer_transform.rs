@@ -44,7 +44,8 @@ pub struct RewriteResult {
 ///
 /// Rewrites:
 /// - `<link href="...css">` → `kindle:flow:XXXX?mime=text/css`
-/// - `<img src="...">` → `kindle:embed:XXXX?mime=...`
+/// - `<img src="...">` and SVG `<image xlink:href="...">` →
+///   `kindle:embed:XXXX?mime=...`
 pub fn rewrite_html_references_fast(
     html: &[u8],
     html_href: &str,
@@ -69,9 +70,11 @@ pub fn rewrite_html_references_fast(
     // Finders for tag detection, with memoized next-match positions.
     let link_finder = memmem::Finder::new(b"<link ");
     let img_finder = memmem::Finder::new(b"<img ");
+    let image_finder = memmem::Finder::new(b"<image");
     let a_finder = memmem::Finder::new(b"<a ");
     let mut next_link = link_finder.find(html);
     let mut next_img = img_finder.find(html);
+    let mut next_image = image_finder.find(html);
     let mut next_a = a_finder.find(html);
 
     while pos < html.len() {
@@ -83,12 +86,18 @@ pub fn rewrite_html_references_fast(
         if next_img.is_some_and(|p| p < pos) {
             next_img = img_finder.find(&html[pos..]).map(|p| p + pos);
         }
+        if next_image.is_some_and(|p| p < pos) {
+            next_image = image_finder.find(&html[pos..]).map(|p| p + pos);
+        }
         if next_a.is_some_and(|p| p < pos) {
             next_a = a_finder.find(&html[pos..]).map(|p| p + pos);
         }
 
         // Find the earliest match
-        let next_match = [next_link, next_img, next_a].into_iter().flatten().min();
+        let next_match = [next_link, next_img, next_image, next_a]
+            .into_iter()
+            .flatten()
+            .min();
 
         if let Some(tag_start) = next_match {
             // Copy content before this tag
@@ -103,7 +112,19 @@ pub fn rewrite_html_references_fast(
                 if tag.starts_with(b"<link ") {
                     process_link_tag(tag, &base_dir, css_flow_map, &mut output);
                 } else if tag.starts_with(b"<img ") {
-                    process_img_tag(tag, &base_dir, resource_map, book_resources, &mut output);
+                    let picture = Picture {
+                        element: b"<img ",
+                        sources: &[b"src"],
+                    };
+                    let (map, files) = (resource_map, book_resources);
+                    process_picture_tag(tag, picture, &base_dir, map, files, &mut output);
+                } else if tag.starts_with(b"<image") {
+                    let picture = Picture {
+                        element: b"<image ",
+                        sources: &[b"xlink:href", b"href"],
+                    };
+                    let (map, files) = (resource_map, book_resources);
+                    process_picture_tag(tag, picture, &base_dir, map, files, &mut output);
                 } else if tag.starts_with(b"<a ") {
                     process_anchor_tag(
                         tag,
@@ -193,15 +214,27 @@ fn process_link_tag(
     let _ = tag;
 }
 
-/// Process <img> tag, rewriting src to kindle:embed
-fn process_img_tag(
+/// An element that shows a picture, and the attributes that name it.
+struct Picture {
+    element: &'static [u8],
+    sources: &'static [&'static [u8]],
+}
+
+/// Process an `<img>` or SVG `<image>` tag, rewriting its source to
+/// kindle:embed
+fn process_picture_tag(
     tag: &[u8],
+    picture: Picture,
     base_dir: &str,
     resource_map: &HashMap<String, usize>,
     book_resources: &HashMap<String, crate::model::Resource>,
     output: &mut Vec<u8>,
 ) {
-    if let Some(src_value) = extract_attribute_value(tag, b"src") {
+    let source = picture
+        .sources
+        .iter()
+        .find_map(|name| extract_attribute_value(tag, name));
+    if let Some(src_value) = source {
         let src_str = String::from_utf8_lossy(src_value);
         let resolved = resolve_href(base_dir, &src_str);
 
@@ -215,11 +248,12 @@ fn process_img_tag(
             write_base32_4(res_idx, &mut base32_buf);
 
             // Build new tag
-            output.extend_from_slice(b"<img ");
+            output.extend_from_slice(picture.element);
 
             for (name, value) in AttributeIter::new(tag) {
-                if name == b"src" {
-                    output.extend_from_slice(b"src=\"kindle:embed:");
+                if picture.sources.contains(&name) {
+                    output.extend_from_slice(name);
+                    output.extend_from_slice(b"=\"kindle:embed:");
                     output.extend_from_slice(&base32_buf);
                     output.extend_from_slice(b"?mime=");
                     output.extend_from_slice(mime.as_bytes());
@@ -336,7 +370,11 @@ impl<'a> AttributeIter<'a> {
     fn new(tag: &'a [u8]) -> Self {
         // Skip tag name
         let mut pos = 0;
-        while pos < tag.len() && tag[pos] != b' ' && tag[pos] != b'>' && tag[pos] != b'/' {
+        while pos < tag.len()
+            && !tag[pos].is_ascii_whitespace()
+            && tag[pos] != b'>'
+            && tag[pos] != b'/'
+        {
             pos += 1;
         }
         Self { data: tag, pos }
@@ -348,7 +386,7 @@ impl<'a> Iterator for AttributeIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         // Skip whitespace
-        while self.pos < self.data.len() && self.data[self.pos] == b' ' {
+        while self.pos < self.data.len() && self.data[self.pos].is_ascii_whitespace() {
             self.pos += 1;
         }
 
@@ -361,7 +399,7 @@ impl<'a> Iterator for AttributeIter<'a> {
         let name_start = self.pos;
         while self.pos < self.data.len()
             && self.data[self.pos] != b'='
-            && self.data[self.pos] != b' '
+            && !self.data[self.pos].is_ascii_whitespace()
             && self.data[self.pos] != b'>'
             && self.data[self.pos] != b'/'
         {
@@ -429,7 +467,8 @@ fn resolve_href(base_dir: &str, href: &str) -> String {
 ///
 /// Rewrites two kinds of `url()` reference to Kindle's internal schemes:
 /// - an image/font target (resolved via `resource_map`) → `kindle:embed:XXXX`;
-/// - a stylesheet target (`@import url(styleNNNN.css)`, resolved via
+/// - a stylesheet target (`@import url(styleNNNN.css)`, or a bare string,
+///   which becomes a `url()` as in KindleGen's output, resolved via
 ///   `css_flow_map` relative to `css_href`'s directory) → `kindle:flow:XXXX`.
 ///
 /// An `@font-face` keeps only the sources the book carries.
@@ -441,7 +480,7 @@ pub fn rewrite_css_references_fast(
 ) -> Vec<u8> {
     // Strip CSS at-rules Kindle's parser does not support: `@charset`, `@namespace`.
     // Leaving them in is correlated with the renderer freezing on valid books.
-    let css = strip_unsupported_css_at_rules(css);
+    let css = imports_as_urls(&strip_unsupported_css_at_rules(css));
 
     // Directory the stylesheet lives in, for resolving relative `@import`s.
     let base_dir = css_href.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
@@ -516,6 +555,42 @@ pub fn rewrite_css_references_fast(
     // Copy remaining content
     output.extend_from_slice(&css[pos..]);
     drop_missing_font_sources(&output)
+}
+
+/// Write each `@import "sheet.css"` as `@import url("sheet.css")`.
+fn imports_as_urls(css: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(css.len());
+    let mut pos = 0;
+    while let Some(at) = css[pos..].find_byte(b'@').map(|i| pos + i) {
+        let word = at + b"@import".len();
+        let is_import = css
+            .get(at..word)
+            .is_some_and(|w| w.eq_ignore_ascii_case(b"@import"));
+        let open = word
+            + css
+                .get(word..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|c| c.is_ascii_whitespace())
+                .count();
+        let close = css
+            .get(open)
+            .filter(|quote| is_import && matches!(quote, b'"' | b'\''))
+            .and_then(|&quote| css[open + 1..].find_byte(quote))
+            .map(|i| open + 1 + i + 1);
+        if let Some(close) = close {
+            out.extend_from_slice(&css[pos..at]);
+            out.extend_from_slice(b"@import url(");
+            out.extend_from_slice(&css[open..close]);
+            out.push(b')');
+            pos = close;
+        } else {
+            out.extend_from_slice(&css[pos..=at]);
+            pos = at + 1;
+        }
+    }
+    out.extend_from_slice(&css[pos..]);
+    out
 }
 
 /// Drop the `src` entries of each `@font-face` that name no embedded font: a
@@ -1017,6 +1092,42 @@ mod tests {
         assert_eq!(resolve_href("", "test.html"), "test.html");
     }
 
+    /// A picture the package holds becomes `kindle:embed`, in HTML and in the
+    /// SVG a cover page wraps it in, which stays, as in Amazon's files.
+    #[test]
+    fn a_picture_reference_becomes_kindle_embed_in_html_and_svg() {
+        let resource_map = HashMap::from([("images/a.jpg".to_string(), 1usize)]);
+        for (html, expected) in [
+            (
+                r#"<img src="../images/a.jpg" alt="x"/>"#,
+                r#"<img src="kindle:embed:0001?mime=image/jpeg" alt="x" />"#,
+            ),
+            (
+                "<svg viewBox=\"0 0 1 1\"><image width=\"1\"\n xlink:href=\"../images/a.jpg\"/></svg>",
+                r#"<svg viewBox="0 0 1 1"><image width="1" xlink:href="kindle:embed:0001?mime=image/jpeg" /></svg>"#,
+            ),
+            (
+                r#"<image href="../images/a.jpg"></image>"#,
+                r#"<image href="kindle:embed:0001?mime=image/jpeg" ></image>"#,
+            ),
+            (
+                r#"<image xlink:href="gone.jpg"/>"#,
+                r#"<image xlink:href="gone.jpg"/>"#,
+            ),
+        ] {
+            let out = rewrite_html_references_fast(
+                html.as_bytes(),
+                "text/c.xhtml",
+                &HashMap::new(),
+                &resource_map,
+                &Default::default(),
+                &HashMap::new(),
+                0,
+            );
+            assert_eq!(String::from_utf8_lossy(&out.html), expected);
+        }
+    }
+
     #[test]
     fn test_rewrite_css_import_to_flow() {
         // A stylesheet `@import` of a sibling CSS resolves to the target flow's CURRENT
@@ -1052,6 +1163,20 @@ mod tests {
         assert!(
             String::from_utf8_lossy(&out).contains("url(kindle:flow:0001?mime=text/css)"),
             "relative import resolves against the sheet's own dir"
+        );
+
+        // A bare string is a reference too, and keeps its media list.
+        let string = b"@import 'style0002.css' screen;@IMPORT\n\"style0000.css\";";
+        let out = rewrite_css_references_fast(
+            string,
+            &HashMap::new(),
+            &css_flow_map,
+            "styles/style0000.css",
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "@import url(kindle:flow:0002?mime=text/css) screen;\
+             @import url(kindle:flow:0001?mime=text/css);"
         );
 
         // An import with no matching flow is left verbatim (dangles no worse
