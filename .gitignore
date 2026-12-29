@@ -8,6 +8,8 @@ scripts/
 /target
 convert/
 font/
+# The equation font is compiled into bokai.
+!/bokai/src/math/font/
 
 artifacts/
 
