@@ -539,7 +539,8 @@ impl Kf8Builder {
 
         let mut record0 = Vec::with_capacity(full_record_len + 8192);
 
-        // PalmDOC header (16 bytes)
+        // PalmDOC header (16 bytes). The text length is that of the first flow,
+        // the CSS flows left out, as in Amazon's files.
         record0.extend_from_slice(&2u16.to_be_bytes()); // Compression: PalmDOC
         record0.extend_from_slice(&[0, 0]);
         record0.extend_from_slice(&(self.text_length as u32).to_be_bytes());
@@ -807,7 +808,9 @@ impl Kf8Builder {
             content.push(0);
         }
 
-        let header_len = 12 + content.len() as u32;
+        // Magic, this field, then `content`, which holds the record count and
+        // the padding: the title starts where the block ends.
+        let header_len = 8 + content.len() as u32;
         exth.extend_from_slice(&header_len.to_be_bytes());
         exth.extend_from_slice(&content);
 

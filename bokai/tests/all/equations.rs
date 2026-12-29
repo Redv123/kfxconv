@@ -76,6 +76,12 @@ fn an_equation_survives_kfx_and_reads_as_text_where_nothing_draws_it() {
     assert!(markdown.contains("$$\n\\frac{a}{2}\n$$"), "{markdown}");
 
     let azw3 = export(&mut book, Format::Azw3);
+    // The EXTH block ends where the title starts.
+    let u32_at = |at: usize| u32::from_be_bytes(azw3[at..at + 4].try_into().unwrap()) as usize;
+    let record0 = u32_at(78);
+    let exth = 16 + u32_at(record0 + 20);
+    assert_eq!(&azw3[record0 + exth..][..4], b"EXTH");
+    assert_eq!(exth + u32_at(record0 + exth + 4), u32_at(record0 + 84));
     let mut from_azw3 = Book::from_bytes(&azw3, Format::Azw3).expect("open azw3");
     let text = documents(&export(&mut from_azw3, Format::Epub));
     assert!(!text.contains("<math"), "{text}");
