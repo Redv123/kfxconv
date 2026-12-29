@@ -876,7 +876,8 @@ fn computed_font_px(style: &ComputedStyle) -> f32 {
     match style.font_size {
         Length::Px(v) => v,
         Length::Pt(v) => v * 96.0 / 72.0,
-        Length::Auto => ROOT_FONT_SIZE_PX,
+        // No font size parses to a viewport length.
+        Length::Auto | Length::Viewport(..) => ROOT_FONT_SIZE_PX,
         Length::Em(v) | Length::Rem(v) => v * ROOT_FONT_SIZE_PX,
         Length::Percent(v) => v / 100.0 * ROOT_FONT_SIZE_PX,
     }
@@ -886,7 +887,7 @@ fn computed_font_px(style: &ComputedStyle) -> f32 {
 /// value"): em/% scale the parent's computed size, rem scales the root.
 fn resolve_font_size(declared: Length, parent_px: f32) -> Length {
     match declared {
-        Length::Auto => Length::Auto,
+        Length::Auto | Length::Viewport(..) => Length::Auto,
         Length::Px(v) => Length::Px(v),
         Length::Pt(v) => Length::Px(v * 96.0 / 72.0),
         Length::Em(v) => Length::Px(v * parent_px),

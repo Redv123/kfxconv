@@ -842,13 +842,14 @@ fn table_rows(chapter: &Chapter, table_id: NodeId) -> Vec<NodeId> {
 /// table those lengths make, spacing, padding and borders included (100px
 /// beside 5em is 52.632% and 42.105%), as Kindle Previewer writes them.
 fn cell_column_widths(chapter: &Chapter, table_id: NodeId) -> Option<Vec<Option<f64>>> {
-    use crate::formats::kfx::collapse::font_size_abs_em;
+    use crate::formats::kfx::collapse::{font_size_abs_em, inline_length_root_em};
     // CSS px, for a length that states its own size.
     let px = |len: Length, style: &ComputedStyle| match len {
         Length::Px(v) => Some(v),
         Length::Pt(v) => Some(v * 4.0 / 3.0),
         Length::Em(v) => Some(v * 16.0 * font_size_abs_em(style)),
         Length::Rem(v) => Some(v * 16.0),
+        Length::Viewport(..) => inline_length_root_em(len, 1.0).map(|em| em * 16.0),
         Length::Auto | Length::Percent(_) => None,
     };
     let mut columns: Vec<Option<&ComputedStyle>> = Vec::new();

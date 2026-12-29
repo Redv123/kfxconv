@@ -20,7 +20,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{Chapter, NodeId, Role};
-use crate::style::{BorderStyle, BoxSizing, ComputedStyle, Display, Float, Length, WritingMode};
+use crate::style::{
+    BorderStyle, BoxSizing, ComputedStyle, Display, Float, Length, ViewportUnit, WritingMode,
+};
 
 /// Margin override for one node along its block-progression axis, in absolute
 /// em (multiples of the 16px root size). `Some(0.0)` removes the margin;
@@ -144,14 +146,17 @@ pub fn compute_margin_collapse(
 
 /// A side margin or padding in root-em, as Kindle Previewer counts it toward
 /// a percentage of the page: px as 0.45pt, 12pt to the em; `None` for a
-/// percentage or `auto`.
+/// percentage or `auto`. A share of the screen is estimated, for a page 32em
+/// wide and a third higher.
 pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
     match len {
         Length::Em(x) => Some(x * abs_font),
         Length::Rem(x) => Some(x),
         Length::Pt(x) => Some(x / 12.0),
         Length::Px(x) => Some(x * 0.45 / 12.0),
-        _ => None,
+        Length::Viewport(x, ViewportUnit::Vw | ViewportUnit::Vmin) => Some(x * 0.32),
+        Length::Viewport(x, ViewportUnit::Vh | ViewportUnit::Vmax) => Some(x * 0.32 * 4.0 / 3.0),
+        Length::Auto | Length::Percent(_) => None,
     }
 }
 
@@ -177,9 +182,12 @@ fn block_length_root_em(len: Length, abs_font: f32, doc_wm: WritingMode) -> Opti
 fn is_nonzero(len: Length) -> bool {
     match len {
         Length::Auto => false,
-        Length::Px(x) | Length::Pt(x) | Length::Em(x) | Length::Rem(x) | Length::Percent(x) => {
-            x != 0.0
-        }
+        Length::Px(x)
+        | Length::Pt(x)
+        | Length::Em(x)
+        | Length::Rem(x)
+        | Length::Percent(x)
+        | Length::Viewport(x, _) => x != 0.0,
     }
 }
 
@@ -206,7 +214,7 @@ pub(crate) const JAPANESE_NORMAL_LINE_EM: f32 = 1.75;
 /// Whether `style` has a line height other than `normal`.
 fn states_line_height(style: &ComputedStyle) -> bool {
     match style.line_height {
-        Length::Auto => false,
+        Length::Auto | Length::Viewport(..) => false,
         Length::Em(x) | Length::Rem(x) | Length::Percent(x) | Length::Px(x) | Length::Pt(x) => {
             x.is_finite() && x > 0.0
         }
@@ -225,7 +233,7 @@ pub(crate) fn own_line_height_em(style: &ComputedStyle, normal_em: f32) -> f32 {
         Length::Px(v) => v / font_px,
         Length::Pt(v) => v * 96.0 / 72.0 / font_px,
         Length::Rem(r) => r * 16.0 / font_px,
-        Length::Auto => normal_em,
+        Length::Auto | Length::Viewport(..) => normal_em,
     }
 }
 
@@ -674,6 +682,21 @@ impl<'a> Collapser<'a> {
             return;
         }
         let value = self.collapse_value(&set) + extra_em;
+        // A share of the screen that wins stays where it is stated: moved, it
+        // would be an estimate in em.
+        let carrier = set
+            .iter()
+            .copied()
+            .find(|&(id, side)| {
+                id != self.chapter.root()
+                    && self.style(id).is_some_and(|s| {
+                        matches!(Self::margin_length(s, side), Length::Viewport(..))
+                    })
+                    && self
+                        .abs_margin(id, side)
+                        .is_some_and(|v| (v - value).abs() <= 1e-4)
+            })
+            .unwrap_or(carrier);
         for &(id, side) in &set {
             if (id, side) != carrier {
                 self.zero(id, side);

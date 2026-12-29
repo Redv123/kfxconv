@@ -85,7 +85,7 @@ fn page_px(len: Length, pt_px: f64) -> Option<f64> {
         Length::Px(v) => Some(v as f64),
         Length::Pt(v) => Some(v as f64 * pt_px),
         Length::Em(v) | Length::Rem(v) => Some(v as f64 * 16.0),
-        Length::Auto | Length::Percent(_) => None,
+        Length::Auto | Length::Percent(_) | Length::Viewport(..) => None,
     }
 }
 
@@ -107,11 +107,23 @@ fn block_width(style: &ComputedStyle, w: f64, h: f64, available_px: f64) -> Imag
                 ..Default::default()
             };
         }
-        (Length::Auto, Length::Percent(_)) => return ImageSize::default(),
+        // A share of the screen too, whichever side it is stated on.
+        (Length::Viewport(..), height) => {
+            if height != Length::Auto {
+                drop.push(KfxSymbol::Height);
+            }
+            return ImageSize {
+                drop,
+                ..Default::default()
+            };
+        }
+        (Length::Auto, Length::Percent(_) | Length::Viewport(..)) => return ImageSize::default(),
         (Length::Auto, Length::Auto) => match style.max_height {
             // Part of a page whose height is unknown here caps the image: the
             // renderer keeps the aspect only while no width is stated.
-            Length::Percent(p) if p < 100.0 => return ImageSize::default(),
+            Length::Percent(p) | Length::Viewport(p, _) if p < 100.0 => {
+                return ImageSize::default();
+            }
             max => {
                 drop.push(KfxSymbol::MaxHeight);
                 px(max).map_or(w, |max| w.min(max * w / h))
@@ -144,9 +156,20 @@ fn block_height(style: &ComputedStyle, w: f64, h: f64, whole_px: f64) -> ImageSi
                 ..Default::default()
             };
         }
-        (Length::Percent(_), Length::Auto) => return ImageSize::default(),
+        (width, Length::Viewport(..)) => {
+            if width != Length::Auto {
+                drop.push(KfxSymbol::Width);
+            }
+            return ImageSize {
+                drop,
+                ..Default::default()
+            };
+        }
+        (Length::Percent(_) | Length::Viewport(..), Length::Auto) => return ImageSize::default(),
         (Length::Auto, Length::Auto) => match style.max_width {
-            Length::Percent(p) if p < 100.0 => return ImageSize::default(),
+            Length::Percent(p) | Length::Viewport(p, _) if p < 100.0 => {
+                return ImageSize::default();
+            }
             max => {
                 drop.push(KfxSymbol::MaxWidth);
                 px(max).map_or(h, |max| h.min(max * h / w))
@@ -194,7 +217,7 @@ fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool, page_em: f
         Length::Px(v) => Some(v as f64 * 0.45 / 12.0 / own),
         Length::Pt(v) => Some(v as f64 / 12.0 / own),
         Length::Percent(p) if !vertical => Some(p as f64 / 100.0 * page_em / own),
-        Length::Auto | Length::Percent(_) => None,
+        Length::Auto | Length::Percent(_) | Length::Viewport(..) => None,
     };
     let unchanged = ImageSize {
         in_line: true,

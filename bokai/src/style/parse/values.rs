@@ -4,7 +4,7 @@
 
 use cssparser::{ParseError, Parser, Token};
 
-use crate::style::properties::{BackgroundRepeat, BackgroundSize, Color, Length};
+use crate::style::properties::{BackgroundRepeat, BackgroundSize, Color, Length, ViewportUnit};
 
 /// Text decoration value (can combine underline and line-through).
 #[derive(Debug, Clone, Copy, Default)]
@@ -428,7 +428,10 @@ pub(crate) fn parse_length(input: &mut Parser<'_, '_>) -> Option<Length> {
                 "in" => Length::Pt(*value * 72.0),
                 "cm" => Length::Pt(*value * 72.0 / 2.54),
                 "mm" => Length::Pt(*value * 72.0 / 25.4),
-                _ => return None,
+                other => match ViewportUnit::from_css(other)? {
+                    _ if *value == 0.0 => Length::Px(0.0),
+                    unit => Length::Viewport(*value, unit),
+                },
             };
             Some(length)
         }

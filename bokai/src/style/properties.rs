@@ -634,6 +634,38 @@ pub enum Length {
     Em(f32),
     Rem(f32),
     Percent(f32),
+    /// A percentage of the whole screen, page margins included.
+    Viewport(f32, ViewportUnit),
+}
+
+/// The side of the screen a [`Length::Viewport`] is a percentage of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ViewportUnit {
+    Vw,
+    Vh,
+    Vmin,
+    Vmax,
+}
+
+impl ViewportUnit {
+    pub fn from_css(unit: &str) -> Option<Self> {
+        Some(match unit {
+            "vw" => Self::Vw,
+            "vh" => Self::Vh,
+            "vmin" => Self::Vmin,
+            "vmax" => Self::Vmax,
+            _ => return None,
+        })
+    }
+
+    pub fn as_css(self) -> &'static str {
+        match self {
+            Self::Vw => "vw",
+            Self::Vh => "vh",
+            Self::Vmin => "vmin",
+            Self::Vmax => "vmax",
+        }
+    }
 }
 
 impl Eq for Length {}
@@ -662,6 +694,11 @@ impl Hash for Length {
                 5u8.hash(state);
                 v.to_bits().hash(state);
             }
+            Length::Viewport(v, unit) => {
+                6u8.hash(state);
+                v.to_bits().hash(state);
+                unit.hash(state);
+            }
         }
     }
 }
@@ -681,6 +718,7 @@ impl ToCss for Length {
             Length::Rem(v) => write!(buf, "{}rem", v).unwrap(),
             Length::Percent(v) => write!(buf, "{}%", v).unwrap(),
             Length::Pt(v) => write!(buf, "{}pt", v).unwrap(),
+            Length::Viewport(v, unit) => write!(buf, "{}{}", v, unit.as_css()).unwrap(),
         }
     }
 }

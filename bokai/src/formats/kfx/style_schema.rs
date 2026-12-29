@@ -1244,11 +1244,12 @@ impl ValueTransform {
                     // Points stay as authored, as Kindle Previewer keeps them.
                     "pt" => (num, KfxSymbol::Pt),
                     // px, in, cm and mm convert through KFX_PT_PER_CSS_PX.
-                    _ => {
+                    "px" | "in" | "cm" | "mm" => {
                         let pixels = convert_to_pixels(num, &css_unit, DEFAULT_BASE_FONT_SIZE);
                         let pt = pixels * KFX_PT_PER_CSS_PX;
                         ((pt * 1e5).round() / 1e5, KfxSymbol::Pt)
                     }
+                    other => (num, VIEWPORT_UNITS.iter().find(|(_, css)| *css == other)?.0),
                 };
                 Some(KfxValue::Dimensioned {
                     value,
@@ -1258,6 +1259,14 @@ impl ValueTransform {
         }
     }
 }
+
+/// The units of a [`Length::Viewport`](ir_style::Length::Viewport).
+const VIEWPORT_UNITS: [(KfxSymbol, &str); 4] = [
+    (KfxSymbol::Vw, "vw"),
+    (KfxSymbol::Vh, "vh"),
+    (KfxSymbol::Vmin, "vmin"),
+    (KfxSymbol::Vmax, "vmax"),
+];
 
 /// Parse a number from a string.
 fn parse_number(s: &str) -> Option<f64> {
@@ -2188,7 +2197,12 @@ impl ValueTransform {
                         let em = num * DOCUMENT_LINE_HEIGHT_EM as f64;
                         ((em * 1e5).round() / 1e5, "em")
                     }
-                    _ => (num, "em"),
+                    id => match VIEWPORT_UNITS.iter().find(|(sym, _)| *sym as u32 == id) {
+                        // Kindle draws a font size in these at the default size.
+                        Some(_) if matches!(self, ValueTransform::FontSize) => return None,
+                        Some((_, css)) => (num, *css),
+                        None => (num, "em"),
+                    },
                 };
 
                 Some(format!("{}{}", num, unit_str))
@@ -2715,7 +2729,10 @@ fn parse_css_length_to_ir(s: &str) -> Option<ir_style::Length> {
         "%" => ir_style::Length::Percent(value),
         // Convert pt to px: 1pt = 96/72 px ≈ 1.333px
         "pt" => ir_style::Length::Px(value * 96.0 / 72.0),
-        _ => ir_style::Length::Px(value),
+        other => match ir_style::ViewportUnit::from_css(other) {
+            Some(unit) => ir_style::Length::Viewport(value, unit),
+            None => ir_style::Length::Px(value),
+        },
     })
 }
 

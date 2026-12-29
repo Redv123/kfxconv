@@ -33,8 +33,8 @@ pub use properties::{
     Clear, Color, DecorationStyle, Display, Float, FontStyle, FontVariant, FontWeight, Hyphens,
     Length, LineBreak, ListStylePosition, ListStyleType, OverflowWrap, TextAlign, TextAlignLast,
     TextCombineUpright, TextEmphasisOver, TextEmphasisPosition, TextEmphasisRight,
-    TextEmphasisStyle, TextOrientation, TextTransform, VerticalAlign, Visibility, WhiteSpace,
-    WordBreak, WritingMode,
+    TextEmphasisStyle, TextOrientation, TextTransform, VerticalAlign, ViewportUnit, Visibility,
+    WhiteSpace, WordBreak, WritingMode,
 };
 
 // Re-export core style types

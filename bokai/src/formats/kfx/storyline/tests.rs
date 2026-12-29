@@ -1872,6 +1872,31 @@ fn an_element_states_only_what_its_parent_does_not() {
         let out = export_html("<div lang='zh-Hans'><b>a</b></div>", &css);
         assert_eq!(out[1].sym(S::FontWeight), Some(weight), "{css}");
     }
+    // Every length takes a share of the screen but a font size, which Kindle
+    // would draw at its default.
+    let out = export_html(
+        "<div>a</div>",
+        "div { width: 80%; width: 40vmin; height: 10vh; max-width: 60vmax; padding: 5vh 0 0 6vw;
+               margin-left: 30vw; text-indent: 20vw; letter-spacing: 3vw;
+               border-left: 5vw solid; font-size: 2em; font-size: 10vw }",
+    );
+    for (sym, value, unit) in [
+        (S::Width, 40.0, S::Vmin),
+        (S::Height, 10.0, S::Vh),
+        (S::MaxWidth, 60.0, S::Vmax),
+        (S::PaddingTop, 5.0, S::Vh),
+        (S::PaddingLeft, 6.0, S::Vw),
+        (S::MarginLeft, 30.0, S::Vw),
+        (S::TextIndent, 20.0, S::Vw),
+        (S::Letterspacing, 3.0, S::Vw),
+        (S::BorderWeightLeft, 5.0, S::Vw),
+        (S::FontSize, 2.0, S::Rem),
+    ] {
+        assert!(
+            out.iter().any(|e| e.dim(sym) == Some((value, unit))),
+            "{sym:?}"
+        );
+    }
     let out = export_html("<table><tr><th>a</th></tr></table>", "");
     assert!(
         out.iter()
@@ -1928,6 +1953,15 @@ fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
         };
         assert_eq!(total(&out[..2], S::MarginTop), start, "{css}");
         assert_eq!(total(&out[3..], S::MarginBottom), end, "{css}");
+    }
+    // A share of the screen replaces a smaller margin beside it, or gives way.
+    for (margin, start) in [("20vh", (20.0, S::Vh)), ("1vw", (0.833, S::Lh))] {
+        let out = export_html(
+            &format!("<p>a</p><p style='margin-top: {margin}'>b</p>"),
+            "p { margin: 1em 0 }",
+        );
+        assert_eq!(out[0].dim(S::MarginBottom), None, "{margin}");
+        assert_eq!(out[1].dim(S::MarginTop), Some(start), "{margin}");
     }
     let css = "* { writing-mode: vertical-rl } p { margin: 0 1em } body { margin: 0 3em 0 2em }";
     let (out, _) = export_html_over("<p>a</p><p>b</p>", css, S::VerticalRl, S::VerticalRl);
@@ -2384,6 +2418,14 @@ fn a_block_image_is_as_wide_as_its_share_of_the_page() {
         image_box("<p><img src='h.png'/></p>", S::HorizontalTb),
         block(100.0)
     );
+    // A share of the screen stays one, and the picture its shape.
+    let (width, height) = (Some((50.0, S::Vw)), Some((100.0, S::Vh)));
+    assert_eq!(sized("style='width:50vw'"), (false, width, None));
+    assert_eq!(
+        sized("style='width:50vw;height:100vh'"),
+        (false, width, None)
+    );
+    assert_eq!(sized("style='height:100vh'"), (false, None, height));
     // Of what the container leaves of the page.
     assert_eq!(
         image_box(
@@ -2397,6 +2439,7 @@ fn a_block_image_is_as_wide_as_its_share_of_the_page() {
         ("width:20em", 20.0),
         ("max-width:20em;padding:0 2em", 20.0),
         ("width:50%", 25.0),
+        ("width:50vw", 25.0),
         ("width:60em", 12.5),
     ] {
         let body = format!("<div style='{css}'><p><img src='l.png' style='height:3em'/></p></div>");
@@ -2633,6 +2676,7 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
                 (sym!(FontSize), dim(0.8, sym!(Rem))),
                 (sym!(LineHeight), dim(1.25, sym!(Lh))),
                 (sym!(MarginRight), dim(2.0, sym!(Lh))),
+                (sym!(Width), dim(50.0, sym!(Vw))),
             ],
         ),
         (
@@ -2670,6 +2714,10 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
     // A container without a style, on the page, is no box.
     assert_eq!(style(0), ComputedStyle::default());
     assert_eq!(style(1).margin_right, Length::Em(3.0));
+    assert_eq!(
+        style(1).width,
+        Length::Viewport(50.0, crate::style::ViewportUnit::Vw)
+    );
     let inner = style(2);
     assert_eq!(
         (inner.text_align, inner.font_size, inner.line_height),
