@@ -3,6 +3,7 @@
 //! Uses single-pass processing and avoids allocations where possible.
 
 use bstr::ByteSlice;
+use cssparser::{ParseError, Parser, ParserInput, Token};
 use memchr::memmem;
 use std::collections::HashMap;
 
@@ -430,6 +431,8 @@ fn resolve_href(base_dir: &str, href: &str) -> String {
 /// - an image/font target (resolved via `resource_map`) → `kindle:embed:XXXX`;
 /// - a stylesheet target (`@import url(styleNNNN.css)`, resolved via
 ///   `css_flow_map` relative to `css_href`'s directory) → `kindle:flow:XXXX`.
+///
+/// An `@font-face` keeps only the sources the book carries.
 pub fn rewrite_css_references_fast(
     css: &[u8],
     resource_map: &HashMap<String, usize>,
@@ -512,7 +515,106 @@ pub fn rewrite_css_references_fast(
 
     // Copy remaining content
     output.extend_from_slice(&css[pos..]);
-    output
+    drop_missing_font_sources(&output)
+}
+
+/// Drop the `src` entries of each `@font-face` that name no embedded font: a
+/// path the package lacks, or a `local()` font of the author's system. A rule
+/// left without a source goes whole. A dangling source makes Kindle ask for the
+/// book to be downloaded again when the reader changes the font.
+fn drop_missing_font_sources(css: &[u8]) -> Vec<u8> {
+    let Ok(css) = std::str::from_utf8(css) else {
+        return css.to_vec();
+    };
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("@font-face") {
+        let Some(open) = rest[start..].find('{').map(|i| start + i + 1) else {
+            break;
+        };
+        let mut input = ParserInput::new(&rest[open..]);
+        let mut parser = Parser::new(&mut input);
+        let (body, len) = font_face_body(&mut parser);
+        out.push_str(&rest[..start]);
+        if let Some(body) = body {
+            out.push_str("@font-face {");
+            out.push_str(&body);
+            out.push('}');
+        }
+        rest = &rest[open + len..];
+    }
+    out.push_str(rest);
+    out.into_bytes()
+}
+
+/// The declarations of the `@font-face` body `parser` stands in, their missing
+/// sources left out, or `None` where no source is left; and the length of the
+/// body with its closing brace.
+fn font_face_body(parser: &mut Parser) -> (Option<String>, usize) {
+    let mut body = String::new();
+    let mut has_source = false;
+    loop {
+        // One declaration, up to the `;` or `}` that ends it.
+        let start = parser.position();
+        let mut name = None;
+        let mut entries: Vec<String> = Vec::new();
+        let mut entry = parser.position();
+        let end = loop {
+            let before = parser.position();
+            let token = parser.next_including_whitespace().cloned();
+            match token {
+                Ok(Token::Ident(ident)) if name.is_none() => name = Some(ident),
+                Ok(Token::Colon) if entries.is_empty() => entry = parser.position(),
+                Ok(Token::Comma) => {
+                    entries.push(parser.slice(entry..before).trim().to_string());
+                    entry = parser.position();
+                }
+                Ok(Token::Semicolon) => break Some((before, false)),
+                Ok(Token::CloseCurlyBracket) => break Some((before, true)),
+                // The parser steps over a block only at the next token: read
+                // it now, for `position` to stand behind it.
+                Ok(
+                    Token::Function(_)
+                    | Token::ParenthesisBlock
+                    | Token::SquareBracketBlock
+                    | Token::CurlyBracketBlock,
+                ) => {
+                    let _: Result<(), ParseError<()>> = parser.parse_nested_block(|p| {
+                        while p.next().is_ok() {}
+                        Ok(())
+                    });
+                }
+                Ok(_) => {}
+                Err(_) => break None,
+            }
+        };
+        let (stop, last) = end.unwrap_or((parser.position(), true));
+        if name.is_some_and(|n| n.eq_ignore_ascii_case("src")) {
+            entries.push(parser.slice(entry..stop).trim().to_string());
+            entries.retain(|e| names_embedded_font(e));
+            if !entries.is_empty() {
+                has_source = true;
+                body.push_str(&format!(" src: {};", entries.join(", ")));
+            }
+        } else {
+            body.push_str(parser.slice(start..stop));
+            if !last {
+                body.push(';');
+            }
+        }
+        if last {
+            return (has_source.then_some(body), parser.position().byte_index());
+        }
+    }
+}
+
+/// Whether a `src` entry is a font in the book, or in the sheet itself.
+fn names_embedded_font(entry: &str) -> bool {
+    let url = entry
+        .get(..4)
+        .filter(|f| f.eq_ignore_ascii_case("url("))
+        .map(|_| entry[4..].trim_start_matches(['"', '\'', ' ']));
+    url.is_some_and(|u| u.starts_with("kindle:embed:") || u.starts_with("data:"))
 }
 
 /// Strip `@charset "..."` and `@namespace ...` at-rules from CSS.
@@ -977,6 +1079,41 @@ mod tests {
             String::from_utf8_lossy(&out).contains("url(kindle:embed:0005)"),
             "image ref still becomes kindle:embed"
         );
+
+        // A font face keeps the sources the book carries, and goes with none.
+        resource_map.insert("fonts/a.ttf".to_string(), 6usize);
+        for (src, kept) in [
+            (
+                "src: url(../fonts/a.ttf)",
+                Some("src: url(kindle:embed:0006);"),
+            ),
+            (
+                "src: local('A, B'), url('../fonts/a.ttf') format('truetype'), url(gone.ttf); font-weight: bold",
+                Some("src: url(kindle:embed:0006) format('truetype'); font-weight: bold"),
+            ),
+            (
+                "src: url(data:font/ttf;base64,AA==)",
+                Some("src: url(data:font/ttf;base64,AA==);"),
+            ),
+            ("src: local(x), url(gone.ttf)", None),
+        ] {
+            let css = format!(
+                "a {{ top: 0 }} @font-face {{ font-family: \"字\"; {src} }} b {{ left: 0 }}"
+            );
+            let out = rewrite_css_references_fast(
+                css.as_bytes(),
+                &resource_map,
+                &HashMap::new(),
+                "styles/style0000.css",
+            );
+            let out = String::from_utf8(out).unwrap();
+            assert!(
+                out.starts_with("a { top: 0 } ") && out.ends_with(" b { left: 0 }"),
+                "{out}"
+            );
+            assert_eq!(out.contains("@font-face"), kept.is_some(), "{out}");
+            assert!(kept.is_none_or(|kept| out.contains(kept)), "{out}");
+        }
     }
 
     #[test]
