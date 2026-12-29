@@ -130,15 +130,12 @@ pub fn compute_margin_collapse(
     c.process_container(chapter.root());
     if doc_wm == WritingMode::HorizontalTb {
         let root = chapter.root();
-        let left = chapter
-            .node(root)
-            .and_then(|n| chapter.styles.get(n.style))
-            .is_some_and(has_left_inset);
+        let left_inset = c.style(root).is_some_and(has_left_inset);
         c.place_inline(
             root,
             InlineBox {
                 inset: 0.0,
-                left_inset: left,
+                left_inset,
             },
         );
     }
@@ -159,20 +156,21 @@ pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
     }
 }
 
-/// The length of a line across the page in root-em, what a percentage on the
-/// block axis is of: Kindle Previewer's page is 32em wide and 40em high.
-pub(crate) fn page_line_em(wm: WritingMode) -> f32 {
-    match wm {
+/// The length in root-em that Kindle Previewer's percentages of the page are
+/// of, on both axes: 32em in a horizontal book, 40em in a vertical one. The
+/// book decides, not the text: a horizontal page of a vertical book counts 40em.
+pub(crate) fn page_line_em(doc_wm: WritingMode) -> f32 {
+    match doc_wm {
         WritingMode::HorizontalTb => 32.0,
         WritingMode::VerticalRl | WritingMode::VerticalLr => 40.0,
     }
 }
 
-/// A block-axis margin or padding in root-em, in text written along `wm`;
-/// `None` for `auto`.
-fn block_length_root_em(len: Length, abs_font: f32, wm: WritingMode) -> Option<f32> {
+/// A block-axis margin or padding in root-em, in a book written along
+/// `doc_wm`; `None` for `auto`.
+fn block_length_root_em(len: Length, abs_font: f32, doc_wm: WritingMode) -> Option<f32> {
     match len {
-        Length::Percent(p) => Some(p / 100.0 * page_line_em(wm)),
+        Length::Percent(p) => Some(p / 100.0 * page_line_em(doc_wm)),
         other => inline_length_root_em(other, abs_font),
     }
 }
@@ -242,12 +240,12 @@ fn line_box_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
 /// The share of the page outside a table's content box, for a table in a
 /// block that leaves `inset` outside its own: a percentage width, else its
 /// side margins and padding, and then its side borders.
-fn table_content_inset(style: &ComputedStyle, inset: f32) -> f32 {
+fn table_content_inset(style: &ComputedStyle, inset: f32, page_em: f32) -> f32 {
     let abs = font_size_abs_em(style);
     let available = 1.0 - inset;
     let share = |len: Length| match len {
         Length::Percent(p) => available * p / 100.0,
-        other => inline_length_root_em(other, abs).map_or(0.0, |em| em / 32.0),
+        other => inline_length_root_em(other, abs).map_or(0.0, |em| em / page_em),
     };
     let mut width = match style.width {
         Length::Percent(p) if p > 0.0 => available * p / 100.0,
@@ -312,7 +310,7 @@ impl<'a> Collapser<'a> {
         block_length_root_em(
             Self::margin_length(style, side),
             font_size_abs_em(style),
-            self.rendered_wm(id),
+            self.doc_wm,
         )
     }
 
@@ -324,7 +322,7 @@ impl<'a> Collapser<'a> {
                 block_length_root_em(
                     Self::padding_length(s, side),
                     font_size_abs_em(s),
-                    self.rendered_wm(root),
+                    self.doc_wm,
                 )
             })
             .unwrap_or(0.0)
@@ -693,6 +691,7 @@ impl<'a> Collapser<'a> {
         if inner != InlineBox::default() {
             self.place_images(id, inner);
         }
+        let page_em = page_line_em(self.doc_wm);
         let kids: Vec<NodeId> = self.chapter.children(id).collect();
         for child in kids {
             let Some(node) = self.chapter.node(child) else {
@@ -714,7 +713,7 @@ impl<'a> Collapser<'a> {
             }
             if node.role == Role::Table {
                 let table = InlineBox {
-                    inset: table_content_inset(style, inner.inset),
+                    inset: table_content_inset(style, inner.inset, page_em),
                     left_inset: false,
                 };
                 self.place_cells(child, table);
@@ -727,6 +726,10 @@ impl<'a> Collapser<'a> {
             let is_list = matches!(node.role, Role::UnorderedList | Role::OrderedList);
             let abs = font_size_abs_em(style);
             let width = 1.0 - inner.inset;
+            let share = |len: Length| match len {
+                Length::Percent(p) => Some(width * p / 100.0),
+                other => inline_length_root_em(other, abs).map(|em| em / page_em),
+            };
             let mut inset = inner.inset;
             let mut left = inner.left_inset;
             let margin_left = if is_list {
@@ -740,10 +743,7 @@ impl<'a> Collapser<'a> {
                 (style.margin_right, false),
                 (style.padding_right, false),
             ] {
-                let share = match len {
-                    Length::Percent(p) => width * p / 100.0,
-                    other => inline_length_root_em(other, abs).map_or(0.0, |em| em / 32.0),
-                };
+                let share = share(len).unwrap_or(0.0);
                 inset += share;
                 left |= start && share != 0.0;
             }

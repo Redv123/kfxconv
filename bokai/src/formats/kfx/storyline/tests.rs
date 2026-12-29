@@ -1938,7 +1938,7 @@ fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
 /// In vertical text a default margin turns with the lines, where the author's
 /// stays on the side it names, and a percentage is of the 40em high page.
 #[test]
-fn vertical_text_turns_default_margins_and_measures_percent_by_height() {
+fn a_vertical_book_turns_default_margins_and_measures_percent_by_height() {
     use KfxSymbol as S;
     let export = |body: &str, css: &str| {
         let css = format!("body {{ writing-mode: vertical-rl }} {css}");
@@ -1969,6 +1969,18 @@ fn vertical_text_turns_default_margins_and_measures_percent_by_height() {
         let out = export(body, css);
         assert_eq!(sides.map(|side| out[0].dim(side)), expected, "{body} {css}");
     }
+
+    // A horizontal page of the same book measures by that height too.
+    let page = |body: &str| {
+        let css = "body { writing-mode: horizontal-tb } p { margin: 0 }";
+        export_html_over(body, css, S::VerticalRl, S::VerticalRl).0
+    };
+    let percent = |v| Some((v, S::Percent));
+    let out = page("<p style='margin: 10% 0 0 2em'>a</p>");
+    assert_eq!(out[0].dim(S::MarginTop), lh(3.333));
+    assert_eq!(out[0].dim(S::MarginLeft), percent(5.0));
+    let out = page("<div><p><img src='l.png' style='height: 3em'/></p></div>");
+    assert_eq!(of_kind(&out, S::Image)[0].dim(S::Width), percent(10.0));
 }
 
 #[test]

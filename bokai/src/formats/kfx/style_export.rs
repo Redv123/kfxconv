@@ -125,6 +125,11 @@ impl ExportContext {
         kfx_symbol_to_ir_writing_mode(self.survey.document_writing_mode)
     }
 
+    /// The length in root-em a percentage of the page is of in this document.
+    pub(crate) fn page_em(&self) -> f32 {
+        crate::formats::kfx::collapse::page_line_em(self.ir_document_writing_mode())
+    }
+
     /// Whether the document writing mode is `vertical-rl` or `vertical-lr`.
     pub fn is_vertical_document(&self) -> bool {
         matches!(
@@ -274,8 +279,14 @@ impl ExportContext {
         line_height_to_lh(&mut kfx_style, &ir_style, self.survey.normal_line_em);
         if ir_style.display != crate::style::Display::Inline {
             let wm = self.rendered_writing_mode(ir_style.writing_mode);
-            block_axis_box_to_lh(&mut kfx_style, &ir_style, wm, self.survey.normal_line_em);
-            inline_axis_box_to_percent(&mut kfx_style, &ir_style, wm, inline);
+            block_axis_box_to_lh(
+                &mut kfx_style,
+                &ir_style,
+                wm,
+                self.page_em(),
+                self.survey.normal_line_em,
+            );
+            inline_axis_box_to_percent(&mut kfx_style, &ir_style, wm, self.page_em(), inline);
         }
         // Text combines only in a vertical line: the line the run sits in
         // is its parent's, since a tate-chu-yoko run often declares
@@ -694,7 +705,13 @@ impl ExportContext {
         strip_for_role(&mut kfx_style, block.strip, wm);
         // The collapsed margins are in em; restate the block axis in lh.
         if let Some(ir_style) = ir_style {
-            block_axis_box_to_lh(&mut kfx_style, ir_style, wm, self.survey.normal_line_em);
+            block_axis_box_to_lh(
+                &mut kfx_style,
+                ir_style,
+                wm,
+                self.page_em(),
+                self.survey.normal_line_em,
+            );
         }
         self.state_foreign_language(&mut kfx_style, block.style, style_pool);
         for symbol in block.drop {
@@ -836,12 +853,13 @@ fn line_height_to_lh(
 /// Previewer does, so they follow the reader's line-spacing setting: the
 /// length in the element's own em over its own line height (1.5em at the
 /// default 1.2 is 1.25lh, at `line-height: 1.5` 1lh). Points count against
-/// the CSS font size (12pt is 1em at 16px), a percentage against the length of
-/// a line (`page_line_em`). The inline axis keeps its units.
+/// the CSS font size (12pt is 1em at 16px), a percentage against the page's
+/// `page_em`. The inline axis keeps its units.
 fn block_axis_box_to_lh(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
     wm: crate::style::WritingMode,
+    page_em: f32,
     normal_line_em: f32,
 ) {
     use crate::style::WritingMode;
@@ -861,7 +879,6 @@ fn block_axis_box_to_lh(
     };
     let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
     let lh_em = crate::formats::kfx::collapse::own_line_height_em(ir_style, normal_line_em) as f64;
-    let page = crate::formats::kfx::collapse::page_line_em(wm) as f64;
     for sym in syms {
         let Some(KfxValue::Dimensioned { value, unit }) = kfx_style.get(sym).cloned() else {
             continue;
@@ -871,7 +888,7 @@ fn block_axis_box_to_lh(
             KfxSymbol::Rem => value / abs,
             KfxSymbol::Pt => value / 12.0 / abs,
             KfxSymbol::Px => value / 16.0 / abs,
-            KfxSymbol::Percent => value / 100.0 * page / abs,
+            KfxSymbol::Percent => value / 100.0 * page_em as f64 / abs,
             _ => continue,
         };
         kfx_style.set(
@@ -885,7 +902,7 @@ fn block_axis_box_to_lh(
 }
 
 /// Write horizontal text's inline-axis margins, padding and indent as Kindle
-/// Previewer does: as a percentage of a 384pt (32em at 16px) page, so a
+/// Previewer does: as a percentage of a page of `page_em`, so a
 /// quotation block keeps its width when the reader enlarges the font. A
 /// length counts in points first: own em against the CSS font size, rem as
 /// 12pt, px as 0.45pt. The percentage is of the containing block, what
@@ -901,12 +918,14 @@ fn inline_axis_box_to_percent(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
     ir_style: &crate::style::ComputedStyle,
     wm: crate::style::WritingMode,
+    page_em: f32,
     inline: crate::formats::kfx::collapse::InlineBox,
 ) {
     if wm != crate::style::WritingMode::HorizontalTb {
         return;
     }
     let abs = crate::formats::kfx::collapse::font_size_abs_em(ir_style) as f64;
+    let page_em = page_em as f64;
     // The containing block's share of the page.
     let width = 1.0 - inline.inset as f64;
     // A length in root-em (12pt), or `None` for a unit it does not take.
@@ -915,11 +934,11 @@ fn inline_axis_box_to_percent(
         KfxSymbol::Rem => Some(value),
         KfxSymbol::Pt => Some(value / 12.0),
         KfxSymbol::Px => Some(value / 16.0),
-        KfxSymbol::Percent if percent_of_container => Some(value * 0.32 * width),
+        KfxSymbol::Percent if percent_of_container => Some(value / 100.0 * page_em * width),
         _ => None,
     };
     let percent = |root_em: f64| KfxValue::Dimensioned {
-        value: (root_em * 3125.0 / width + 0.5 + 1e-7).floor() / 1000.0,
+        value: (root_em * 1e5 / page_em / width + 0.5 + 1e-7).floor() / 1000.0,
         unit: KfxSymbol::Percent,
     };
     for sym in [
@@ -1242,14 +1261,14 @@ mod tests {
             },
         );
         let mut ir = Ir::default();
-        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 1.2);
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 32.0, 1.2);
         assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.25)));
         assert_eq!(k.get(KfxSymbol::MarginBottom), Some(&lh(0.83333)));
         assert_eq!(k.get(KfxSymbol::MarginLeft), Some(&em(2.0)));
 
         k.set(KfxSymbol::MarginTop, em(1.5));
         ir.line_height = Length::Em(1.5);
-        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 1.2);
+        block_axis_box_to_lh(&mut k, &ir, WritingMode::HorizontalTb, 32.0, 1.2);
         assert_eq!(k.get(KfxSymbol::MarginTop), Some(&lh(1.0)));
     }
 

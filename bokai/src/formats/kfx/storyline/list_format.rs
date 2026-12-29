@@ -101,13 +101,14 @@ pub(super) fn markerless_padding(
     chapter: &Chapter,
     id: NodeId,
     container: InlineBox,
+    page_em: f32,
 ) -> Option<KfxProperty> {
     let style = style_of(chapter, id)?;
     let horizontal = style.writing_mode == WritingMode::HorizontalTb;
     if !is_list(chapter.node(id)?.role) || style.padding_left != Length::Auto || !horizontal {
         return None;
     }
-    let inset = inline_length_root_em(Length::Px(40.0), 1.0).unwrap_or(0.0) / 32.0;
+    let inset = inline_length_root_em(Length::Px(40.0), 1.0).unwrap_or(0.0) / page_em;
     let percent = inset as f64 * 100.0 / (1.0 - container.inset as f64);
     Some((
         KfxSymbol::PaddingLeft,

@@ -1,8 +1,8 @@
 //! The size an `<img>` exports with, as Kindle Previewer writes it.
 //!
 //! An image alone on its line is a block image. Horizontal text gives it a
-//! width in percent of a 512px page, vertical text a height in percent of a
-//! 640px one, and its natural size stands in for one the book leaves out. An
+//! width in percent of the page, vertical text a height, the page counting
+//! 512px in a horizontal book and 640px in a vertical one, and its natural size stands in for one the book leaves out. An
 //! image with text or another image on its line keeps both sides in `em`.
 //!
 //! Sizes a book states on both sides of a block image reduce to the one side
@@ -13,10 +13,6 @@ use super::*;
 use crate::formats::kfx::collapse::{InlineBox, css_collapsible_blank, font_size_abs_em};
 use crate::formats::kfx::style_schema::KfxValue;
 use crate::style::{Display, Float, WritingMode};
-
-/// CSS px across and down the page Previewer lays block images on.
-const PAGE_WIDTH_PX: f64 = 512.0;
-const PAGE_HEIGHT_PX: f64 = 640.0;
 
 /// How an image exports: the properties its size takes, and those it drops
 /// from the authored style.
@@ -29,13 +25,14 @@ pub(super) struct ImageSize {
 }
 
 /// The size of `image`, whose source file measures `natural` px, in a
-/// container leaving `container` of the page.
+/// container leaving `container` of the page, which counts `page_em`.
 pub(super) fn image_size(
     chapter: &Chapter,
     image: NodeId,
     natural: (u32, u32),
     wm: WritingMode,
     container: InlineBox,
+    page_em: f32,
 ) -> Option<ImageSize> {
     let (w, h) = (natural.0 as f64, natural.1 as f64);
     if w <= 0.0 || h <= 0.0 {
@@ -46,18 +43,24 @@ pub(super) fn image_size(
         style.width = width;
         style.height = height;
     }
+    let page_em = page_em as f64;
     let in_line = shares_line(chapter, image, &style);
     let vertical = wm != WritingMode::HorizontalTb;
     if in_line {
-        return Some(inline_size(&style, w, h, vertical));
+        return Some(inline_size(&style, w, h, vertical, page_em));
     }
     if in_table_cell(chapter, image) {
         return Some(cell_size(&style, vertical));
     }
     Some(if vertical {
-        block_height(&style, w, h)
+        block_height(&style, w, h, page_em * 16.0)
     } else {
-        block_width(&style, w, h, 1.0 - container.inset as f64)
+        block_width(
+            &style,
+            w,
+            h,
+            (1.0 - container.inset as f64) * page_em * 16.0,
+        )
     })
 }
 
@@ -86,9 +89,9 @@ fn page_px(len: Length, pt_px: f64) -> Option<f64> {
     }
 }
 
-/// A block image in horizontal text: a width in percent of the `available`
-/// share of the page.
-fn block_width(style: &ComputedStyle, w: f64, h: f64, available: f64) -> ImageSize {
+/// A block image in horizontal text: a width in percent of the
+/// `available_px` its container leaves of the page.
+fn block_width(style: &ComputedStyle, w: f64, h: f64, available_px: f64) -> ImageSize {
     // KFX counts 1px as 0.45pt, and Previewer reads an authored point so.
     let px = |len| page_px(len, 1.0 / 0.45);
     let mut drop = Vec::new();
@@ -120,17 +123,14 @@ fn block_width(style: &ComputedStyle, w: f64, h: f64, available: f64) -> ImageSi
     drop.extend([KfxSymbol::Width, KfxSymbol::Height]);
     ImageSize {
         drop,
-        set: vec![(
-            KfxSymbol::Width,
-            percent(width_px / PAGE_WIDTH_PX / available * 100.0),
-        )],
+        set: vec![(KfxSymbol::Width, percent(width_px / available_px * 100.0))],
         ..Default::default()
     }
 }
 
 /// A block image in vertical text: a height in percent of the page. A width
 /// in percent stays as authored.
-fn block_height(style: &ComputedStyle, w: f64, h: f64) -> ImageSize {
+fn block_height(style: &ComputedStyle, w: f64, h: f64, whole_px: f64) -> ImageSize {
     let px = |len| page_px(len, 4.0 / 3.0);
     let mut drop = Vec::new();
     let height_px = match (style.width, style.height) {
@@ -158,10 +158,7 @@ fn block_height(style: &ComputedStyle, w: f64, h: f64) -> ImageSize {
     drop.extend([KfxSymbol::Width, KfxSymbol::Height]);
     ImageSize {
         drop,
-        set: vec![(
-            KfxSymbol::Height,
-            percent(height_px / PAGE_HEIGHT_PX * 100.0),
-        )],
+        set: vec![(KfxSymbol::Height, percent(height_px / whole_px * 100.0))],
         ..Default::default()
     }
 }
@@ -186,8 +183,9 @@ fn cell_size(style: &ComputedStyle, vertical: bool) -> ImageSize {
 /// leaves out following the other's. A `max-width` or `max-height` counts in,
 /// and so does the 32em page, since a renderer clamping one side alone would
 /// distort the picture.
-fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool) -> ImageSize {
-    const PAGE_EM: f64 = PAGE_WIDTH_PX / 16.0;
+fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool, page_em: f64) -> ImageSize {
+    /// The widest an image in a line goes: a screen is no wider in a vertical book.
+    const MAX_EM: f64 = 32.0;
     let own = font_size_abs_em(style) as f64;
     let ems = |len: Length| match len {
         Length::Em(v) => Some(v as f64),
@@ -195,7 +193,7 @@ fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool) -> ImageSi
         // An authored px is 0.45pt, and 12pt an em.
         Length::Px(v) => Some(v as f64 * 0.45 / 12.0 / own),
         Length::Pt(v) => Some(v as f64 / 12.0 / own),
-        Length::Percent(p) if !vertical => Some(p as f64 / 100.0 * PAGE_EM / own),
+        Length::Percent(p) if !vertical => Some(p as f64 / 100.0 * page_em / own),
         Length::Auto | Length::Percent(_) => None,
     };
     let unchanged = ImageSize {
@@ -216,7 +214,7 @@ fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool) -> ImageSi
         // Both sides stated: the book chose the shape.
         _ => return unchanged,
     };
-    let mut scale = (PAGE_EM / own / width).min(1.0);
+    let mut scale = (MAX_EM / own / width).min(1.0);
     if let Some(max) = ems(style.max_width) {
         scale = scale.min(max / width);
     }

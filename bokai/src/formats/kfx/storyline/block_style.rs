@@ -61,7 +61,12 @@ pub(super) fn style_block(
             Some((run, run_style))
         });
     if markerless && ctx.survey.html_source {
-        extras.extend(markerless_padding(chapter, id, adjust.inline));
+        extras.extend(markerless_padding(
+            chapter,
+            id,
+            adjust.inline,
+            ctx.page_em(),
+        ));
     }
     let sized = chapter
         .semantics
@@ -71,7 +76,7 @@ pub(super) fn style_block(
         .and_then(|natural| {
             let wm = chapter.styles.get(node.style)?.writing_mode;
             let wm = ctx.rendered_writing_mode(wm);
-            image_size(chapter, id, *natural, wm, adjust.inline)
+            image_size(chapter, id, *natural, wm, adjust.inline, ctx.page_em())
         });
     // An image shares its line, or, where its pixels are unknown, is sized in
     // `em` or `rem`.
