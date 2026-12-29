@@ -1878,14 +1878,23 @@ fn an_element_states_only_what_its_parent_does_not() {
             .any(|e| e.sym(S::FontWeight) == Some(S::UltraBold))
     );
 
-    for (baseline, css, own) in [
-        (S::HorizontalTb, "vertical-rl", S::VerticalRl),
-        (S::VerticalRl, "horizontal-tb", S::HorizontalTb),
+    // A block states its axis where its page, which may differ from the book,
+    // does not have it.
+    let [across, down] = ["horizontal-tb", "vertical-rl"];
+    for (book, page, css, own) in [
+        (S::HorizontalTb, across, down, Some(S::VerticalRl)),
+        (S::VerticalRl, down, across, Some(S::HorizontalTb)),
+        (S::VerticalRl, across, down, Some(S::VerticalRl)),
+        (S::HorizontalTb, down, across, Some(S::HorizontalTb)),
+        (S::VerticalRl, across, across, None),
     ] {
-        let css = format!("div, p {{ writing-mode: {css}; font-style: italic }}");
-        let (out, _) = export_html_over("<div><p>a</p><p>b</p></div>", &css, baseline, baseline);
-        assert_eq!(out[0].sym(S::WritingMode), Some(own));
-        assert_eq!(out[1].sym(S::WritingMode), None);
+        let css = format!(
+            "body {{ writing-mode: {page}; text-align: justify }}
+             div, p {{ writing-mode: {css}; font-style: italic }}"
+        );
+        let (out, _) = export_html_over("<div><p>a</p><p>b</p></div>", &css, book, book);
+        assert_eq!(out[0].sym(S::WritingMode), own, "{book:?} {css}");
+        assert_eq!(out[1].sym(S::WritingMode), None, "{book:?} {css}");
     }
     // Every property of this block is at its default, its axis included.
     let css = "div { writing-mode: horizontal-tb }";

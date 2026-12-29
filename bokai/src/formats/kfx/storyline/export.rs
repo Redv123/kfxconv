@@ -316,6 +316,30 @@ pub(super) fn is_inline_like_role(role: Role) -> bool {
     )
 }
 
+/// The axis `chapter` is written along: the computed writing mode of its
+/// outermost styled box.
+fn chapter_axis(chapter: &Chapter) -> Option<crate::style::WritingMode> {
+    use crate::style::StyleId;
+    let node = chapter.iter_dfs().find(|id| {
+        chapter
+            .node(*id)
+            .is_some_and(|n| n.style != StyleId::DEFAULT)
+    })?;
+    let style = chapter.styles.get(chapter.node(node)?.style)?;
+    Some(style.writing_mode)
+}
+
+/// The axis the page of `chapter` states: the chapter's own, where the book is
+/// set along another.
+pub fn page_writing_mode(
+    chapter: &Chapter,
+    ctx: &ExportContext,
+) -> Option<crate::style::WritingMode> {
+    chapter_axis(chapter).filter(|axis| {
+        *axis != ctx.ir_document_writing_mode() && *axis != ctx.ir_style_baseline_writing_mode()
+    })
+}
+
 /// Convert an IR chapter to a `TokenStream`, the first stage of export.
 pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let sch = schema();
@@ -326,6 +350,7 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
         .and_then(|root| chapter.styles.get(root.style))
         .map(|s| s.text_align)
         .unwrap_or_default();
+    ctx.page_writing_mode = page_writing_mode(chapter, ctx);
 
     let adjust = crate::formats::kfx::collapse::compute_margin_collapse(
         chapter,
@@ -343,6 +368,8 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
         ctx,
         &mut stream,
     );
+    // The page's own style is built next, against the document's axis.
+    ctx.page_writing_mode = None;
     stream
 }
 

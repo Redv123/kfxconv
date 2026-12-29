@@ -20,19 +20,6 @@ pub(super) fn page_background_style(chapter: &Chapter) -> Option<crate::style::C
     })
 }
 
-/// The axis `chapter` is written along: the computed writing mode of its
-/// outermost styled box.
-fn chapter_axis(chapter: &Chapter) -> Option<crate::style::WritingMode> {
-    use crate::style::StyleId;
-    let node = chapter.iter_dfs().find(|id| {
-        chapter
-            .node(*id)
-            .is_some_and(|n| n.style != StyleId::DEFAULT)
-    })?;
-    let style = chapter.styles.get(chapter.node(node)?.style)?;
-    Some(style.writing_mode)
-}
-
 /// Build chapter entities separately for grouped emission:
 /// (section, storyline, Option<content>).
 pub(super) fn build_chapter_entities_grouped(
@@ -179,9 +166,7 @@ pub(super) fn build_chapter_entities_grouped(
         // emits the root's children and never the root. Only a background
         // reaches the page template; body's margins and padding stay behind.
         let mut page_style = page_background_style(chapter);
-        if let Some(axis) =
-            chapter_axis(chapter).filter(|axis| *axis != ctx.ir_document_writing_mode())
-        {
+        if let Some(axis) = crate::formats::kfx::storyline::page_writing_mode(chapter, ctx) {
             page_style.get_or_insert_with(Default::default).writing_mode = axis;
         }
         if let Some(style) = page_style {

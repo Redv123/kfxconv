@@ -114,6 +114,12 @@ impl ExportContext {
         kfx_symbol_to_ir_writing_mode(self.survey.style_writing_mode_baseline)
     }
 
+    /// The axis a top-level block inherits: its page's, else the baseline.
+    fn inherited_writing_mode(&self) -> crate::style::WritingMode {
+        self.page_writing_mode
+            .unwrap_or_else(|| self.ir_style_baseline_writing_mode())
+    }
+
     /// The document's writing mode as an IR enum, user-forced or the source's.
     pub fn ir_document_writing_mode(&self) -> crate::style::WritingMode {
         kfx_symbol_to_ir_writing_mode(self.survey.document_writing_mode)
@@ -235,7 +241,7 @@ impl ExportContext {
         let parent_prepared = parent.map(|p| self.prepared_ir_style(p));
         let baseline_wm = parent_prepared
             .as_deref()
-            .map_or(self.ir_style_baseline_writing_mode(), |p| p.writing_mode);
+            .map_or(self.inherited_writing_mode(), |p| p.writing_mode);
         let default = crate::style::ComputedStyle::default();
         let parent_ref = parent_prepared.as_deref().unwrap_or(&default);
         builder.ingest_ir_style_with_parent(&ir_style, parent_ref, baseline_wm);
@@ -373,10 +379,10 @@ impl ExportContext {
         // An unstyled block still states its size when the book's dominant
         // size is not the reader's 1rem (see `scale_font_size`), and its line
         // height when `normal` is not the 1lh of the body text. HTML gives
-        // each element its computed style, so in a vertical HTML source the
+        // each element its computed style, so on a vertical page of one the
         // default style is one that states `horizontal-tb`.
         let states_axis = self.survey.html_source
-            && self.survey.style_writing_mode_baseline != KfxSymbol::HorizontalTb;
+            && self.inherited_writing_mode() != crate::style::WritingMode::HorizontalTb;
         if style_id == StyleId::DEFAULT
             && parent_id == StyleId::DEFAULT
             && !is_link

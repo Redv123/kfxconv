@@ -733,6 +733,10 @@ pub struct ExportContext {
     /// `start`, a block that resets to `start` must still say so.
     pub chapter_root_text_align: crate::style::TextAlign,
 
+    /// The axis the page being walked states, which its top-level blocks
+    /// inherit in place of the document's.
+    pub page_writing_mode: Option<crate::style::WritingMode>,
+
     /// `NoteRole` per node, read through [`Self::note_role`].
     note_roles: HashMap<GlobalNodeId, NoteRole>,
     note_citations: crate::model::NoteCitations,
@@ -870,6 +874,7 @@ impl ExportContext {
             section_resource_deps: BTreeMap::new(),
             ruby_registry: RubyContentRegistry::new(),
             chapter_root_text_align: crate::style::TextAlign::Start,
+            page_writing_mode: None,
             note_roles: HashMap::new(),
             note_citations: Default::default(),
             has_tables: false,

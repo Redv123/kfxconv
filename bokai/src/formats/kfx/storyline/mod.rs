@@ -56,8 +56,8 @@ mod math;
 #[allow(clippy::field_reassign_with_default)]
 mod tests;
 
-pub use export::ir_to_tokens;
 use export::*;
+pub use export::{ir_to_tokens, page_writing_mode};
 use import::*;
 pub use import::{SectionTemplate, Styles, apply_section_template, parse_storyline_to_ir};
 pub use ion_synth::tokens_to_ion;
