@@ -16,26 +16,24 @@ use crate::style::StyleId;
 /// The `font_family` value naming no typeface of its own; any other value pins one.
 const READER_DEFAULT_FONT: &str = "default";
 
-/// `READER_DEFAULT_FONT` at the head of `stack`, each family once:
-/// `booksming, booksming, serif` becomes `default,booksming,serif`. A stack
-/// headed by `default` keeps its head.
+/// `stack` with `READER_DEFAULT_FONT` for its first family, which
+/// `document_data` names, and each family once: `booksming, booksming, serif`
+/// becomes `default,serif`, as in store books.
 fn with_reader_font_first(stack: &str) -> String {
+    let face = crate::style::preferred_font_face(stack);
     let compact = crate::style::compact_font_stack(stack);
-    let mut families: Vec<&str> = Vec::new();
+    let mut families = vec![READER_DEFAULT_FONT];
     for family in compact.split(',') {
         let name = family.trim_matches('"');
-        if !families
-            .iter()
-            .any(|f| f.trim_matches('"').eq_ignore_ascii_case(name))
+        if !name.eq_ignore_ascii_case(face)
+            && !families
+                .iter()
+                .any(|f| f.trim_matches('"').eq_ignore_ascii_case(name))
         {
             families.push(family);
         }
     }
-    let deduped = families.join(",");
-    if crate::style::preferred_font_face(&deduped).eq_ignore_ascii_case(READER_DEFAULT_FONT) {
-        return deduped;
-    }
-    format!("{READER_DEFAULT_FONT},{deduped}")
+    families.join(",")
 }
 
 /// Role-driven property strip applied when converting an IR style for a

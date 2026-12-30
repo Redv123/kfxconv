@@ -579,7 +579,7 @@ pub(super) fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
         ),
     ];
     // The face `default` names under "Publisher Font", as Amazon's own books
-    // state it: the embedded family, lowercased.
+    // state it, whether the book embeds it or not.
     if let Some(family) = &ctx.survey.publisher_default_font {
         document_data.push((
             KfxSymbol::FontFamily as u64,

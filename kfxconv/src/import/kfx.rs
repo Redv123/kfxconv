@@ -145,6 +145,10 @@ pub struct KfxImporter {
     /// Doc-level CSS writing mode from `derive_writing_direction`, for the `body` rule.
     css_writing_mode: String,
 
+    /// `document_data.font_family`, the face `default` heading a style's stack
+    /// names.
+    publisher_font: Option<String>,
+
     /// Worker-thread cap for chapter builds and image transcodes; `0` for the platform's.
     max_workers: usize,
 }
@@ -565,6 +569,17 @@ impl Importer for KfxImporter {
     }
 }
 
+/// `stack` with `face` for a `default` at its head.
+fn name_default_font(stack: &str, face: &str) -> String {
+    match stack.split_once(',') {
+        Some((head, rest)) if head.trim().eq_ignore_ascii_case("default") => {
+            format!("{face},{rest}")
+        }
+        None if stack.trim().eq_ignore_ascii_case("default") => face.to_string(),
+        _ => stack.to_string(),
+    }
+}
+
 /// A CSS `writing-mode` value as an axis, `horizontal-tb` for any other.
 fn css_axis(mode: &str) -> crate::style::WritingMode {
     match mode {
@@ -693,6 +708,7 @@ impl KfxImporter {
             element_id_map: HashMap::new(),
             eid_chapters: HashMap::new(),
             css_writing_mode: "horizontal-tb".to_string(),
+            publisher_font: None,
             max_workers: 0,
         };
 
@@ -1705,6 +1721,10 @@ impl KfxImporter {
             {
                 ppd = dir.to_string();
             }
+            self.publisher_font = get_field(fields, sym!(FontFamily))
+                .and_then(|v| v.as_string())
+                .filter(|face| !face.eq_ignore_ascii_case("default"))
+                .map(str::to_string);
         }
 
         let writing_mode = writing_mode.unwrap_or_else(|| {
@@ -2336,7 +2356,12 @@ impl KfxImporter {
                     let props: Vec<(u64, IonValue)> = fields
                         .iter()
                         .filter(|(k, _)| *k != sym!(StyleName)) // Exclude the name itself
-                        .map(|(k, v)| (*k, v.clone()))
+                        .map(|(k, v)| match (v.as_string(), &self.publisher_font) {
+                            (Some(stack), Some(face)) if *k == sym!(FontFamily) => {
+                                (*k, IonValue::String(name_default_font(stack, face)))
+                            }
+                            _ => (*k, v.clone()),
+                        })
                         .collect();
 
                     new_styles.push((name, props));

@@ -138,17 +138,40 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
         .any(|w| w == needle.as_bytes())
 }
 
+/// Amazon's shape: `document_data` names the body's first family, embedded or
+/// not, and the body is headed `default` in its place, so the reader's font
+/// choice still applies. Read back, `default` is that family again.
 #[test]
-fn a_body_set_in_an_embedded_face_names_it_as_the_publisher_default() {
-    // Amazon's shape: the body stays `default`-headed, so the reader's
-    // font choice still applies, and `document_data` names the embedded
-    // family `default` resolves to under "Publisher Font".
-    let kfx = kfx_with_body_font(
-        r#"@font-face { font-family: "Embedded"; src: url("fonts/f.otf"); }"#,
-        r#""Embedded", serif"#,
-    );
-    assert_eq!(document_font_family(&kfx).as_deref(), Some("embedded"));
-    assert!(contains(&kfx, "default,Embedded,serif"));
+fn a_body_font_is_the_document_default_and_reads_back() {
+    let face = r#"@font-face { font-family: "Embedded"; src: url("fonts/f.otf"); }"#;
+    for (face_css, stack, document, body, read_back) in [
+        (
+            face,
+            r#""Embedded", serif"#,
+            "embedded",
+            "default,serif",
+            "embedded,serif",
+        ),
+        ("", "sans-serif", "sans-serif", "default", "sans-serif"),
+    ] {
+        let kfx = kfx_with_body_font(face_css, stack);
+        assert_eq!(document_font_family(&kfx).as_deref(), Some(document));
+        assert!(contains(&kfx, body), "{stack}");
+        let mut book = crate::Book::from_bytes(&kfx, crate::Format::Kfx).unwrap();
+        let id = book.spine()[0].id;
+        let chapter = book.load_chapter(id).unwrap();
+        let fonts: Vec<_> = chapter
+            .iter_dfs()
+            .filter_map(|n| {
+                chapter
+                    .styles
+                    .get(chapter.node(n)?.style)?
+                    .font_family
+                    .clone()
+            })
+            .collect();
+        assert!(fonts.iter().any(|f| f == read_back), "{stack}: {fonts:?}");
+    }
 }
 
 #[test]
@@ -161,15 +184,7 @@ fn a_stack_headed_by_the_body_face_defers_to_the_reader_font() {
         r#""Embedded", serif"#,
         r#"h2 { font-family: "Embedded", "Embedded", sans-serif; }"#,
     );
-    assert!(contains(&kfx, "default,Embedded,sans-serif"));
-    assert!(!contains(&kfx, "Embedded,Embedded"));
-}
-
-#[test]
-fn a_body_set_in_a_face_the_book_lacks_names_no_publisher_default() {
-    let kfx = kfx_with_body_font("", r#""Hiragino Mincho ProN", serif"#);
-    assert_eq!(document_font_family(&kfx), None);
-    assert!(contains(&kfx, "default,Hiragino Mincho ProN,serif"));
+    assert!(contains(&kfx, "default,sans-serif"));
 }
 
 #[test]

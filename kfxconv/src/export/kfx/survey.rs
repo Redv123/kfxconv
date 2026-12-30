@@ -194,15 +194,10 @@ pub(super) fn survey_book(
     let document_writing_mode = stated_mode.unwrap_or(content_mode);
     let (font_px, body_line_height_lh) = text.body_size();
     let reader_font_family = text.font_stack();
-    // A body set in the book's own typeface names it in `document_data`: that is
-    // what `default` resolves to under "Publisher Font".
-    let publisher_default_font = reader_font_family.as_deref().and_then(|stack| {
-        let face = crate::style::preferred_font_face(stack);
-        book.font_faces()
-            .iter()
-            .any(|f| f.font_family.trim_matches('"').eq_ignore_ascii_case(face))
-            .then(|| face.to_lowercase())
-    });
+    let publisher_default_font = reader_font_family
+        .as_deref()
+        .map(|stack| crate::style::preferred_font_face(stack).to_lowercase())
+        .filter(|face| face != "default");
     BookSurvey {
         document_writing_mode,
         document_direction: document_direction(book, document_writing_mode),

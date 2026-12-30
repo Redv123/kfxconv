@@ -567,7 +567,7 @@ pub struct BookSurvey {
     /// The body-text `font-family` stack; `None` leaves every family untouched
     pub reader_font_family: Option<String>,
 
-    /// The embedded family the body is set in, lowercased: `document_data`
+    /// The first family of the body's stack, lowercased: `document_data`
     /// `font_family`, which `default` resolves to under "Publisher Font"
     pub publisher_default_font: Option<String>,
 
