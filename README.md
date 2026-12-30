@@ -19,7 +19,7 @@ This project is based on two others, and has since gone its own way:
 
 ## Download
 
-Get the zip for your system from the [Releases](https://github.com/Redv123/kfxconv/releases) page. For Linux, that is `linux-x64` on most computers and `linux-arm64` on ARM ones. The same zip works in Calibre and on the command line.
+Get the zip for your system from the [Releases](https://github.com/Redv123/kfxconv/releases) page.
 
 ## Use in Calibre
 
