@@ -1,7 +1,8 @@
 # Release attaches these to the release of a kfxconv-vX.Y.Z tag:
 #
-#   kfxconv-<version>-<platform>.zip   for linux, macos and windows: the command
-#                                      line program, which Calibre also loads as a plugin
+#   kfxconv-<version>-<platform>.zip   for linux-x64, linux-arm64, macos and
+#                                      windows: the command line program, which
+#                                      Calibre also loads as a plugin
 #   kfxconv-dictionaries.zip           IPADIC, for Japanese word segmentation
 #
 # release-check.sh parses the tag and prints the grammar on a tag it rejects.
@@ -87,8 +88,10 @@ jobs:
         strategy:
             matrix:
                 include:
-                    - platform: linux
+                    - platform: linux-x64
                       os: ubuntu-latest
+                    - platform: linux-arm64
+                      os: ubuntu-24.04-arm
                     - platform: macos
                       os: macos-latest
                     - platform: windows

@@ -25,7 +25,7 @@ PLUGIN = ROOT / 'calibre-plugin'
 
 # platform: (the name Calibre has for the system, the names rustc has for it)
 PLATFORMS = {
-    'linux': ('linux', ['x86_64-unknown-linux-musl']),
+    'linux-x64': ('linux', ['x86_64-unknown-linux-musl']),
     'linux-arm64': ('linux', ['aarch64-unknown-linux-musl']),
     'macos': ('osx', ['aarch64-apple-darwin', 'x86_64-apple-darwin']),
     'windows': ('windows', ['x86_64-pc-windows-msvc']),
@@ -39,7 +39,7 @@ def this_platform():
         return 'macos'
     if system == 'Windows':
         return 'windows'
-    return 'linux-arm64' if machine in ('aarch64', 'arm64') else 'linux'
+    return 'linux-arm64' if machine in ('aarch64', 'arm64') else 'linux-x64'
 
 
 def compile_kfxconv(targets, profile, scratch):
