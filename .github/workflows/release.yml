@@ -110,7 +110,8 @@ jobs:
                 shell: bash
         steps:
             - uses: actions/checkout@v7
-            - uses: actions/cache@v6
+            - uses: actions/cache/restore@v6
+              id: cache
               with:
                   path: |
                       ~/.cargo/registry
@@ -122,10 +123,25 @@ jobs:
             - name: Build
               run: python3 calibre-plugin/build.py --platform ${{ matrix.platform }} --profile release
 
+            # Saved here, so that a check failing below costs no second build.
+            - uses: actions/cache/save@v6
+              if: steps.cache.outputs.cache-hit != 'true'
+              with:
+                  path: |
+                      ~/.cargo/registry
+                      ~/.cargo/git
+                      target
+                      !target/*.zip
+                  key: ${{ steps.cache.outputs.cache-primary-key }}
+
             - name: Convert a book on the command line
               run: |
                   cp kfxconv/tests/fixtures/*人間失格.epub book.epub
-                  unzip -q "$ZIP" -d unzipped
+                  if [ "$RUNNER_OS" = Windows ]; then
+                      7z x "$ZIP" -ounzipped
+                  else
+                      unzip -q "$ZIP" -d unzipped
+                  fi
                   unzipped/kfxconv convert book.epub cli.kfx
                   # A KFX container opens with these four bytes.
                   test "$(head -c 4 cli.kfx)" = CONT
