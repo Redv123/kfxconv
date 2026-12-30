@@ -13,6 +13,12 @@ const MANGA_THUMB_H: u32 = 384;
 /// Quality of a black-and-white page's thumbnail.
 const GRAY_THUMB_QUALITY: u8 = 75;
 
+/// Pages encoded at once, under the book's `max_workers`. A bound on memory, not on
+/// speed: more would still be faster, but each one holds another decoded page.
+const MAX_PAGE_WORKERS: usize = 4;
+/// Source pages read ahead for each worker.
+const PAGES_PER_WORKER: usize = 4;
+
 /// True when the book is emitted as a fixed-layout image manga: the metadata
 /// marks it fixed-layout AND every spine page is a single image. Anything else
 /// falls through to `build_kfx_container`.
@@ -210,49 +216,50 @@ pub(super) fn image_fxl_to_kfx(
     let mut origin: Vec<(usize, Option<crate::model::PageSpread>)> =
         Vec::with_capacity(hrefs.len());
     let total = hrefs.len();
-    for (i, href) in hrefs.iter().enumerate() {
-        on_progress("images", i + 1, total, "Encoding pages");
-        let path = resolve(href).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("fixed-layout page image not found: {href}"),
-            )
-        })?;
-        let raw = book.load_asset(&path)?;
-        reject_unrasterizable_svg(href, &raw)?;
-        let (w, h) = crate::util::extract_image_dimensions(&raw).unwrap_or((0, 0));
-        let split =
-            i > 0 && portrait_canvas && is_facing_spread_image(w, h, box_w, box_h, viewports[i]);
-        if split && let Some(halves) = split_spread_image(&raw, color_mode, turns_rtl) {
-            let (first, second) = halves;
-            let (first_side, second_side) = if turns_rtl {
-                (
-                    crate::model::PageSpread::Right,
-                    crate::model::PageSpread::Left,
+    let workers = crate::util::resolve_workers(book.max_workers()).min(MAX_PAGE_WORKERS);
+    let spine_pages: Vec<usize> = (0..total).collect();
+    for batch in spine_pages.chunks(workers * PAGES_PER_WORKER) {
+        let mut sources: Vec<(usize, Vec<u8>)> = Vec::with_capacity(batch.len());
+        for &i in batch {
+            let href = &hrefs[i];
+            let path = resolve(href).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("fixed-layout page image not found: {href}"),
                 )
-            } else {
-                (
-                    crate::model::PageSpread::Left,
-                    crate::model::PageSpread::Right,
-                )
-            };
-            encs.push(first);
-            origin.push((i, Some(first_side)));
-            encs.push(second);
-            origin.push((i, Some(second_side)));
-            continue;
+            })?;
+            let raw = book.load_asset(&path)?;
+            reject_unrasterizable_svg(href, &raw)?;
+            sources.push((i, raw));
         }
-        let img = encode_asset_for_kfx(&raw, color_mode, &language);
-        let (thumb, tw, th) = make_manga_thumbnail(&raw, color_mode).unwrap_or((Vec::new(), 0, 0));
-        encs.push(MangaEnc {
-            img,
-            w,
-            h,
-            thumb,
-            tw,
-            th,
+        let encoded = crate::util::parallel_map(&sources, workers, |(i, raw)| {
+            let (w, h) = crate::util::extract_image_dimensions(raw).unwrap_or((0, 0));
+            let split = *i > 0
+                && portrait_canvas
+                && is_facing_spread_image(w, h, box_w, box_h, viewports[*i]);
+            encode_page(raw, (w, h), split, turns_rtl, color_mode, &language)
         });
-        origin.push((i, sides[i]));
+        for (&i, page) in batch.iter().zip(encoded) {
+            on_progress("images", i + 1, total, "Encoding pages");
+            match page {
+                EncodedPage::Whole(enc) => {
+                    encs.push(enc);
+                    origin.push((i, sides[i]));
+                }
+                EncodedPage::Spread(first, second) => {
+                    use crate::model::PageSpread::{Left, Right};
+                    let (first_side, second_side) = if turns_rtl {
+                        (Right, Left)
+                    } else {
+                        (Left, Right)
+                    };
+                    encs.push(first);
+                    origin.push((i, Some(first_side)));
+                    encs.push(second);
+                    origin.push((i, Some(second_side)));
+                }
+            }
+        }
     }
     let n = encs.len();
 
@@ -694,6 +701,38 @@ fn is_facing_spread_image(
         return true;
     }
     u64::from(w) * u64::from(box_h) * 2 >= u64::from(h) * u64::from(box_w) * 3
+}
+
+/// What one spine page encodes to.
+enum EncodedPage {
+    Whole(MangaEnc),
+    /// The halves of a facing spread, in reading order.
+    Spread(MangaEnc, MangaEnc),
+}
+
+/// Encode one spine page of `w`×`h` pixels, cut in two where `split`. Reads nothing
+/// but its arguments, so pages encode side by side.
+fn encode_page(
+    raw: &[u8],
+    (w, h): (u32, u32),
+    split: bool,
+    turns_rtl: bool,
+    mode: crate::jxr::ColorMode,
+    language: &str,
+) -> EncodedPage {
+    if split && let Some((first, second)) = split_spread_image(raw, mode, turns_rtl) {
+        return EncodedPage::Spread(first, second);
+    }
+    let img = encode_asset_for_kfx(raw, mode, language);
+    let (thumb, tw, th) = make_manga_thumbnail(raw, mode).unwrap_or((Vec::new(), 0, 0));
+    EncodedPage::Whole(MangaEnc {
+        img,
+        w,
+        h,
+        thumb,
+        tw,
+        th,
+    })
 }
 
 /// Cut a facing-spread image down its middle into two page images in reading
