@@ -27,8 +27,9 @@ const IGNORED: &[char] = &[
     '〉', '《', '》', '｛', '｝', ' ', '\u{3000}', '-', '‧', '·',
 ];
 
-/// What the dictionary stores in place of `ー`: one mark per preceding vowel
-/// (`マフラー` is stored `マフラゕ`).
+/// What a MOBI index label holds in place of `ー`: one mark per preceding vowel
+/// (`マフラー` is stored `マフラゕ`). Anywhere else these are kana, `ゖ` being the
+/// fold of `ヶ`.
 const PROLONGED_MARKS: &[char] = &['\u{3095}', '\u{3096}', '\u{3097}', '\u{3098}', '\u{309F}'];
 
 /// MOBI header offsets, from the start of record 0, of the two indexes whose
@@ -95,7 +96,7 @@ impl LookupDict {
                 continue;
             }
             for label in index_labels(&records, first as usize)? {
-                let key = normalize(&label);
+                let key = label_key(&label);
                 if !key.is_empty() {
                     keys.insert(key);
                 }
@@ -209,14 +210,19 @@ impl LookupDict {
     }
 }
 
+/// The headword a MOBI index label states, folded by [`normalize`].
+fn label_key(label: &str) -> String {
+    normalize(&label.replace(PROLONGED_MARKS, "ー"))
+}
+
 /// Fold `s` the way the device compares a selection with a label: notation
-/// dropped, katakana as hiragana, every prolonged-sound mark as `ー`.
+/// dropped, katakana as hiragana. Folding twice changes nothing, so a headword
+/// list may hold folded words.
 pub fn normalize(s: &str) -> String {
     s.chars()
         .filter(|c| !IGNORED.contains(c))
         .map(|c| match c {
             'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
-            c if PROLONGED_MARKS.contains(&c) => 'ー',
             c => c,
         })
         .collect()
@@ -326,18 +332,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_drops_notation_and_folds_kana_and_prolonged_marks() {
+    fn normalize_drops_notation_and_folds_kana() {
         assert_eq!(normalize("×竦む"), "竦む");
         assert_eq!(normalize("▽寸×莎"), "寸莎");
         assert_eq!(normalize("すく・む"), "すくむ");
-        assert_eq!(normalize("マフラ\u{3095}"), "まふらー");
         assert_eq!(normalize("マフラー"), "まふらー");
         assert_eq!(normalize("一字書（き）"), "一字書き");
+        // `ゖ` is a prolonged mark in an index label, and `ヶ` folded elsewhere.
+        assert_eq!(label_key("マフラ\u{3095}"), "まふらー");
+        assert_eq!(label_key("三ヶ日"), "三ゖ日");
+        assert_eq!(normalize(&label_key("三ヶ日")), "三ゖ日");
     }
 
     #[test]
     fn from_words_answers_membership_through_the_fold() {
-        let d = LookupDict::from_words(["×竦む", "マフラ\u{3095}", "まほう‐つかい"]);
+        let d = LookupDict::from_words(["×竦む", "マフラー", "まほう‐つかい"]);
         assert!(d.contains("竦む"));
         assert!(d.contains("マフラー"));
         assert!(d.contains("マホウツカイ"));
@@ -352,9 +361,9 @@ mod tests {
     #[test]
     fn loads_headwords_from_text_and_gzip() {
         use std::io::Write;
-        let text = "×竦む\nマフラ\u{3095}\n\nまほう‐つかい\n";
+        let text = "×竦む\nマフラー\n\nまほう‐つかい\n三ゖ日\n";
         let from_txt = LookupDict::from_headwords_text(text).unwrap();
-        assert_eq!(from_txt.len(), 3);
+        assert_eq!(from_txt.len(), 4);
         assert!(from_txt.contains("竦む"));
         assert!(from_txt.contains("マフラー"));
         assert!(from_txt.contains("マホウツカイ"));
@@ -364,10 +373,11 @@ mod tests {
         enc.write_all(text.as_bytes()).unwrap();
         let gz = enc.finish().unwrap();
         let from_gz = LookupDict::from_headwords_gz(&gz).unwrap();
-        assert_eq!(from_gz.len(), 3);
+        assert_eq!(from_gz.len(), 4);
         assert!(from_gz.contains("竦む"));
         assert!(from_gz.contains("マフラー"));
         assert!(from_gz.contains("マホウツカイ"));
+        assert!(from_gz.contains("三ヶ日"));
     }
 
     #[test]
