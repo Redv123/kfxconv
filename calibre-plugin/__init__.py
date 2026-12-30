@@ -56,11 +56,10 @@ class KFXConvOutput(OutputFormatPlugin):
     options = {
         OptionRecommendation(
             name='kfx_reflow_fixed_layout', recommended_value=False,
-            help='Convert a fixed-layout AZW3, MOBI or EPUB, such as a manga, like any other book. '
-                 'Calibre converts by way of reflowable HTML, which loses the fixed layout, the facing pages and the '
-                 'panel view, so such a book otherwise goes to kfxconv as it is. The title, authors, publisher, '
-                 'comments and cover set in calibre are then kept, but settings such as Look & feel and '
-                 'Search & replace do not change it.'),
+            help='Convert a manga or other fixed-layout AZW3, MOBI or EPUB as an ordinary reflowable book. '
+                 'It then loses its facing pages and panel zoom, but settings such as Look & feel and '
+                 'Search & replace apply to it. By default the original file is converted directly, which keeps '
+                 'the layout, and only the title, authors, publisher, comments and cover set in calibre apply.'),
         OptionRecommendation(
             name='kfx_grayscale', recommended_value=False,
             help='Turn color pictures black-and-white, for a smaller book on a grayscale Kindle.'),

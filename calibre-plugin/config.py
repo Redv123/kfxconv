@@ -15,10 +15,10 @@ SIZES = (
 )
 # Shown when the mouse is over the checkbox: the option's own help is about turning it off.
 KEEP_FIXED_LAYOUT_HELP = (
-    'Calibre converts every book by way of reflowable HTML, which loses the fixed layout, facing pages and panel view '
-    'of a manga. With this on, a fixed-layout book goes to kfxconv as it is. The title, authors, publisher, comments '
-    'and cover set here are kept; settings such as Look & feel and Search & replace do not change it. Other books are '
-    'not affected.')
+    'Keep the pages of a manga as the publisher laid them out, with facing pages side by side in landscape and panel '
+    'zoom. The usual conversion in calibre loses these, so the original file is converted directly instead. '
+    'The title, authors, publisher, comments and cover you set here still apply, but settings such as Look & feel and '
+    'Search & replace do not. Books without a fixed layout are converted as usual.')
 
 
 class PluginWidget(Widget):
