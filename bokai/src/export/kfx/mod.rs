@@ -32,7 +32,7 @@ use std::io::{self, Seek, Write};
 use crate::export::Exporter;
 use crate::formats::kfx::auxiliary::{build_auxiliary_data_fragment, build_ruby_content_fragments};
 use crate::formats::kfx::container::get_field;
-use crate::formats::kfx::context::{BookSurvey, ExportContext, LandmarkTarget};
+use crate::formats::kfx::context::{BookSurvey, ExportContext, LandmarkTarget, SymbolTable};
 use crate::formats::kfx::cover::{
     COVER_SECTION_NAME, build_cover_section, get_chapter_image_path, is_image_only_chapter,
     needs_standalone_cover, normalize_cover_path,
@@ -602,7 +602,7 @@ fn build_kfx_container(
     let format_caps_ion = build_format_capabilities_ion(&fragments);
 
     // Serialize fragments to entities
-    let entities = serialize_fragments(&fragments, ctx.symbols.local_symbols())?;
+    let entities = serialize_fragments(&fragments, &ctx.symbols)?;
 
     // PASS 3: SERIALIZATION
 
@@ -771,10 +771,10 @@ fn build_container_entity_map_fragment(
 }
 
 /// Serialize fragments to entities. A named fragment's `fid` must be in
-/// `local_symbols`; a `fid` absent from that table is an error, not entity id `$0`.
+/// `symbols`; a `fid` absent from that table is an error, not entity id `$0`.
 fn serialize_fragments(
     fragments: &[KfxFragment],
-    local_symbols: &[String],
+    symbols: &SymbolTable,
 ) -> io::Result<Vec<SerializedEntity>> {
     fragments
         .iter()
@@ -782,14 +782,12 @@ fn serialize_fragments(
             let id = if frag.is_nameless() {
                 KfxSymbol::Null as u32
             } else {
-                let position = local_symbols.iter().position(|s| s == &frag.fid);
-                let Some(i) = position else {
-                    return Err(io::Error::other(format!(
+                symbols.get(&frag.fid).ok_or_else(|| {
+                    io::Error::other(format!(
                         "fragment \"{}\" (${}) was never interned in the local symbol table",
                         frag.fid, frag.ftype
-                    )));
-                };
-                (crate::formats::kfx::symbols::KFX_SYMBOL_TABLE_SIZE + i) as u32
+                    ))
+                })? as u32
             };
 
             let data = match &frag.data {

@@ -910,11 +910,14 @@ fn test_nameless_uses_null_symbol() {
     // Build a nameless fragment and serialize it
     let ctx = ExportContext::new();
     let frag = build_content_features_fragment(&ctx, ContentFacts::default());
-    let local_symbols: Vec<String> = vec![];
     let entities =
-        serialize_fragments(&[frag], &local_symbols).expect("nameless fragment serializes");
+        serialize_fragments(&[frag], &ctx.symbols).expect("nameless fragment serializes");
 
     assert_eq!(entities[0].id, KfxSymbol::Null as u32);
+
+    // A name nobody interned is an error, not entity id `$0`.
+    let unknown = KfxFragment::new(KfxSymbol::Style, "s99", IonValue::Null);
+    assert!(serialize_fragments(&[unknown], &ctx.symbols).is_err());
 }
 
 #[test]

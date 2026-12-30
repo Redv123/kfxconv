@@ -620,7 +620,7 @@ pub(super) fn image_fxl_to_kfx(
     // ---- Serialize ----
     let symtab_ion = build_symbol_table_ion(ctx.symbols.local_symbols());
     let format_caps_ion = build_format_capabilities_ion(&fragments);
-    let entities = serialize_fragments(&fragments, ctx.symbols.local_symbols())?;
+    let entities = serialize_fragments(&fragments, &ctx.symbols)?;
     on_progress("finalize", 1, 1, "Finalizing");
     Ok(serialize_container(
         &container_id,
