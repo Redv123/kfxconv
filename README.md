@@ -15,6 +15,8 @@ This project is based on two others, and has since gone its own way:
 - [boko](https://github.com/zacharydenton/boko) by Zachary Denton, the ebook converter it was forked from.
 - [sidle](https://github.com/huangziwei/sidle) by Ziwei Huang, where that fork, named `bokai`, and `jxr` were developed. Its GUI app is not part of this project.
 
+Compared with them, it fixes a number of problems with Chinese and Japanese typesetting, and adds Japanese word segmentation, so that selecting text on a Kindle picks out whole words to look up.
+
 ## Build
 
 ```sh
