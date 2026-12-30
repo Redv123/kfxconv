@@ -11,6 +11,7 @@ pub(crate) mod xml;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Cursor, Read};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -677,6 +678,11 @@ pub fn epubcheck_error_coverage() -> (usize, usize) {
 /// Validate `epub_bytes` against the rules listed in the module docs.
 /// Returns a [`Report`]; `report.is_clean()` is true iff no rule fired.
 pub fn validate(epub_bytes: &[u8]) -> Report {
+    validate_with_workers(epub_bytes, 0)
+}
+
+/// [`validate`], on `max_workers` threads at most; 0 leaves the number to it.
+pub fn validate_with_workers(epub_bytes: &[u8], max_workers: usize) -> Report {
     let mut report = Report::default();
 
     check_mimetype_header(epub_bytes, &mut report);
@@ -875,6 +881,7 @@ pub fn validate(epub_bytes: &[u8]) -> Report {
             epub3,
             &mut zip,
             &encrypted,
+            max_workers,
             &mut report,
         );
     }
@@ -931,6 +938,9 @@ fn check_xml_resources(
     }
 }
 
+/// Threads the schema channel runs at once, each with compiled schemas of its own.
+const MAX_SCHEMA_WORKERS: usize = 4;
+
 /// **RSC-005 / RSC-017** — the schema channel, over every resource epubcheck
 /// schema-validates: the two OCF metadata files, the package document, and each
 /// manifest item whose media type a schema covers.
@@ -943,11 +953,12 @@ fn check_schemas(
     epub3: bool,
     zip: &mut ZipArchive<Cursor<&[u8]>>,
     encrypted: &HashSet<String>,
+    max_workers: usize,
     report: &mut Report,
 ) {
     use xml::engine::{Engine, ResourceKind};
 
-    let mut engine = Engine::new();
+    let mut resources = Vec::new();
     // `META-INF/container.xml` is always present (the caller returns early
     // without one); `encryption.xml` only when the book encrypts something.
     for (kind, path) in [
@@ -955,17 +966,14 @@ fn check_schemas(
         (ResourceKind::Encryption, "META-INF/encryption.xml"),
     ] {
         if let Ok(text) = read_text(zip, path) {
-            run_schemas(&mut engine, kind, epub3, &text, path, report);
+            resources.push((kind, path.to_string(), text));
         }
     }
-    run_schemas(
-        &mut engine,
+    resources.push((
         ResourceKind::Package,
-        epub3,
-        opf_text,
-        opf_path,
-        report,
-    );
+        opf_path.to_string(),
+        opf_text.to_string(),
+    ));
     for item in &pkg.manifest {
         // A navigation document takes the navigation grammar, whatever its
         // media type says.
@@ -989,7 +997,33 @@ fn check_schemas(
         let Ok(text) = read_text(zip, &path) else {
             continue;
         };
-        run_schemas(&mut engine, kind, epub3, &text, &path, report);
+        resources.push((kind, path, text));
+    }
+
+    // A worker keeps its compiled schemas and takes the next resource when it is
+    // done with one: a short table of contents can cost more than a long chapter.
+    let workers = crate::util::resolve_workers(max_workers).min(MAX_SCHEMA_WORKERS);
+    let next = AtomicUsize::new(0);
+    let mut found: Vec<(usize, Report)> =
+        crate::util::parallel_map(&vec![(); workers], workers, |()| {
+            let mut engine = Engine::new();
+            let mut found = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some((kind, path, text)) = resources.get(index) else {
+                    return found;
+                };
+                let mut report = Report::default();
+                run_schemas(&mut engine, *kind, epub3, text, path, &mut report);
+                found.push((index, report));
+            }
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+    found.sort_by_key(|(index, _)| *index);
+    for (_, resource) in found {
+        report.violations.extend(resource.violations);
     }
 }
 

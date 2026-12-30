@@ -88,6 +88,10 @@ pub fn resolve_workers(max_workers: usize) -> usize {
     }
 }
 
+/// The stack of a [`parallel_map`] worker, as large as a main thread's usual one, for
+/// the walks that recurse with a document's nesting. Only what is used takes memory.
+const WORKER_STACK: usize = 8 << 20;
+
 /// Map `f` over `items` across [`resolve_workers`]`(max_workers)` workers,
 /// preserving input order. Each worker takes one contiguous chunk. Empty,
 /// single-item and single-core input maps serially.
@@ -107,7 +111,11 @@ where
         let f = &f;
         let mut handles = Vec::with_capacity(n_workers);
         for chunk in items.chunks(chunk_size) {
-            handles.push(scope.spawn(move || chunk.iter().map(f).collect::<Vec<R>>()));
+            let worker = std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
+                .spawn_scoped(scope, move || chunk.iter().map(f).collect::<Vec<R>>())
+                .expect("spawn a parallel_map worker");
+            handles.push(worker);
         }
         let mut write_idx = 0;
         for h in handles {

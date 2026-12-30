@@ -2026,11 +2026,11 @@ fn parse_format(fmt: &str) -> Result<Format, String> {
 /// Post-conversion EPUB validation over written bytes: `validate` runs the native
 /// validator and prints its findings, an error finding under `quiet` too, never failing.
 #[cfg(feature = "validate")]
-fn report_epub_validation(bytes: &[u8], validate: bool, quiet: bool) {
+fn report_epub_validation(bytes: &[u8], validate: bool, max_workers: usize, quiet: bool) {
     if !validate {
         return;
     }
-    let report = bokai::validate::source::epub::validate(bytes);
+    let report = bokai::validate::source::epub::validate_with_workers(bytes, max_workers);
     if report.has_errors() {
         eprintln!(
             "EPUB validation: {} error finding(s) — output written but NOT \
@@ -2057,6 +2057,7 @@ fn write_export(
     output_path: &str,
     to_stdout: bool,
     validate_epub: bool,
+    max_workers: usize,
     quiet: bool,
 ) -> Result<(), String> {
     if to_stdout {
@@ -2068,7 +2069,7 @@ fn write_export(
             .write_all(cursor.get_ref())
             .map_err(|e| format!("Write failed: {e}"))?;
         #[cfg(feature = "validate")]
-        report_epub_validation(cursor.get_ref(), validate_epub, quiet);
+        report_epub_validation(cursor.get_ref(), validate_epub, max_workers, quiet);
         return Ok(());
     }
 
@@ -2102,7 +2103,7 @@ fn write_export(
     if validate_epub {
         let bytes =
             std::fs::read(output_path).map_err(|e| format!("read back {output_path}: {e}"))?;
-        report_epub_validation(&bytes, validate_epub, quiet);
+        report_epub_validation(&bytes, validate_epub, max_workers, quiet);
     }
     Ok(())
 }
@@ -2242,7 +2243,15 @@ fn convert(
             }
 
             let validate_epub = validate && format == Format::Epub;
-            write_export(book, format, output, to_stdout, validate_epub, quiet)?;
+            write_export(
+                book,
+                format,
+                output,
+                to_stdout,
+                validate_epub,
+                max_workers,
+                quiet,
+            )?;
         }
         Route::Copy => {
             let bytes = read_all(&*source)?;
@@ -2283,7 +2292,7 @@ fn convert(
             let epub = aozora_epub(source)?;
             write_bytes(output, &epub)?;
             #[cfg(feature = "validate")]
-            report_epub_validation(&epub, validate, quiet);
+            report_epub_validation(&epub, validate, max_workers, quiet);
         }
         // `plan` picks no route this build leaves out.
         #[cfg(not(all(feature = "pdf", feature = "aozora")))]
