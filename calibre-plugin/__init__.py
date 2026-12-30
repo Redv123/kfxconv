@@ -35,7 +35,7 @@ class BokaiKFXOutput(OutputFormatPlugin):
         OptionRecommendation(
             name='kfx_image_size', recommended_value='1264x1680',
             help='Screen to scale larger pictures down to, in pixels, as WIDTHxHEIGHT: 1264x1680 for a Kindle '
-                 'Paperwhite or Oasis, 1860x2480 for a Kindle Scribe. "original" keeps the pictures as they are. '
+                 'Paperwhite or Oasis, 1860x2480 for a Kindle Scribe. "original" keeps the original resolution. '
                  'The output profile in Page setup does not change this.'),
         OptionRecommendation(
             name='kfx_image_quality', recommended_value=85,

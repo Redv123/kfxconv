@@ -11,7 +11,7 @@ SIZES = (
     ('Kindle Paperwhite / Oasis (1264 × 1680)', '1264x1680'),
     ('Kindle Scribe (1860 × 2480)', '1860x2480'),
     ('Custom size', CUSTOM),
-    ('Keep original pictures', ORIGINAL),
+    ('Keep original resolution', ORIGINAL),
 )
 
 
