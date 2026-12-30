@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::html::optimize::predicates::is_inline_role;
 use crate::model::{Chapter, NodeId as IrNodeId, Role};
-use crate::style::{CssDecl, parse_inline_decl};
+use crate::style::{CssDecl, WhiteSpace, parse_inline_decl};
 
 use super::dom::{self, Dom, LayoutHints};
 use super::normalize::{InlineStyleEmit, LinkOutcome, SourceElements, SourceStyles};
@@ -473,6 +473,16 @@ impl Builder<'_, '_> {
                 self.stamp_id(id, el);
                 self.stamp_epub_type(id, el);
                 self.attach_block_style(id, el);
+                if tag != "pre" && loses_spaces(self.ir, id) {
+                    let nowrap = self
+                        .ir
+                        .styles
+                        .get(node.style)
+                        .is_some_and(|s| s.white_space == WhiteSpace::Nowrap);
+                    let value = if nowrap { "pre" } else { "pre-wrap" };
+                    let decl = self.styles.entry(el).or_default();
+                    decl.set("white-space", value);
+                }
                 // A spanning cell keeps its geometry: dropping the attribute
                 // shifts every following cell in the row into the wrong
                 // column, which no amount of styling recovers.
@@ -593,6 +603,56 @@ impl Builder<'_, '_> {
             _ => "div",
         }
     }
+}
+
+/// Whether HTML would collapse spaces the block `id` shows: a run of them, a
+/// tab, or any at the start of a line. KFX keeps every space of its text, so
+/// it has no style that says so. Those at the end of a line show nothing.
+fn loses_spaces(ir: &Chapter, id: IrNodeId) -> bool {
+    /// Where a line stands: whether another space would collapse, and whether
+    /// one has, with nothing after it yet to be moved by it.
+    struct Line {
+        after_space: bool,
+        collapsed: bool,
+    }
+    const START: Line = Line {
+        after_space: true,
+        collapsed: false,
+    };
+    fn walk(ir: &Chapter, id: IrNodeId, line: &mut Line) -> bool {
+        for child in ir.children(id) {
+            let Some(node) = ir.node(child) else {
+                continue;
+            };
+            match node.role {
+                Role::Text => {
+                    for c in ir.text(node.text).chars() {
+                        match c {
+                            '\n' | '\r' | '\u{2028}' | '\u{2029}' => *line = START,
+                            ' ' | '\t' => {
+                                line.collapsed |= line.after_space || c == '\t';
+                                line.after_space = true;
+                            }
+                            _ if line.collapsed => return true,
+                            _ => line.after_space = false,
+                        }
+                    }
+                }
+                Role::RubyText => {}
+                Role::Image | Role::Math if line.collapsed => return true,
+                Role::Image | Role::Math => line.after_space = false,
+                Role::Inline | Role::Link | Role::Ruby => {
+                    if walk(ir, child, line) {
+                        return true;
+                    }
+                }
+                // A break, or a block, which answers for its own text.
+                _ => *line = START,
+            }
+        }
+        false
+    }
+    walk(ir, id, &mut { START })
 }
 
 /// Sanitize a source style name into a valid CSS class name (and matching HTML
@@ -833,6 +893,52 @@ mod tests {
             available_assets: None,
         };
         emit_chapter(chapter, &opts, &mut HashSet::new())
+    }
+
+    /// A block whose spaces HTML would collapse keeps them, and no other
+    /// states anything: `|` parts the runs, the middle one in a span.
+    #[test]
+    fn a_block_keeps_the_spaces_html_would_collapse() {
+        for (text, nowrap, expected) in [
+            ("a b c", false, None),
+            ("a|b |c", false, None),
+            ("a  \nb ", false, None),
+            ("  ", false, None),
+            ("\u{3000}\u{3000}a", false, None),
+            ("a  b", false, Some("pre-wrap")),
+            ("a | b|", false, Some("pre-wrap")),
+            ("a\tb", false, Some("pre-wrap")),
+            (" a", false, Some("pre-wrap")),
+            ("a\n b", false, Some("pre-wrap")),
+            ("a  b", true, Some("pre")),
+        ] {
+            let mut chapter = Chapter::new();
+            let mut block = Node::new(Role::Paragraph);
+            if nowrap {
+                block.style = chapter.styles.intern(crate::style::ComputedStyle {
+                    white_space: WhiteSpace::Nowrap,
+                    ..Default::default()
+                });
+            }
+            let block = chapter.alloc_node(block);
+            chapter.append_child(IrNodeId::ROOT, block);
+            for (i, run) in text.split('|').enumerate() {
+                let range = chapter.append_text(run);
+                let mut leaf = chapter.alloc_node(Node::text(range));
+                if i == 1 {
+                    let span = chapter.alloc_node(Node::new(Role::Inline));
+                    chapter.append_child(span, leaf);
+                    leaf = span;
+                }
+                chapter.append_child(block, leaf);
+            }
+            let doc = emit(&chapter);
+            let stated = doc
+                .split_once("white-space: ")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .map(|(value, _)| value);
+            assert_eq!(stated, expected, "{text:?}\n{doc}");
+        }
     }
 
     /// Whatever stands in a table outside its rows, marked as a caption or
