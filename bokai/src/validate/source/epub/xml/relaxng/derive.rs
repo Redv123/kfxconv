@@ -1,8 +1,6 @@
 //! Validation by pattern derivative — James Clark's *An algorithm for RELAX NG
 //! validation*, transcribed onto the interned model of [`super::pattern`].
 
-use std::collections::HashMap;
-
 use super::datatype;
 use super::pattern::{Arena, Pattern, PatternId};
 use crate::validate::source::epub::xml::tree::{Document, NodeId, NodeKind};
@@ -29,14 +27,9 @@ pub struct Violation {
     pub message: String,
 }
 
-/// A grammar plus the caches one validation run fills.
+/// A grammar judging one document.
 pub struct Validator<'a> {
     arena: &'a mut Arena,
-    /// `start_tag_open_deriv` keyed by pattern and element name.
-    open_cache: HashMap<(PatternId, Option<String>, String), PatternId>,
-    /// `start_tag_close_deriv` and `end_tag_deriv`, keyed by pattern.
-    close_cache: HashMap<PatternId, PatternId>,
-    end_cache: HashMap<PatternId, PatternId>,
     /// The first failure seen; validation continues so the whole document is
     /// walked, but only the first violation is reported per element subtree.
     violations: Vec<Violation>,
@@ -46,9 +39,6 @@ impl<'a> Validator<'a> {
     pub fn new(arena: &'a mut Arena) -> Self {
         Validator {
             arena,
-            open_cache: HashMap::new(),
-            close_cache: HashMap::new(),
-            end_cache: HashMap::new(),
             violations: Vec::new(),
         }
     }
@@ -98,7 +88,7 @@ impl<'a> Validator<'a> {
                 let mut current = after_open;
                 for attr in &element.attrs {
                     let (ans, alocal) = doc.expanded(&attr.name);
-                    let next = self.att_deriv(current, ans, alocal, &attr.value);
+                    let next = self.start_tag_att_deriv(current, ans, alocal, &attr.value);
                     if self.arena.is(next, &Pattern::NotAllowed) {
                         // An attribute the grammar declares here but whose value
                         // its datatype rejects is a different defect from one
@@ -324,6 +314,28 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// [`Self::att_deriv`], remembered: a book repeats its attributes.
+    fn start_tag_att_deriv(
+        &mut self,
+        p: PatternId,
+        ns: Option<&str>,
+        local: &str,
+        value: &str,
+    ) -> PatternId {
+        let key = (
+            p,
+            ns.map(str::to_string),
+            local.to_string(),
+            value.to_string(),
+        );
+        if let Some(hit) = self.arena.derivatives.attribute.get(&key) {
+            return *hit;
+        }
+        let result = self.att_deriv(p, ns, local, value);
+        self.arena.derivatives.attribute.insert(key, result);
+        result
+    }
+
     /// The paper's `attDeriv`, for one attribute.
     fn att_deriv(&mut self, p: PatternId, ns: Option<&str>, local: &str, value: &str) -> PatternId {
         match self.arena.pattern(p).clone() {
@@ -484,7 +496,7 @@ impl<'a> Validator<'a> {
     /// The paper's `startTagOpenDeriv`: what remains after seeing `<name`.
     fn start_tag_open_deriv(&mut self, p: PatternId, ns: Option<&str>, local: &str) -> PatternId {
         let key = (p, ns.map(str::to_string), local.to_string());
-        if let Some(hit) = self.open_cache.get(&key) {
+        if let Some(hit) = self.arena.derivatives.open.get(&key) {
             return *hit;
         }
         let result = match self.arena.pattern(p).clone() {
@@ -529,7 +541,7 @@ impl<'a> Validator<'a> {
             }
             _ => self.arena.not_allowed(),
         };
-        self.open_cache.insert(key, result);
+        self.arena.derivatives.open.insert(key, result);
         result
     }
 
@@ -557,7 +569,7 @@ impl<'a> Validator<'a> {
     /// The paper's `startTagCloseDeriv`: no more attributes are coming, so any
     /// still-required attribute makes the pattern fail here.
     fn start_tag_close_deriv(&mut self, p: PatternId) -> PatternId {
-        if let Some(hit) = self.close_cache.get(&p) {
+        if let Some(hit) = self.arena.derivatives.close.get(&p) {
             return *hit;
         }
         let result = match self.arena.pattern(p).clone() {
@@ -587,14 +599,14 @@ impl<'a> Validator<'a> {
             Pattern::Attribute(..) => self.arena.not_allowed(),
             _ => p,
         };
-        self.close_cache.insert(p, result);
+        self.arena.derivatives.close.insert(p, result);
         result
     }
 
     /// The paper's `endTagDeriv`: the element's content is complete only if what
     /// is left to match is nullable.
     fn end_tag_deriv(&mut self, p: PatternId) -> PatternId {
-        if let Some(hit) = self.end_cache.get(&p) {
+        if let Some(hit) = self.arena.derivatives.end.get(&p) {
             return *hit;
         }
         let result = match self.arena.pattern(p).clone() {
@@ -612,7 +624,7 @@ impl<'a> Validator<'a> {
             }
             _ => self.arena.not_allowed(),
         };
-        self.end_cache.insert(p, result);
+        self.arena.derivatives.end.insert(p, result);
         result
     }
 }

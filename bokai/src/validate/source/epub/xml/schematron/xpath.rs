@@ -925,12 +925,107 @@ fn eval(expr: &Expr, ctx: &Context) -> Result<Sequence, XPathError> {
             } else {
                 vec![ctx.item.clone()]
             };
-            for step in steps {
-                current = apply_step(step, &current, ctx)?;
+            let mut rest = steps.as_slice();
+            while let [step, after @ ..] = rest {
+                if let ([Item::Node(node)], Some((test, predicates))) =
+                    (current.as_slice(), descendant_search(rest))
+                {
+                    current = descendants_matching(*node, test, predicates, ctx)?;
+                    rest = &after[1..];
+                } else {
+                    current = apply_step(step, &current, ctx)?;
+                    rest = after;
+                }
             }
             Ok(current)
         }
     }
+}
+
+/// The name test and predicates of a leading `//name[…]`, where one walk of the
+/// tree answers it. A predicate that counts positions counts them among siblings,
+/// which such a walk does not see.
+fn descendant_search(steps: &[Step]) -> Option<(&NodeTest, &[Expr])> {
+    let [any, child, ..] = steps else {
+        return None;
+    };
+    let StepKind::Axis(Axis::DescendantOrSelf, NodeTest::Node) = any.kind else {
+        return None;
+    };
+    let StepKind::Axis(Axis::Child, test) = &child.kind else {
+        return None;
+    };
+    let by_position = |p: &Expr| may_be_number(p) || reads_position(p);
+    (any.predicates.is_empty() && !child.predicates.iter().any(by_position))
+        .then_some((test, child.predicates.as_slice()))
+}
+
+/// Whether `expr` may evaluate to a number, which as a predicate is a position.
+fn may_be_number(expr: &Expr) -> bool {
+    match expr {
+        Expr::Or(..)
+        | Expr::And(..)
+        | Expr::Compare(..)
+        | Expr::Quantified { .. }
+        | Expr::Literal(_) => false,
+        Expr::Path { steps, .. } => !matches!(
+            steps.last(),
+            Some(Step {
+                kind: StepKind::Axis(..),
+                ..
+            })
+        ),
+        Expr::Call(name, _) => !matches!(name.as_str(), "not" | "exists" | "empty" | "matches"),
+        _ => true,
+    }
+}
+
+/// Whether `expr` asks for the context position or size. The steps of a path have
+/// a context of their own.
+fn reads_position(expr: &Expr) -> bool {
+    match expr {
+        Expr::Or(a, b)
+        | Expr::And(a, b)
+        | Expr::Compare(_, a, b)
+        | Expr::Arith(_, a, b)
+        | Expr::SetOp(_, a, b) => reads_position(a) || reads_position(b),
+        Expr::Negate(a) => reads_position(a),
+        Expr::If(a, b, c) => [a, b, c].into_iter().any(|e| reads_position(e)),
+        Expr::Path { start, .. } => start.as_deref().is_some_and(reads_position),
+        Expr::Sequence(items) => items.iter().any(reads_position),
+        Expr::Literal(_) | Expr::Number(_) | Expr::Var(_) => false,
+        Expr::Call(name, args) => {
+            matches!(name.as_str(), "position" | "last") || args.iter().any(reads_position)
+        }
+        Expr::Quantified {
+            source, satisfies, ..
+        } => reads_position(source) || reads_position(satisfies),
+    }
+}
+
+/// The descendants of `node` passing `test` and `predicates`, in document order.
+fn descendants_matching(
+    node: NodeRef,
+    test: &NodeTest,
+    predicates: &[Expr],
+    ctx: &Context,
+) -> Result<Sequence, XPathError> {
+    let mut out = Sequence::new();
+    'nodes: for found in axis_nodes(Axis::Descendant, node, ctx.doc) {
+        if !test_matches(test, found, ctx.doc) {
+            continue;
+        }
+        if !predicates.is_empty() {
+            let inner = ctx.with_item(Item::Node(found), 1, 1);
+            for predicate in predicates {
+                if !effective_boolean(&eval(predicate, &inner)?, ctx.doc)? {
+                    continue 'nodes;
+                }
+            }
+        }
+        out.push(Item::Node(found));
+    }
+    Ok(out)
 }
 
 fn apply_step(step: &Step, input: &Sequence, ctx: &Context) -> Result<Sequence, XPathError> {
@@ -1581,6 +1676,8 @@ mod tests {
         assert_eq!(eval_on(DOC, "h:body/h:p").len(), 2);
         assert_eq!(eval_on(DOC, "//h:li[2]").len(), 1);
         assert_eq!(text("//h:li[2]"), "i2");
+        assert_eq!(text("//h:li[position() = 2]"), "i2");
+        assert_eq!(text("//h:li[. = 'i2']"), "i2");
         assert_eq!(text(r##"//h:p[@id='b']/h:a/@href"##), "#a");
         assert_eq!(eval_on(DOC, "//h:a/ancestor::h:p").len(), 1);
         assert_eq!(eval_on(DOC, "//h:li[1]/following-sibling::h:li").len(), 2);

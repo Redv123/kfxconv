@@ -81,6 +81,19 @@ pub enum Pattern {
     Hole,
 }
 
+/// The derivatives already taken of an [`Arena`]'s patterns. A derivative depends
+/// on nothing but its key, so one document's serve the next.
+#[derive(Debug, Default)]
+pub struct Derivatives {
+    /// `start_tag_open_deriv`, by pattern and element name.
+    pub open: HashMap<(PatternId, Option<String>, String), PatternId>,
+    /// `att_deriv` of a whole start tag, by pattern, attribute name and value.
+    pub attribute: HashMap<(PatternId, Option<String>, String, String), PatternId>,
+    /// `start_tag_close_deriv` and `end_tag_deriv`, by pattern.
+    pub close: HashMap<PatternId, PatternId>,
+    pub end: HashMap<PatternId, PatternId>,
+}
+
 /// The interning store for one grammar's patterns and name classes.
 #[derive(Debug, Default)]
 pub struct Arena {
@@ -88,6 +101,7 @@ pub struct Arena {
     pattern_ids: HashMap<Pattern, PatternId>,
     names: Vec<NameClass>,
     name_ids: HashMap<NameClass, NameClassId>,
+    pub derivatives: Derivatives,
 }
 
 impl Arena {
