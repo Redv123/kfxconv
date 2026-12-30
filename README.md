@@ -21,7 +21,7 @@ This project is based on two others, and has since gone its own way:
 
 The plugin needs Calibre 6 or later. It carries its own copy of `kfxconv`, so there is nothing else to install.
 
-1. Download `kfxconv-calibre.zip` from the [Releases](https://github.com/Redv123/kfxconv/releases) page. It works on Linux, macOS and Windows.
+1. Download the zip for your system from the [Releases](https://github.com/Redv123/kfxconv/releases) page. Do not unzip it.
 2. In Calibre, open Preferences → Plugins → Load plugin from file, choose that zip, and restart Calibre.
 3. Select a book, click Convert books, and set the output format at the top right to KFX.
 
@@ -35,7 +35,7 @@ For more accurate word segmentation, also put your own Kindle Japanese dictionar
 
 ## Use on the command line
 
-Download the zip for your system from the [Releases](https://github.com/Redv123/kfxconv/releases) page and unzip it. The extension of the output file sets the format:
+Download the same zip as for Calibre and unzip it: `kfxconv` is inside. The extension of the output file sets the format:
 
 ```sh
 kfxconv convert book.epub book.kfx                 # EPUB to KFX
@@ -56,7 +56,7 @@ With [Rust](https://rustup.rs) installed, run the command for what you need in t
 | | Command | Output |
 |---|---|---|
 | Command line program | `cargo build --profile fast -p kfxconv` | `target/fast/kfxconv` |
-| Calibre plugin | `python3 calibre-plugin/build.py` | `target/kfxconv-calibre-<platform>.zip` |
+| Release zip, with the Calibre plugin | `python3 calibre-plugin/build.py` | `target/kfxconv-<version>-<platform>.zip` |
 | Kindle program | `./build-kindle.sh armhf` | `device/extensions/kfxconv/` |
 
 The Kindle program runs on a jailbroken Kindle, and its build needs [some setup](./kfxconv/README.md#build) first.

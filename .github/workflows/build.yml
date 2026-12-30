@@ -36,7 +36,7 @@ jobs:
             CARGO_INCREMENTAL: 0
 
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
               with:
                   ref: ${{ inputs.ref || github.sha }}
 
@@ -44,7 +44,7 @@ jobs:
               id: name
               run: echo "artifact=kfxconv-$(git rev-parse --short=7 HEAD)" >>"$GITHUB_OUTPUT"
 
-            - uses: actions/cache@v4
+            - uses: actions/cache@v6
               with:
                   path: |
                       ~/.cargo/registry
@@ -57,7 +57,7 @@ jobs:
                   cargo build --profile fast -p kfxconv --features nbk --bin kfxconv --bin kfx-compare
                   strip target/fast/kfxconv target/fast/kfx-compare
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: ${{ steps.name.outputs.artifact }}
                   # kfxconv looks for dictionaries/japanese/ipadic above itself: the

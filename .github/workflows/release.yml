@@ -1,14 +1,17 @@
 # Release attaches these to the release of a kfxconv-vX.Y.Z tag:
 #
-#   kfxconv-<tag version>-<platform>.zip   the command line program, one per platform
-#   kfxconv-calibre.zip                    the Calibre plugin, for every platform
-#   kfxconv-dictionaries.zip               IPADIC, for Japanese word segmentation
+#   kfxconv-<version>-<platform>.zip   for linux, macos and windows: the command
+#                                      line program, which Calibre also loads as a plugin
+#   kfxconv-dictionaries.zip           IPADIC, for Japanese word segmentation
 #
 # release-check.sh parses the tag and prints the grammar on a tag it rejects.
-# A manual run builds the same files and keeps them as artifacts. The Kindle
-# program is built by a manual run that asks for it:
 #
-#   gh workflow run release.yml -R <repo> -f kindle=true
+# A manual run builds the same files and keeps them as artifacts. One on main
+# also fills the cache of compiled dependencies: a release can read main's
+# cache, and no release can read another's.
+#
+#   gh workflow run release.yml -R <repo>
+#   gh workflow run release.yml -R <repo> -f kindle=true   # the Kindle program too
 
 name: Release
 
@@ -38,7 +41,7 @@ jobs:
         outputs:
             version: ${{ steps.scope.outputs.kfxconv_version }}
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
               with:
                   # release-check.sh reads every tag and the history behind it.
                   fetch-depth: 0
@@ -66,8 +69,8 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 60
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/cache@v4
+            - uses: actions/checkout@v7
+            - uses: actions/cache@v6
               with:
                   path: |
                       ~/.cargo/registry
@@ -84,78 +87,100 @@ jobs:
         strategy:
             matrix:
                 include:
-                    - platform: linux-x64
+                    - platform: linux
                       os: ubuntu-latest
-                    - platform: linux-arm64
-                      os: ubuntu-24.04-arm
                     - platform: macos
                       os: macos-latest
-                    - platform: windows-x64
+                    - platform: windows
                       os: windows-latest
         runs-on: ${{ matrix.os }}
         timeout-minutes: 90
+        env:
+            ZIP: target/kfxconv-${{ needs.scope.outputs.version }}-${{ matrix.platform }}.zip
+            # The Linux installer runs as root and can leave the default folder to root.
+            CALIBRE_CONFIG_DIRECTORY: ${{ github.workspace }}/calibre-config
         defaults:
             run:
                 shell: bash
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/cache@v4
+            - uses: actions/checkout@v7
+            - uses: actions/cache@v6
               with:
                   path: |
                       ~/.cargo/registry
                       ~/.cargo/git
-                  key: calibre-plugin-${{ matrix.platform }}-${{ hashFiles('Cargo.lock') }}
+                      target
+                      !target/*.zip
+                  key: release-${{ matrix.platform }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
             - name: Build
               run: python3 calibre-plugin/build.py --platform ${{ matrix.platform }} --profile release
 
-            - name: Convert a book
+            - name: Convert a book on the command line
               run: |
                   cp kfxconv/tests/fixtures/*人間失格.epub book.epub
-                  target/programs/${{ matrix.platform }}/kfxconv convert book.epub book.kfx
+                  unzip -q "$ZIP" -d unzipped
+                  unzipped/kfxconv convert book.epub cli.kfx
                   # A KFX container opens with these four bytes.
-                  test "$(head -c 4 book.kfx)" = CONT
+                  test "$(head -c 4 cli.kfx)" = CONT
 
-            - uses: actions/upload-artifact@v4
+            - name: Run the Intel half on macOS
+              if: runner.os == 'macOS'
+              run: |
+                  softwareupdate --install-rosetta --agree-to-license || true
+                  arch -x86_64 unzipped/kfxconv convert book.epub intel.kfx
+                  test "$(head -c 4 intel.kfx)" = CONT
+
+            - name: Install Calibre on Linux
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update -q
+                  sudo apt-get install -qy libegl1 libopengl0 libxcb-cursor0 libxkbcommon0 libnss3 libasound2t64
+                  curl -sSf https://download.calibre-ebook.com/linux-installer.sh | sudo sh /dev/stdin
+                  echo QT_QPA_PLATFORM=offscreen >>"$GITHUB_ENV"
+
+            - name: Install Calibre on macOS
+              if: runner.os == 'macOS'
+              run: |
+                  brew install --cask calibre
+                  echo /Applications/calibre.app/Contents/MacOS >>"$GITHUB_PATH"
+
+            - name: Install Calibre on Windows
+              if: runner.os == 'Windows'
+              run: |
+                  choco install calibre -y --no-progress
+                  echo 'C:\Program Files\Calibre2' >>"$GITHUB_PATH"
+
+            - name: Convert a book in Calibre
+              run: |
+                  calibre-customize -a "$ZIP"
+                  ebook-convert book.epub calibre.kfx
+                  test "$(head -c 4 calibre.kfx)" = CONT
+
+            - uses: actions/upload-artifact@v7
               with:
-                  name: program-${{ matrix.platform }}
-                  path: target/programs/${{ matrix.platform }}
+                  name: zip-${{ matrix.platform }}
+                  path: ${{ env.ZIP }}
                   if-no-files-found: error
 
-    package:
-        name: Package
-        needs: [scope, test, build]
+    publish:
+        name: Publish
+        needs: [test, build]
         runs-on: ubuntu-latest
         permissions:
             contents: write
-        env:
-            VERSION: ${{ needs.scope.outputs.version }}
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/download-artifact@v4
+            - uses: actions/checkout@v7
+            - uses: actions/download-artifact@v8
               with:
-                  pattern: program-*
-                  path: programs
+                  pattern: zip-*
+                  path: dist
+                  merge-multiple: true
 
-            - name: Package
+            - name: Add the dictionary
               run: |
-                  set -eu
-                  mkdir -p dist target/programs
-                  for dir in programs/program-*; do
-                      platform="${dir#programs/program-}"
-                      mv "$dir" "target/programs/$platform"
-                      # An artifact does not keep the executable bit.
-                      chmod +x "target/programs/$platform"/kfxconv*
-                      stage="stage/kfxconv-$VERSION-$platform"
-                      mkdir -p "$stage"
-                      cp "target/programs/$platform"/kfxconv* kfxconv/LICENSE kfxconv/NOTICE "$stage"
-                      (cd stage && zip -qr "../dist/kfxconv-$VERSION-$platform.zip" "kfxconv-$VERSION-$platform")
-                  done
-                  python3 calibre-plugin/build.py --pack-all
-                  mv target/kfxconv-calibre.zip dist/
                   git archive --format=zip -o dist/kfxconv-dictionaries.zip HEAD dictionaries
                   ls -lh dist
-                  unzip -l dist/kfxconv-calibre.zip
 
             - name: Attach to the release
               if: github.event_name == 'release'
@@ -167,7 +192,7 @@ jobs:
 
             - name: Keep the files of a manual run
               if: github.event_name != 'release'
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: release-files
                   path: dist
@@ -178,7 +203,7 @@ jobs:
         needs: scope
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
 
             # `--features native` is build-kindle.sh's feature set.
             - name: Lint and test the Kindle feature set
@@ -198,7 +223,7 @@ jobs:
                   ./build-kindle.sh armhf
                   ./build-kindle.sh armsf
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: kfxconv-kindle
                   path: device/extensions/kfxconv
