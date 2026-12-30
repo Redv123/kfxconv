@@ -791,9 +791,7 @@ fn encode_packed(
                 _ => INT_YUV444,
             };
             Ok(color::encode_color_prebias(
-                &rp,
-                &gp,
-                &bp,
+                |i| [rp[i], gp[i], bp[i]],
                 w,
                 h,
                 qp,
@@ -1114,9 +1112,7 @@ pub fn encode_typed(
         let (rp, gp, bp) = convert::rgbe_prebias(planes, opts.scaled);
         let owned_plan = resolve_qp_plan(&opts, &geom)?;
         return Ok(color::encode_color_prebias(
-            &rp,
-            &gp,
-            &bp,
+            |i| [rp[i], gp[i], bp[i]],
             w,
             h,
             qp,
@@ -1290,9 +1286,7 @@ pub fn encode_typed(
                 _ => INT_YUV444,
             };
             Ok(color::encode_color_prebias(
-                &rp,
-                &gp,
-                &bp,
+                |i| [rp[i], gp[i], bp[i]],
                 w,
                 h,
                 qp,

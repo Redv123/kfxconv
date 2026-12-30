@@ -33,6 +33,24 @@ pub fn rgb_to_yuv444(r: i32, g: i32, b: i32) -> (i32, i32, i32) {
     (y, u, v)
 }
 
+/// The source coordinate a padded grid shows at `i`, for `len` samples placed
+/// at `offset`: the nearest edge outside them.
+fn padded_index(i: usize, offset: usize, len: usize) -> usize {
+    i.saturating_sub(offset).min(len - 1)
+}
+
+/// The pre-bias samples of 8-bit RGB planes, converted as they are read.
+fn u8_samples<'a>(
+    r: &'a [u8],
+    g: &'a [u8],
+    b: &'a [u8],
+    scaled: bool,
+) -> impl Fn(usize) -> [i32; 3] + 'a {
+    let every: Vec<u8> = (0..=u8::MAX).collect();
+    let converted = super::convert::u8_prebias(&every, scaled);
+    move |i| [r[i], g[i], b[i]].map(|v| converted[v as usize])
+}
+
 /// Pad one plane to a 16-aligned grid with edge replication, placing the
 /// content at `(top, left)`.
 fn pad_plane(
@@ -46,9 +64,9 @@ fn pad_plane(
 ) -> Vec<i32> {
     let mut p = vec![0i32; pw * ph];
     for y in 0..ph {
-        let sy = y.saturating_sub(top).min(hu - 1);
+        let sy = padded_index(y, top, hu);
         for x in 0..pw {
-            p[y * pw + x] = src[sy * wu + x.saturating_sub(left).min(wu - 1)];
+            p[y * pw + x] = src[sy * wu + padded_index(x, left, wu)];
         }
     }
     p
@@ -178,11 +196,9 @@ impl ColorPlane {
     /// Pad RGB to the 16-aligned MB grid, forward-color-transform to centered
     /// YUV 4:4:4, forward-transform + quantize every MB per component, and
     /// initialize the YUV adaptive entropy state.
-    pub(super) fn new(r: &[i32], g: &[i32], b: &[i32], w: u32, h: u32, qp: QpSet) -> Self {
+    pub(super) fn new(rgb: impl Fn(usize) -> [i32; 3], w: u32, h: u32, qp: QpSet) -> Self {
         Self::new_fmt(
-            r,
-            g,
-            b,
+            rgb,
             w,
             h,
             qp,
@@ -197,12 +213,12 @@ impl ColorPlane {
         )
     }
 
-    /// [`Self::new`] generalized over chroma sampling and `bands_present`.
+    /// [`Self::new`] generalized over chroma sampling and `bands_present`. `rgb`
+    /// gives the pre-bias sample at a row-major pixel index: read one at a time,
+    /// it spares three `i32` planes, and their padded copies, beside `buf_grid`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new_fmt(
-        r: &[i32],
-        g: &[i32],
-        b: &[i32],
+        rgb: impl Fn(usize) -> [i32; 3],
         w: u32,
         h: u32,
         qp: QpSet,
@@ -263,22 +279,22 @@ impl ColorPlane {
         );
         let (mbw, mbh) = (pw / 16, ph / 16);
 
-        // Pad the pre-bias RGB; `super::convert` has already centered it.
-        let (rp, gp, bp) = (
-            pad_plane(r, wu, hu, pw, ph, top, left),
-            pad_plane(g, wu, hu, pw, ph, top, left),
-            pad_plane(b, wu, hu, pw, ph, top, left),
-        );
+        // Pad by edge replication; `super::convert` has already centered the samples.
         let mut yuv = [
             vec![0i32; pw * ph],
             vec![0i32; pw * ph],
             vec![0i32; pw * ph],
         ];
-        for i in 0..pw * ph {
-            let (y, u, v) = rgb_to_yuv444(rp[i], gp[i], bp[i]);
-            yuv[0][i] = y;
-            yuv[1][i] = u;
-            yuv[2][i] = v;
+        for py in 0..ph {
+            let sy = padded_index(py, top, hu);
+            for px in 0..pw {
+                let [r, g, b] = rgb(sy * wu + padded_index(px, left, wu));
+                let (y, u, v) = rgb_to_yuv444(r, g, b);
+                let i = py * pw + px;
+                yuv[0][i] = y;
+                yuv[1][i] = u;
+                yuv[2][i] = v;
+            }
         }
 
         // Decimate chroma per format (444 → 422 horizontally, → 420 vertically
@@ -1028,9 +1044,7 @@ impl codestream::TileEncode for AlphaPair<'_> {
 /// (`24bppRGB` / `INT_YUV444 → OUT_RGB`), ALL_BANDS (DC + LP + HP + flexbits).
 /// Lossless 4:4:4 round-trips bit-exactly; `QP > 0` is lossy.
 pub fn encode_color(r: &[u8], g: &[u8], b: &[u8], w: u32, h: u32, qp: QpSet) -> Vec<u8> {
-    let conv = super::convert::u8_prebias;
-    let (rp, gp, bp) = (conv(r, false), conv(g, false), conv(b, false));
-    let mut plane = ColorPlane::new(&rp, &gp, &bp, w, h, qp);
+    let mut plane = ColorPlane::new(u8_samples(r, g, b, false), w, h, qp);
     let mut bw = BitWriter::new();
     codestream::write_image_header(&mut bw, w, h, OUT_RGB, false, false);
     codestream::write_image_plane_header_color_allbands(&mut bw, qp.dc, qp.lp, qp.hp);
@@ -1079,12 +1093,8 @@ pub fn encode_color_options(
     frequency: bool,
     plan: Option<&super::quant::QpPlan>,
 ) -> Vec<u8> {
-    let conv = super::convert::u8_prebias;
-    let (rp, gp, bp) = (conv(r, scaled), conv(g, scaled), conv(b, scaled));
     encode_color_prebias(
-        &rp,
-        &gp,
-        &bp,
+        u8_samples(r, g, b, scaled),
         w,
         h,
         qp,
@@ -1103,14 +1113,12 @@ pub fn encode_color_options(
     )
 }
 
-/// Depth-general 3-plane color driver: `r`/`g`/`b` already forward-converted
-/// to the pre-bias domain ([`super::convert`]), `depth` carried into the
-/// image + plane headers, `guid` into the container.
+/// Depth-general 3-plane color driver: `rgb` gives samples already
+/// forward-converted to the pre-bias domain ([`super::convert`]), `depth` is
+/// carried into the image + plane headers, `guid` into the container.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_color_prebias(
-    r: &[i32],
-    g: &[i32],
-    b: &[i32],
+    rgb: impl Fn(usize) -> [i32; 3],
     w: u32,
     h: u32,
     qp: QpSet,
@@ -1129,7 +1137,7 @@ pub(super) fn encode_color_prebias(
 ) -> Vec<u8> {
     let trim = if bands == ALL_BANDS { trim } else { 0 };
     let mut plane = ColorPlane::new_fmt(
-        r, g, b, w, h, qp, fmt, bands, scaled, window, overlap, tiles.0, tiles.1, plan,
+        rgb, w, h, qp, fmt, bands, scaled, window, overlap, tiles.0, tiles.1, plan,
     );
     plane.trim = trim as u32;
     let mut spec = codestream::ImageHeaderSpec::new(w, h, out_clr_fmt);
@@ -1280,9 +1288,7 @@ pub(super) fn encode_color_alpha_prebias(
 ) -> Vec<u8> {
     let plan = super::quant::QpPlan::uniform(qp, chroma_qp);
     let mut primary = ColorPlane::new_fmt(
-        r,
-        g,
-        b,
+        |i| [r[i], g[i], b[i]],
         w,
         h,
         qp,

@@ -125,7 +125,7 @@ pub(super) fn encode_asset_for_kfx(
     }
     #[cfg(feature = "svg")]
     if let Some(img) = crate::image::svg::rasterize(data, language)
-        && let Some(jxr) = encode_dynimg_jxr(&img, mode)
+        && let Some(jxr) = encode_dynimg_jxr(img, mode)
     {
         return jxr;
     }
@@ -137,14 +137,15 @@ pub(super) fn encode_asset_for_kfx(
 /// aren't a decodable raster or exceed the encoder's range.
 pub(super) fn encode_jxr_asset(data: &[u8], mode: crate::jxr::ColorMode) -> Option<Vec<u8>> {
     let img = ::image::load_from_memory(data).ok()?;
-    encode_dynimg_jxr(&img, mode)
+    encode_dynimg_jxr(img, mode)
 }
 
 /// Encode a decoded raster as JPEG-XR in the requested
 /// [`ColorMode`][crate::jxr::ColorMode]. Shared by [`encode_jxr_asset`] and the
-/// fixed-layout manga thumbnailer.
+/// fixed-layout manga thumbnailer. Takes the raster to free it before the encode,
+/// where memory peaks.
 pub(super) fn encode_dynimg_jxr(
-    img: &::image::DynamicImage,
+    img: ::image::DynamicImage,
     mode: crate::jxr::ColorMode,
 ) -> Option<Vec<u8>> {
     use crate::jxr::{ChromaSampling, ColorMode, EncodeOptions, ImageInput, encode_with_options};
@@ -155,10 +156,8 @@ pub(super) fn encode_dynimg_jxr(
     // Flatten alpha over white first, matching the JPEG path's
     // `flatten_to_rgb`: the plate formats here (8bppGray, 24bppRGB) carry none,
     // and `to_luma8`/`to_rgb8` drop the channel without compositing.
-    let flattened;
     let img = if img.color().has_alpha() {
-        flattened = crate::image::jpeg::flatten_alpha_over_white(img);
-        &flattened
+        crate::image::jpeg::flatten_alpha_over_white(&img)
     } else {
         img
     };
@@ -183,6 +182,7 @@ pub(super) fn encode_dynimg_jxr(
             return None;
         }
     };
+    drop(img);
     let input = ImageInput {
         width: w,
         height: h,

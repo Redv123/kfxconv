@@ -714,7 +714,7 @@ fn split_spread_image(
         let half = img.crop_imm(x, 0, cw, h);
         let (thumb, tw, th) = manga_thumbnail_of(&half, mode).unwrap_or((Vec::new(), 0, 0));
         let encoded = encode_page_jpeg(&half, mode, GRAY_JPEG_QUALITY)
-            .or_else(|| encode_dynimg_jxr(&half, mode))?;
+            .or_else(|| encode_dynimg_jxr(half, mode))?;
         Some(MangaEnc {
             img: encoded,
             w: cw,
@@ -758,7 +758,7 @@ fn manga_thumbnail_of(
     let thumb = img.thumbnail(MANGA_THUMB_W, MANGA_THUMB_H);
     let (tw, th) = (thumb.width(), thumb.height());
     let bytes = encode_page_jpeg(&thumb, mode, GRAY_THUMB_QUALITY)
-        .or_else(|| encode_dynimg_jxr(&thumb, mode))?;
+        .or_else(|| encode_dynimg_jxr(thumb, mode))?;
     Some((bytes, tw, th))
 }
 
