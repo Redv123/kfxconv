@@ -1,0 +1,93 @@
+# Calibre plugin builds one zip per platform, each on its own system, and
+# converts a book with it in Calibre before keeping it.
+#
+#   gh workflow run calibre-plugin.yml -R <repo>
+#   gh run download -R <repo>
+
+name: Calibre plugin
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    plugin:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - platform: linux-x64
+                      os: ubuntu-latest
+                    - platform: linux-arm64
+                      os: ubuntu-24.04-arm
+                    - platform: macos
+                      os: macos-latest
+                    - platform: windows-x64
+                      os: windows-latest
+        name: ${{ matrix.platform }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 90
+        env:
+            CARGO_INCREMENTAL: 0
+            ZIP: target/bokai-kfx-output-${{ matrix.platform }}.zip
+        defaults:
+            run:
+                shell: bash
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/.cargo/registry
+                      ~/.cargo/git
+                  key: calibre-plugin-${{ matrix.platform }}-${{ hashFiles('Cargo.lock') }}
+
+            - name: Build
+              run: python3 calibre-plugin/build.py --platform ${{ matrix.platform }} --profile release
+
+            - name: Install Calibre on Linux
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update -q
+                  sudo apt-get install -qy libegl1 libopengl0 libxcb-cursor0 libxkbcommon0 libnss3 libasound2t64
+                  curl -sSf https://download.calibre-ebook.com/linux-installer.sh | sudo sh /dev/stdin
+                  echo QT_QPA_PLATFORM=offscreen >>"$GITHUB_ENV"
+
+            - name: Install Calibre on macOS
+              if: runner.os == 'macOS'
+              run: |
+                  brew install --cask calibre
+                  echo /Applications/calibre.app/Contents/MacOS >>"$GITHUB_PATH"
+
+            - name: Install Calibre on Windows
+              if: runner.os == 'Windows'
+              run: |
+                  choco install calibre -y --no-progress
+                  echo 'C:\Program Files\Calibre2' >>"$GITHUB_PATH"
+
+            - name: Convert a book in Calibre
+              run: |
+                  calibre-customize -a "$ZIP"
+                  cp bokai/tests/fixtures/*人間失格.epub book.epub
+                  ebook-convert book.epub book.kfx
+                  # A KFX container opens with these four bytes.
+                  test "$(head -c 4 book.kfx)" = CONT
+
+            - name: Run the Intel half on macOS
+              if: runner.os == 'macOS'
+              run: |
+                  softwareupdate --install-rosetta --agree-to-license || true
+                  unzip -jo "$ZIP" bundle/bokai -d intel
+                  chmod +x intel/bokai
+                  arch -x86_64 intel/bokai convert book.epub intel.kfx
+                  test "$(head -c 4 intel.kfx)" = CONT
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: bokai-kfx-output-${{ matrix.platform }}
+                  path: ${{ env.ZIP }}
+                  if-no-files-found: error

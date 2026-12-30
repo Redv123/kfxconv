@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Calibre output plugin: writes KFX by handing Calibre's EPUB to bokai."""
 
+import errno
 import os
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -21,10 +23,12 @@ EPUB_OPTIONS = {
 
 class BokaiKFXOutput(OutputFormatPlugin):
     name = 'bokai KFX Output'
-    author = 'sidle'
+    author = 'Redv123'
     description = 'Convert books to KFX with bokai'
     version = (0, 1, 0)
     minimum_calibre_version = (6, 0, 0)
+    # build.py narrows this to the system of the bokai it puts in.
+    supported_platforms = ['linux', 'osx', 'windows']
     file_type = 'kfx'
     commit_name = 'bokai_kfx_output'
 
@@ -139,8 +143,17 @@ class BokaiKFXOutput(OutputFormatPlugin):
                 env['BOKAI_IPADIC'] = ipadic
         log.info('Running:', ' '.join(cmd))
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        process = subprocess.run(
-            cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        try:
+            process = subprocess.run(
+                cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                creationflags=flags)
+        except OSError as e:
+            if e.errno == errno.ENOEXEC or getattr(e, 'winerror', None) in (193, 216):
+                cpu = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+                raise RuntimeError(
+                    f'{self.name}: this copy of the plugin is for another kind of processor. '
+                    f'Install the one for {platform.system()} {cpu}.') from e
+            raise
         for line in process.stdout.decode('utf-8', 'replace').splitlines():
             log.info(line)
         if process.returncode != 0:
