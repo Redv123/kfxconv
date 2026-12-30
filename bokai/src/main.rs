@@ -1997,12 +1997,12 @@ fn write_export(
     if !in_place {
         std::fs::rename(&partial, &target).map_err(|e| format!("Failed to write output: {e}"))?;
     }
-    if compressed && written < source && !quiet {
-        let mb = |bytes: u64| bytes as f64 / 1e6;
+    let saved = source.saturating_sub(written) * 100 / source.max(1);
+    if compressed && saved > 0 && !quiet {
         eprintln!(
-            "Compressed the pictures from {:.1} MB to {:.1} MB; --keep-images keeps them as they are.",
-            mb(source),
-            mb(written)
+            "Pictures: {} → {} ({saved}% smaller)",
+            human_size(source as usize),
+            human_size(written as usize)
         );
     }
 
