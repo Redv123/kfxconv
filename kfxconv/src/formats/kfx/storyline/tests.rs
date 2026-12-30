@@ -1082,6 +1082,63 @@ fn text_emphasis_sets_the_marks_and_their_color() {
     assert_eq!(run.get(S::TextEmphasisColor), Some(&blue));
 }
 
+/// CSS does not inherit a background or an edge, but text nested in an inline
+/// that has one stands on it: a background goes on each run, and an edge
+/// around several runs is one event over them, or each would be boxed.
+#[test]
+fn a_nested_run_keeps_the_background_and_edge_around_it() {
+    use KfxSymbol as S;
+    let css = ".g { background-color: #ccc } .e { border-bottom: 1px solid }";
+    let (bold, ground, edge) = (S::FontWeight, S::TextBackgroundColor, S::BorderStyleBottom);
+    let link = S::LinkTo;
+    for (body, expected) in [
+        (
+            "<span class='e'><b>ab</b></span>",
+            vec![(0, 2, vec![bold, edge])],
+        ),
+        (
+            "<span class='e'>a<b>b</b>c</span>",
+            vec![(0, 3, vec![edge]), (1, 1, vec![bold])],
+        ),
+        (
+            "<span class='g'>a<b>b</b></span>",
+            vec![(0, 1, vec![ground]), (1, 1, vec![bold, ground])],
+        ),
+        (
+            "<span class='g'><span class='e'>a<b>b</b></span></span>",
+            vec![(0, 2, vec![ground, edge]), (1, 1, vec![bold])],
+        ),
+        // One link over the box, not one more on each run in it.
+        (
+            "<a class='e' href='https://example.com/'>a<b>b</b></a>",
+            vec![(0, 2, vec![edge, link]), (1, 1, vec![bold])],
+        ),
+        // A picture has no text to box.
+        ("x<span class='e'><img src='l.png'></span>", vec![]),
+    ] {
+        let (out, ctx) = export_html_with(&format!("<p>{body}</p>"), css, S::HorizontalTb);
+        let events = out[0].field(S::StyleEvents).and_then(|e| e.as_list());
+        let found: Vec<_> = events
+            .unwrap_or_default()
+            .iter()
+            .map(|e| {
+                let int = |s| struct_field(e, s).and_then(|v| v.as_int()).unwrap();
+                let style = struct_field(e, S::Style)
+                    .and_then(|s| s.as_symbol())
+                    .and_then(|s| ctx.style_registry.style_by_symbol(s))
+                    .unwrap();
+                let mut states: Vec<S> = [bold, ground, edge]
+                    .into_iter()
+                    .filter(|s| style.get(*s).is_some())
+                    .collect();
+                states.extend(struct_field(e, link).map(|_| link));
+                (int(S::Offset), int(S::Length), states)
+            })
+            .collect();
+        assert_eq!(found, expected, "{body}");
+    }
+}
+
 /// A ruby's event carries the ruby's own style, or else the one around it.
 #[test]
 fn a_ruby_event_keeps_its_style() {

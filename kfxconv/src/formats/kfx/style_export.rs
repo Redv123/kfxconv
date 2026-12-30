@@ -105,6 +105,9 @@ pub struct RunStyle<'a> {
     /// Properties an outer inline applies to the run without the run's own
     /// style inheriting them.
     pub extras: Vec<KfxProperty>,
+    /// Styles of the inlines around it whose background and edge it draws,
+    /// innermost first.
+    pub around: &'a [StyleId],
 }
 
 impl ExportContext {
@@ -556,14 +559,31 @@ impl ExportContext {
         run: RunStyle<'_>,
         style_pool: &crate::style::StylePool,
     ) -> u64 {
-        let built = self.build_memoized_ir_style(
-            run.style,
-            run.parent,
-            style_pool,
-            run.class_hint,
-            run.is_link,
-            Default::default(),
-        );
+        let mut enclosed = None;
+        // A run its block took over draws its background on the block.
+        for outer in run.around.iter().filter(|id| **id != run.parent) {
+            if let Some(outer) = style_pool.get(*outer) {
+                enclosed
+                    .get_or_insert_with(|| style_pool.get(run.style).cloned().unwrap_or_default())
+                    .take_inline_box(outer);
+            }
+        }
+        let built = match enclosed {
+            Some(style) => {
+                let parent = (run.parent != StyleId::DEFAULT)
+                    .then(|| style_pool.get(run.parent))
+                    .flatten();
+                Some(self.build_ir_style_inner(&style, parent, run.is_link, Default::default()))
+            }
+            None => self.build_memoized_ir_style(
+                run.style,
+                run.parent,
+                style_pool,
+                run.class_hint,
+                run.is_link,
+                Default::default(),
+            ),
+        };
         if built.is_none() && run.extras.is_empty() {
             return self.cite_default_style();
         }

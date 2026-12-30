@@ -257,6 +257,72 @@ impl ComputedStyle {
         *self == ComputedStyle::default()
     }
 
+    /// Whether an inline box of this style has an edge to draw or space: a
+    /// border, padding or a side margin.
+    pub(crate) fn has_inline_edge(&self) -> bool {
+        let spaced = |length: Length| match length {
+            Length::Auto => false,
+            Length::Px(v)
+            | Length::Pt(v)
+            | Length::Em(v)
+            | Length::Rem(v)
+            | Length::Percent(v)
+            | Length::Viewport(v, _) => v != 0.0,
+        };
+        [
+            (self.border_style_top, self.border_width_top),
+            (self.border_style_right, self.border_width_right),
+            (self.border_style_bottom, self.border_width_bottom),
+            (self.border_style_left, self.border_width_left),
+        ]
+        .iter()
+        .any(|(style, width)| style.draws() && (*width == Length::Auto || spaced(*width)))
+            || [
+                self.padding_top,
+                self.padding_right,
+                self.padding_bottom,
+                self.padding_left,
+                self.margin_left,
+                self.margin_right,
+            ]
+            .into_iter()
+            .any(spaced)
+    }
+
+    /// Take the background, and each side of the edge, this style leaves
+    /// unstated from `outer`, the style of an inline box around it.
+    pub(crate) fn take_inline_box(&mut self, outer: &ComputedStyle) {
+        self.background_color = self.background_color.or(outer.background_color);
+        macro_rules! side {
+            ($($style:ident, $width:ident, $color:ident;)+) => {$(
+                if !self.$style.draws() {
+                    self.$style = outer.$style;
+                    self.$width = outer.$width;
+                    self.$color = outer.$color;
+                }
+            )+};
+        }
+        side! {
+            border_style_top, border_width_top, border_color_top;
+            border_style_right, border_width_right, border_color_right;
+            border_style_bottom, border_width_bottom, border_color_bottom;
+            border_style_left, border_width_left, border_color_left;
+        }
+        macro_rules! length {
+            ($($field:ident)+) => {$(
+                if self.$field == Length::Auto {
+                    self.$field = outer.$field;
+                }
+            )+};
+        }
+        length! {
+            padding_top padding_right padding_bottom padding_left
+            margin_left margin_right
+            border_radius_top_left border_radius_top_right
+            border_radius_bottom_left border_radius_bottom_right
+        }
+    }
+
     // --- Modifier checks for exporters ---
 
     /// Check if the style is bold (font-weight >= 700).

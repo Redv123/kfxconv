@@ -453,8 +453,8 @@ fn walk_node_for_export(
         return;
     }
 
-    // Inline elements (Link, Inline, Ruby, Math): `emit_inline_content_flat`, its
-    // style_events never overlapping, each carrying its ancestors' state.
+    // Inline elements (Link, Inline, Ruby, Math): `emit_inline_content_flat`, each
+    // style_event carrying its ancestors' state.
     if matches!(
         node.role,
         Role::Link | Role::Inline | Role::Ruby | Role::Math
@@ -1017,9 +1017,11 @@ fn collect_column_format(
         .collect()
 }
 
-// Inline flattening: nested Link/Inline/Text become flat KFX style_events over
+// Inline flattening: nested Link/Inline/Text become KFX style_events over
 // disjoint text ranges, one per text leaf, each carrying its ancestors'
-// attributes.
+// attributes. An inline with an edge (a border, padding, a side margin) over
+// several leaves has one event more, over all of them, as Kindle Previewer
+// writes it: an edge on each leaf would box each on its own.
 
 /// Active state during inline flattening - accumulated from ancestors.
 #[derive(Clone, Default)]
@@ -1049,6 +1051,11 @@ pub(super) struct InlineState {
     raised: Option<crate::style::VerticalAlign>,
     /// Inside a drop cap's span, whose size and place its block states.
     drop_cap: bool,
+    /// Styles of the inlines around the active one whose background or edge
+    /// the run draws, innermost first: CSS does not inherit them.
+    around: Vec<crate::style::StyleId>,
+    /// The active style is drawn by a `FlatSegment::BoxStart` around the run.
+    boxed: bool,
 }
 
 impl InlineState {
@@ -1117,6 +1124,11 @@ pub(super) enum FlatSegment {
     Marker {
         state: InlineState,
     },
+    /// Opens the event over an inline with an edge, up to its `BoxEnd`.
+    BoxStart {
+        state: InlineState,
+    },
+    BoxEnd,
 }
 
 /// The most characters taken for a drop cap: as many as Kindle Previewer was
@@ -1244,7 +1256,22 @@ pub(super) fn flatten_inline_content(
         Role::Ruby => state.style.is_none() || chapter.semantics.class(node_id).is_some(),
         _ => false,
     };
-    let effective_state = InlineState {
+    let own_style = chapter.styles.get(node.style);
+    let has_edge = styles_run
+        && node.role != Role::Math
+        && own_style.is_some_and(crate::style::ComputedStyle::has_inline_edge);
+    let mut around = state.around;
+    if styles_run
+        && !state.boxed
+        && let Some(outer) = state.style
+        && chapter
+            .styles
+            .get(outer)
+            .is_some_and(|s| s.background_color.is_some())
+    {
+        around.insert(0, outer);
+    }
+    let mut effective_state = InlineState {
         // Links: propagate down (newest wins if nested)
         link_to: chapter
             .semantics
@@ -1301,7 +1328,16 @@ pub(super) fn flatten_inline_content(
         } else {
             state.raised
         },
+        around,
+        boxed: state.boxed && !styles_run,
     };
+    // Inside an edge, runs are written as if its event held them already.
+    let edge = (has_edge && !effective_state.drop_cap).then(|| {
+        let outside = effective_state.clone();
+        effective_state.around.clear();
+        effective_state.boxed = true;
+        (outside, segments.len())
+    });
 
     match node.role {
         // Text leaves: emit a segment with the accumulated state.
@@ -1399,6 +1435,81 @@ pub(super) fn flatten_inline_content(
             }
         }
     }
+
+    if let Some((outside, start)) = edge {
+        enclose(outside, start, segments);
+    }
+}
+
+/// Draw the edge of the inline `outside` is the state of around
+/// `segments[start..]`, its content: on the one run or box that is all of it,
+/// else as a box over them.
+fn enclose(outside: InlineState, start: usize, segments: &mut Vec<FlatSegment>) {
+    let content = &mut segments[start..];
+    // Runs and boxes not inside another box.
+    let mut depth = 0;
+    let mut outermost = Vec::new();
+    for (i, segment) in content.iter().enumerate() {
+        match segment {
+            FlatSegment::Marker { .. } => {}
+            FlatSegment::BoxEnd => depth -= 1,
+            _ => {
+                if depth == 0 {
+                    outermost.push(i);
+                }
+                depth += i32::from(matches!(segment, FlatSegment::BoxStart { .. }));
+            }
+        }
+    }
+    if let [only] = outermost[..]
+        && let FlatSegment::Text { state, .. } | FlatSegment::BoxStart { state } =
+            &mut content[only]
+    {
+        if state.boxed {
+            state.boxed = false;
+        } else {
+            state.around.extend(outside.style);
+        }
+        state.around.extend(outside.around);
+        return;
+    }
+    // A picture alone has no text to lay an event over.
+    if !content
+        .iter()
+        .any(|s| matches!(s, FlatSegment::Text { .. }))
+    {
+        return;
+    }
+    // The box carries the link it stands in. Pictures keep their own: a
+    // linked one takes its place in the line from it.
+    let linked = outside.link_node.is_some()
+        && !content
+            .iter()
+            .any(|s| matches!(s, FlatSegment::Image { .. }));
+    if linked {
+        for segment in content {
+            if let FlatSegment::Text { state, .. }
+            | FlatSegment::Math { state, .. }
+            | FlatSegment::BoxStart { state } = segment
+                && state.link_node == outside.link_node
+            {
+                state.link_to = None;
+                state.link_node = None;
+                state.epub_type = None;
+            }
+        }
+    }
+    let mut state = outside;
+    // Its first run makes the anchor.
+    state.element_id = None;
+    state.node_id = None;
+    state.ruby_annotation = None;
+    if !linked {
+        state.link_to = None;
+        state.link_node = None;
+    }
+    segments.insert(start, FlatSegment::BoxStart { state });
+    segments.push(FlatSegment::BoxEnd);
 }
 
 /// A zero-length span registering `state`'s anchor at the current text offset;
@@ -1504,6 +1615,27 @@ fn emit_flattened_segments(
                 }
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
+            FlatSegment::BoxStart { state } => {
+                let is_link = state.link_to.is_some();
+                let role = if is_link { Role::Link } else { Role::Inline };
+                let mut span = SpanStart::new(role, 0, 0);
+                span.style_symbol = state.style.map(|style| {
+                    ctx.register_run_style(
+                        RunStyle {
+                            style,
+                            parent: block_style,
+                            class_hint: state.class_hint.as_deref(),
+                            is_link,
+                            around: &state.around,
+                            ..Default::default()
+                        },
+                        &chapter.styles,
+                    )
+                });
+                state.describe(&mut span, ctx);
+                stream.push(KfxToken::StartSpan(span));
+            }
+            FlatSegment::BoxEnd => stream.push(KfxToken::EndSpan),
             FlatSegment::Math { .. } => {}
             FlatSegment::Text { text, state, leaf } => {
                 // A vertical run whose style is `TextCombineUpright::All`
@@ -1534,10 +1666,28 @@ fn emit_flattened_segments(
                         },
                         &chapter.styles,
                     );
+                    // The background and edge around it are the line's, drawn
+                    // by an event over the element.
+                    if let [style, around @ ..] = &state.around[..] {
+                        let mut span = SpanStart::new(Role::Inline, 0, 0);
+                        span.style_symbol = Some(ctx.register_run_style(
+                            RunStyle {
+                                style: *style,
+                                parent: block_style,
+                                around,
+                                ..Default::default()
+                            },
+                            &chapter.styles,
+                        ));
+                        stream.push(KfxToken::StartSpan(span));
+                    }
                     stream.push(KfxToken::InlineElement(InlineElement {
                         text,
                         style_symbol,
                     }));
+                    if !state.around.is_empty() {
+                        stream.push(KfxToken::EndSpan);
+                    }
                     continue;
                 }
 
@@ -1594,6 +1744,8 @@ fn emit_flattened_segments(
                             },
                             &chapter.styles,
                         ));
+                    } else if state.boxed {
+                        // The box around it holds its style.
                     } else if let Some(style_id) = state.style
                         && let Some(raised) = state.raised.filter(|_| {
                             chapter.styles.get(style_id).is_none_or(|s| {
@@ -1619,6 +1771,7 @@ fn emit_flattened_segments(
                                 class_hint: state.class_hint.as_deref(),
                                 is_link: state.link_to.is_some(),
                                 extras,
+                                around: &state.around,
                             },
                             &chapter.styles,
                         ));
@@ -1628,6 +1781,7 @@ fn emit_flattened_segments(
                         // `<span id>`) takes no style_event, as in Kindle
                         // Previewer's conversions.
                         if is_link
+                            || !state.around.is_empty()
                             || !ctx.inline_style_adds_nothing(
                                 style_id,
                                 block_style,
@@ -1640,6 +1794,7 @@ fn emit_flattened_segments(
                                     parent: block_style,
                                     class_hint: state.class_hint.as_deref(),
                                     is_link,
+                                    around: &state.around,
                                     ..Default::default()
                                 },
                                 &chapter.styles,
@@ -1688,7 +1843,8 @@ fn emit_flattened_segments(
 }
 
 /// Emit `Link`, `Inline` and `Text` content through the flattening walk, each
-/// style on its innermost run and no two style_events overlapping.
+/// style on its innermost run; two style_events overlap only where one is a
+/// box around the other.
 fn emit_inline_content_flat(
     chapter: &Chapter,
     node_id: NodeId,

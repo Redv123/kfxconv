@@ -98,8 +98,8 @@ pub(super) fn note_classification(epub_type: &str) -> Option<u64> {
 pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue {
     let mut stack: Vec<IonBuilder> = vec![IonBuilder::new()];
 
-    // Span stack: (start_byte_offset, SpanStart info)
-    let mut span_stack: Vec<(usize, SpanStart)> = Vec::new();
+    // Span stack: (start offset, style_events before it, SpanStart info)
+    let mut span_stack: Vec<(usize, usize, SpanStart)> = Vec::new();
 
     for token in tokens {
         match token {
@@ -458,7 +458,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     let in_line = completed.render_inline;
                     if let Some(parent) = stack.last_mut() {
                         let built = completed.build(ctx);
-                        let spanned = span_stack.last().is_some_and(|(_, s)| takes_a_place(s));
+                        let spanned = span_stack.last().is_some_and(|(.., s)| takes_a_place(s));
                         if inline_image && (spanned || parent.has_real_text_so_far()) {
                             // `absorb_inline_image` for an image closing inside a
                             // text-bearing element (`（河出<img/>文庫）`) or under
@@ -514,11 +514,12 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     }
                 }
 
-                span_stack.push((current_offset, span.clone()));
+                let events = stack.last().map_or(0, |b| b.style_events.len());
+                span_stack.push((current_offset, events, span.clone()));
             }
             KfxToken::EndSpan => {
                 // Pop the span and calculate its length
-                if let Some((start_offset, mut span_info)) = span_stack.pop() {
+                if let Some((start_offset, events, mut span_info)) = span_stack.pop() {
                     // Calculate length based on accumulated text in the current element
                     let current_offset = stack.last().map(|b| b.text_len()).unwrap_or(0);
                     let length = current_offset.saturating_sub(start_offset);
@@ -534,7 +535,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         && (span_info.style_symbol.is_some() || !span_info.kfx_attrs.is_empty())
                         && let Some(current) = stack.last_mut()
                     {
-                        current.add_style_event(span_info, ctx);
+                        current.add_style_event(span_info, events, ctx);
                     }
                 }
             }
@@ -768,8 +769,9 @@ impl IonBuilder {
     }
 
     /// Add an inline span to this element, converting a `SpanStart` into the
-    /// style_event struct `{ offset, length, style [, link_to] }`.
-    fn add_style_event(&mut self, span: SpanStart, ctx: &mut ExportContext) {
+    /// style_event struct `{ offset, length, style [, link_to] }`, at `index`
+    /// among the element's: ahead of the events inside it.
+    fn add_style_event(&mut self, span: SpanStart, index: usize, ctx: &mut ExportContext) {
         let mut event_fields = Vec::new();
 
         // Offset and length (required)
@@ -810,7 +812,9 @@ impl IonBuilder {
             }
         }
 
-        self.style_events.push(IonValue::Struct(event_fields));
+        let index = index.min(self.style_events.len());
+        self.style_events
+            .insert(index, IonValue::Struct(event_fields));
     }
 
     /// Finalize and build the Ion struct, creating content reference if text was accumulated.
