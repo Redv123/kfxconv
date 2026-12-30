@@ -1084,6 +1084,22 @@ fn a_heading_and_a_figure_state_what_they_are() {
     let hints: Vec<_> = out.iter().filter_map(|e| e.field(S::LayoutHints)).collect();
     let hint = |s: S| IonValue::List(vec![IonValue::Symbol(s as u64)]);
     assert_eq!(hints, [&hint(S::TreatAsTitle), &hint(S::Figure)]);
+
+    // A table's caption is classified as one, a figure's only hinted at.
+    let row = "<tr><td>x</td></tr>";
+    let caption = IonValue::Symbol(S::Caption as u64);
+    for (body, classified) in [
+        (format!("<table><caption>c</caption>{row}</table>"), 1),
+        ("<figure><figcaption>c</figcaption></figure>".into(), 0),
+    ] {
+        let out = export_html(&body, "");
+        let stated = out.iter().filter_map(|e| e.field(S::YjClassification));
+        assert_eq!(
+            stated.filter(|c| **c == caption).count(),
+            classified,
+            "{body}"
+        );
+    }
 }
 
 #[test]

@@ -130,6 +130,8 @@ pub struct ElementStart {
     pub table_features: bool,
     /// Emit `table_border_collapse: true` and zero border spacing on the table.
     pub table_border_collapse: bool,
+    /// Emit `yj.classification: caption`, a table's own caption.
+    pub table_caption: bool,
     /// A list's marker, or an item's where it departs from its list's.
     pub list_format: ListFormat,
 }
@@ -192,6 +194,7 @@ impl ElementStart {
             list_start: None,
             table_features: false,
             table_border_collapse: false,
+            table_caption: false,
             list_format: ListFormat::default(),
         }
     }

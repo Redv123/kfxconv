@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::html::optimize::predicates::is_inline_role;
 use crate::model::{Chapter, NodeId as IrNodeId, Role};
 use crate::style::{CssDecl, parse_inline_decl};
 
@@ -464,6 +465,9 @@ impl Builder<'_, '_> {
                 if tag == "div" && self.dom.get(parent).tag == "tr" {
                     tag = "td";
                 }
+                if tag == "div" && self.dom.get(parent).tag == "table" {
+                    tag = "caption";
+                }
                 let el = self.dom.sub_element(parent, tag);
                 self.stamp_source_element(id, el);
                 self.stamp_id(id, el);
@@ -513,11 +517,51 @@ impl Builder<'_, '_> {
                     }
                     _ => {}
                 }
-                for child in self.ir.children(id).collect::<Vec<_>>() {
+                let mut children: Vec<IrNodeId> = self.ir.children(id).collect();
+                if tag == "table" {
+                    children = self.walk_table_caption(children, el);
+                }
+                for child in children {
                     self.walk(child, el);
                 }
             }
         }
+    }
+
+    /// Walk what stands in a table outside its rows as its `<caption>`, the one
+    /// place HTML has for it and a table's first child, and return the rest.
+    fn walk_table_caption(&mut self, children: Vec<IrNodeId>, table: dom::NodeId) -> Vec<IrNodeId> {
+        let role = |id: IrNodeId| self.ir.node(id).map(|n| n.role);
+        let (parts, loose): (Vec<_>, Vec<_>) = children.into_iter().partition(|&id| {
+            matches!(
+                role(id),
+                Some(
+                    Role::ColumnGroup
+                        | Role::Column
+                        | Role::TableHead
+                        | Role::TableBody
+                        | Role::TableFoot
+                        | Role::TableRow
+                        | Role::TableCell
+                )
+            )
+        });
+        match loose[..] {
+            [] => {}
+            // The one block is the caption, and keeps its own class and id.
+            [only]
+                if role(only).is_some_and(|r| !is_inline_role(r) && self.block_tag(r) == "div") =>
+            {
+                self.walk(only, table);
+            }
+            _ => {
+                let caption = self.dom.sub_element(table, "caption");
+                for child in loose {
+                    self.walk(child, caption);
+                }
+            }
+        }
+        parts
     }
 
     /// Tag for a block-level role, pre-consolidation. KFX block containers
@@ -550,6 +594,7 @@ impl Builder<'_, '_> {
         }
     }
 }
+
 /// Sanitize a source style name into a valid CSS class name (and matching HTML
 /// `class` attribute).
 pub fn safe_class_name(name: &str) -> String {
@@ -722,6 +767,7 @@ impl StylesheetDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Node;
 
     #[test]
     fn safe_class_name_sanitizes_and_prefixes() {
@@ -770,6 +816,56 @@ mod tests {
                 ".sB:visited { color: purple }",
             ]
         );
+    }
+
+    /// The document `chapter` makes, with no stylesheet of its own.
+    fn emit(chapter: &Chapter) -> String {
+        let opts = ChapterEmit {
+            title: "t",
+            language: "",
+            source_styles: &SourceStyles {
+                named: &HashMap::new(),
+                inline: &HashMap::new(),
+            },
+            href_resolver: &|_| LinkOutcome::Keep,
+            viewport: None,
+            source_elements: SourceElements::Omit,
+            available_assets: None,
+        };
+        emit_chapter(chapter, &opts, &mut HashSet::new())
+    }
+
+    /// Whatever stands in a table outside its rows, marked as a caption or
+    /// not, makes the one `<caption>` that opens it.
+    #[test]
+    fn text_beside_the_rows_of_a_table_is_its_caption() {
+        for (texts, expected) in [
+            (&["a"][..], "<table><caption>a</caption><colgroup>"),
+            (
+                &["a", "b"],
+                "<table><caption><p>a</p><p>b</p></caption><colgroup>",
+            ),
+        ] {
+            let mut chapter = Chapter::new();
+            let add = |chapter: &mut Chapter, parent, role| {
+                let id = chapter.alloc_node(Node::new(role));
+                chapter.append_child(parent, id);
+                id
+            };
+            let table = add(&mut chapter, IrNodeId::ROOT, Role::Table);
+            let columns = add(&mut chapter, table, Role::ColumnGroup);
+            add(&mut chapter, columns, Role::Column);
+            let row = add(&mut chapter, table, Role::TableRow);
+            add(&mut chapter, row, Role::TableCell);
+            for text in texts {
+                let block = add(&mut chapter, table, Role::Paragraph);
+                let range = chapter.append_text(text);
+                let leaf = chapter.alloc_node(Node::text(range));
+                chapter.append_child(block, leaf);
+            }
+            let doc = emit(&chapter);
+            assert!(doc.contains(expected), "{doc}");
+        }
     }
 
     /// Build `<body>` → the given chain of `(tag, style)` boxes.

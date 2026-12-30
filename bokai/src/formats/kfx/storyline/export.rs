@@ -596,6 +596,12 @@ fn walk_node_for_export(
         elem.set_semantic(SemanticTarget::EpubType, epub_type.to_string());
     }
 
+    elem.table_caption = node.role == Role::Caption
+        && node
+            .parent
+            .and_then(|p| chapter.node(p))
+            .is_some_and(|p| p.role == Role::Table);
+
     // A `Role::Table` carries viewer features, border collapsing, and its
     // column widths as `column_format`: the `<col>`s', else its cells', else
     // text-volume heuristic widths when none are authored.

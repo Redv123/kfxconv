@@ -157,6 +157,10 @@ table {
   border-color: grey;
 }
 
+caption {
+  text-align: center;
+}
+
 td, th {
   padding: 1px;
 }

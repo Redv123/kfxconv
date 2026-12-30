@@ -133,13 +133,15 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
 
     // Collect all table rows, separating header rows from body rows
     // A row is a "header row" if ALL its cells are header cells (th)
-    let mut column_group: Option<NodeId> = None;
+    // `leading` holds the captions and the column group, which stay the table's.
+    let mut leading: Vec<NodeId> = Vec::new();
     let mut header_rows: Vec<NodeId> = Vec::new();
     let mut body_rows: Vec<NodeId> = Vec::new();
 
     for row_id in chapter.children(table_id).collect::<Vec<_>>() {
-        if chapter.node(row_id).map(|n| n.role) == Some(Role::ColumnGroup) {
-            column_group = Some(row_id);
+        let role = chapter.node(row_id).map(|n| n.role);
+        if matches!(role, Some(Role::ColumnGroup | Role::Caption)) {
+            leading.push(row_id);
             continue;
         }
         let is_header_row = is_table_header_row(chapter, row_id);
@@ -213,14 +215,14 @@ fn normalize_single_table(chapter: &mut Chapter, table_id: NodeId) {
         }
     }
 
-    // Put the column group back in front of the sections it must precede.
-    if let Some(group) = column_group {
+    // Put these back in front of the sections they must precede.
+    for id in leading.into_iter().rev() {
         let current_first = chapter.node(table_id).and_then(|n| n.first_child);
-        if let Some(g) = chapter.node_mut(group) {
-            g.next_sibling = current_first;
+        if let Some(node) = chapter.node_mut(id) {
+            node.next_sibling = current_first;
         }
         if let Some(table) = chapter.node_mut(table_id) {
-            table.first_child = Some(group);
+            table.first_child = Some(id);
         }
     }
 }

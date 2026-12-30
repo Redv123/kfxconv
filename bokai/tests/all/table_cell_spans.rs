@@ -65,6 +65,7 @@ const CHAPTER: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
 <body>
   <h1>Table</h1>
   <table>
+    <caption>Totals by region</caption>
     <colgroup>
       <col style="width: 20%"/>
       <col style="width: 40%"/>
@@ -131,6 +132,11 @@ fn round_trip() -> (String, String) {
 #[test]
 fn cell_spans_survive_the_epub_kfx_epub_round_trip() {
     let (doc, _) = round_trip();
+    // The caption comes back as one, where HTML has it: first in the table.
+    let table = &doc[doc.find("<table").expect("a table")..];
+    let inside = &table[table.find('>').expect("closed tag") + 1..];
+    assert!(inside.starts_with("<caption"), "{doc}");
+    assert_eq!(doc.matches("Totals by region").count(), 1, "{doc}");
     assert_eq!(
         spans(&doc, "colspan"),
         vec!["3".to_string()],

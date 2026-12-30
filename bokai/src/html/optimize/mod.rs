@@ -2,7 +2,7 @@
 
 mod merge;
 mod pass;
-mod predicates;
+pub(crate) mod predicates;
 mod prune;
 mod split;
 mod table;

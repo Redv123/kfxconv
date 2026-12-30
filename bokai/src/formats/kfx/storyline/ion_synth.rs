@@ -52,13 +52,18 @@ fn push_list_format(elem: &ElementStart, fields: &mut Vec<(u64, IonValue)>) {
     }
 }
 
-/// Push `$615 yj.classification` for a note body, and `$183 position` =
-/// `footer` when that classification is `footnote`.
-fn push_note_classification(
+/// Push `$615 yj.classification` for a table's caption or a note body, and
+/// `$183 position` = `footer` when that classification is `footnote`.
+fn push_classification(
     elem: &ElementStart,
     ctx: &ExportContext,
     fields: &mut Vec<(u64, IonValue)>,
 ) {
+    if elem.table_caption {
+        let caption = IonValue::Symbol(KfxSymbol::Caption as u64);
+        fields.push((sym!(YjClassification), caption));
+        return;
+    }
     let Some(classification) = element_note_classification(elem, ctx) else {
         return;
     };
@@ -203,7 +208,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ));
                     }
 
-                    push_note_classification(elem, ctx, &mut outer_fields);
+                    push_classification(elem, ctx, &mut outer_fields);
 
                     // Add schema-driven attributes from kfx_attrs
                     for (field_id, value_str) in &elem.kfx_attrs {
@@ -412,7 +417,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         ));
                     }
 
-                    push_note_classification(elem, ctx, &mut fields);
+                    push_classification(elem, ctx, &mut fields);
 
                     // Add `kfx_attrs`: Image src→resource_name, Link href→link_to,
                     // and the rest the schema maps.

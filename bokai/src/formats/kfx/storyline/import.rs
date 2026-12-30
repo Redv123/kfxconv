@@ -209,8 +209,14 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
 
     // Element-side `$761 layout_hints` / `$790 heading_level` — merged with
     // the named style's hints by the IR builder to settle the role.
-    let (layout_hints, heading_level) =
+    let (mut layout_hints, heading_level) =
         crate::formats::kfx::yj_properties::layout_hints_from_element_fields(fields);
+    // A table's caption says so by its classification, with or without a hint.
+    if get_field(fields, sym!(YjClassification)).and_then(|v| v.as_symbol()) == Some(sym!(Caption))
+        && !layout_hints.iter().any(|h| h == "caption")
+    {
+        layout_hints.push("caption".to_string());
+    }
 
     // `$696 word_boundary_list` — the source's own word segmentation, carried
     // through as opaque provenance.
