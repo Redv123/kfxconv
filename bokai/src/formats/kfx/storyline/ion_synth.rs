@@ -458,11 +458,12 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     let in_line = completed.render_inline;
                     if let Some(parent) = stack.last_mut() {
                         let built = completed.build(ctx);
-                        let under_ruby = span_stack.last().is_some_and(|(_, s)| has_ruby(s));
-                        if inline_image && (under_ruby || parent.has_real_text_so_far()) {
+                        let spanned = span_stack.last().is_some_and(|(_, s)| takes_a_place(s));
+                        if inline_image && (spanned || parent.has_real_text_so_far()) {
                             // `absorb_inline_image` for an image closing inside a
-                            // text-bearing element (`（河出<img/>文庫）`), at its
-                            // own position in the parent's `content_list`.
+                            // text-bearing element (`（河出<img/>文庫）`) or under
+                            // a link or a reading, at its own position in the
+                            // parent's `content_list`.
                             parent.absorb_inline_image(built);
                         } else if inline_image && in_line && parent.holds_only_images() {
                             // `inline_leading_images`: earlier images share this one's line.
@@ -491,7 +492,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
             }
             KfxToken::StartSpan(span) => {
                 // Push the span onto the stack with current text offset
-                if has_ruby(span)
+                if takes_a_place(span)
                     && let Some(current) = stack.last_mut()
                 {
                     current.inline_leading_images();
@@ -585,9 +586,12 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
     }
 }
 
-/// Whether a span gives its run a reading, which takes a place in the line.
-fn has_ruby(span: &SpanStart) -> bool {
-    span.kfx_attrs.iter().any(|(id, _)| *id == sym!(RubyName))
+/// Whether a span links its run or gives it a reading: its event covers a
+/// place in the line, which an image under it takes even alone in its block.
+fn takes_a_place(span: &SpanStart) -> bool {
+    span.kfx_attrs
+        .iter()
+        .any(|(id, _)| *id == sym!(LinkTo) || *id == sym!(RubyName))
 }
 
 /// True when `value`, a built `content_list` child, is an image element

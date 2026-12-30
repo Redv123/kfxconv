@@ -1102,10 +1102,10 @@ pub(super) enum FlatSegment {
         leaf: NodeId,
     },
     // `walk_node_for_export` reads the image's src, alt and style; of the
-    // state around it only a reading applies.
+    // state around it a link, a note and a reading apply.
     Image {
         node_id: NodeId,
-        ruby_annotation: Option<String>,
+        state: InlineState,
     },
     Math {
         node_id: NodeId,
@@ -1336,7 +1336,7 @@ pub(super) fn flatten_inline_content(
             }
             segments.push(FlatSegment::Image {
                 node_id,
-                ruby_annotation: effective_state.ruby_annotation,
+                state: effective_state,
             });
         }
         Role::Math => segments.push(FlatSegment::Math {
@@ -1483,17 +1483,19 @@ fn emit_flattened_segments(
             _ => false,
         };
         match segment {
-            FlatSegment::Image {
-                node_id,
-                ruby_annotation,
-            } => {
-                // Inline image leaf (e.g. gaiji inside `<ruby>`):
-                // `walk_node_for_export` registers its src, alt, style and
-                // resource as for a block image.
-                let spanned = ruby_annotation.is_some();
-                if let Some(annotation) = ruby_annotation {
-                    let mut span = SpanStart::new(Role::Inline, 0, 0);
-                    span.kfx_attrs = ruby_attrs(&annotation, ctx).into();
+            FlatSegment::Image { node_id, state } => {
+                // Inline image leaf (e.g. gaiji inside `<ruby>`, a note's icon
+                // inside `<a>`): `walk_node_for_export` registers its src, alt,
+                // style and resource as for a block image.
+                let role = if state.link_to.is_some() {
+                    Role::Link
+                } else {
+                    Role::Inline
+                };
+                let mut span = SpanStart::new(role, 0, 0);
+                state.describe(&mut span, ctx);
+                let spanned = !span.kfx_attrs.is_empty();
+                if spanned {
                     stream.push(KfxToken::StartSpan(span));
                 }
                 walk_node_for_export(chapter, node_id, block_style, adjust, sch, ctx, stream);

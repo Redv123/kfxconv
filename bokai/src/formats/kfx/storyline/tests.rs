@@ -834,11 +834,11 @@ fn style_events_split_nested_spans_and_count_a_picture_once() {
     for (body, spans) in [
         (
             "<p>pre<a href='http://e.com'>link<img src='l.png'>tail</a>post</p>",
-            [(3, 4), (8, 4)],
+            &[(3, 4), (7, 1), (8, 4)][..],
         ),
         (
             "<p><a href='http://e.com'><b>1.</b> Easy</a></p>",
-            [(0, 2), (2, 5)],
+            &[(0, 2), (2, 5)][..],
         ),
     ] {
         let out = export_html(body, "");
@@ -995,6 +995,45 @@ fn a_ruby_event_covers_an_inline_element() {
         let int = |s| struct_field(ruby, s).and_then(|v| v.as_int());
         let place = (int(KfxSymbol::Offset), int(KfxSymbol::Length));
         assert_eq!(place, (Some(offset), Some(1)), "{body}");
+    }
+}
+
+/// A link over a picture is an event over its place in the line, also where the
+/// picture stands alone, which keeps the size of a block image.
+#[test]
+fn a_link_event_covers_a_picture() {
+    use KfxSymbol as S;
+    let img = "<img src='l.png'/>";
+    let web = format!("<a href='https://example.com/'>{img}</a>");
+    let note = format!("<a epub:type='noteref' href='https://example.com/'><sup>{img}</sup></a>");
+    let block = Some((78.125, S::Percent));
+    let line = Some((25.0, S::Em));
+    // (body, the event's offset, whether it opens a note, the picture's width)
+    for (body, event, width) in [
+        (format!("<p>白く{web}形</p>"), Some((2, false)), line),
+        (format!("<p>白く{note}形</p>"), Some((2, true)), line),
+        (format!("<p>{web}形</p>"), Some((0, false)), line),
+        (format!("<p>{img}{web}</p>"), Some((1, false)), line),
+        (format!("<p>{web}</p>"), Some((0, false)), block),
+        (web.clone(), Some((0, false)), block),
+        (format!("<p>{img}</p>"), None, block),
+        // A link that reaches nothing leaves the picture as it is.
+        (format!("<p><a href='#none'>{img}</a></p>"), None, block),
+    ] {
+        let out = export_html(&body, "");
+        let events = out[0].field(S::StyleEvents).and_then(|e| e.as_list());
+        let found = events.unwrap_or_default().iter().find_map(|e| {
+            struct_field(e, S::LinkTo)?;
+            assert_eq!(struct_field(e, S::Length)?.as_int(), Some(1), "{body}");
+            let note = has_symbol_field(e, S::YjDisplay, S::YjNote);
+            Some((struct_field(e, S::Offset)?.as_int()?, note))
+        });
+        assert_eq!(found, event, "{body}");
+        for picture in of_kind(&out, S::Image) {
+            let inline = picture.field(S::Render).is_some();
+            assert_eq!(inline, event.is_some(), "{body}");
+            assert_eq!(picture.dim(S::Width), width, "{body}");
+        }
     }
 }
 
