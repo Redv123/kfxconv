@@ -162,8 +162,9 @@ fn load(path: &Path) -> Result<Vec<Frag>, String> {
 
 // ---- comparison ------------------------------------------------------------
 
-/// A `kfx_id` reference becomes `$id`; other annotations unwrap; KDF
-/// conversion bookkeeping drops.
+/// A `kfx_id` reference becomes `$id`; other annotations unwrap; the
+/// `kfx_id` a KDF names an element by becomes its `id`; KDF conversion
+/// bookkeeping drops.
 fn unref(v: &Value) -> Value {
     match v {
         Value::Object(m) if m.contains_key("@ann") => {
@@ -176,8 +177,11 @@ fn unref(v: &Value) -> Value {
         }
         Value::Object(m) => Value::Object(
             m.iter()
-                .filter(|(k, _)| *k != "kfx_id" && *k != "yj.conversion.offset_map")
-                .map(|(k, x)| (k.clone(), unref(x)))
+                .filter(|(k, _)| *k != "yj.conversion.offset_map")
+                .map(|(k, x)| {
+                    let k = if k == "kfx_id" { "id" } else { k };
+                    (k.to_string(), unref(x))
+                })
                 .collect(),
         ),
         Value::Array(a) => Value::Array(a.iter().map(unref).collect()),
@@ -358,8 +362,9 @@ struct Book {
     gaps: BTreeMap<usize, String>,
     /// Unit a page starts at → what its template states, under `--own`.
     pages: BTreeMap<usize, String>,
-    /// Element id → (first unit, one past the last).
-    ids: HashMap<i64, (usize, usize)>,
+    /// Element id, a number in a KFX and a name in a KDF → (first unit, one
+    /// past the last).
+    ids: HashMap<String, (usize, usize)>,
     /// Kind, depth and label, and the text each entry leads to.
     nav: Vec<(String, String, String)>,
     types: BTreeMap<String, i64>,
@@ -645,8 +650,8 @@ impl Book {
                 *self.unread.entry(format!("child {}", fmt(c))).or_default() += 1;
             }
         }
-        if let Some(id) = el["id"].as_i64() {
-            self.ids.insert(id, (first, self.units.len()));
+        if let Some(id) = el.get("id") {
+            self.ids.insert(sym(id), (first, self.units.len()));
         }
         self.gap(self.units.len(), after);
         if holds_text && !inline {
@@ -741,8 +746,8 @@ fn build(frags: Vec<Frag>, own: bool) -> Book {
                 book.pages.insert(first, page);
             }
             book.starts.insert(first, "page");
-            if let Some(id) = page["id"].as_i64() {
-                book.ids.insert(id, (first, book.units.len()));
+            if let Some(id) = page.get("id") {
+                book.ids.insert(sym(id), (first, book.units.len()));
             }
         }
     }
@@ -792,8 +797,7 @@ fn build(frags: Vec<Frag>, own: bool) -> Book {
 impl Book {
     /// The text a `{id, offset}` position leads to.
     fn text_at(&self, position: &Value) -> String {
-        let id = position["id"].as_i64().unwrap_or(-1);
-        let Some(&(first, _)) = self.ids.get(&id) else {
+        let Some(&(first, _)) = self.ids.get(&sym(&position["id"])) else {
             return "(nowhere)".into();
         };
         let at = first + position["offset"].as_u64().unwrap_or(0) as usize;
@@ -1208,6 +1212,24 @@ mod tests {
             ),
         ];
         assert_eq!(differing(&book(), &book()), [""; 0]);
+        // The same book as a KDF: elements in fragments of their own, by name.
+        let name = |id: &str| json!({"@ann": ["kfx_id"], "@v": id});
+        let mut kdf = book();
+        let mut names = Vec::new();
+        for i in 0..3 {
+            let el = &mut kdf["storyline"]["l0"]["content_list"][i];
+            let id = format!("i{}", el["id"]);
+            let mut structure = std::mem::replace(el, name(&id));
+            structure.as_object_mut().unwrap().remove("id");
+            structure["kfx_id"] = name(&id);
+            kdf["structure"][&id] = structure;
+            names.push(id);
+        }
+        kdf["anchor"]["a0"]["position"]["id"] = name(&names[2]);
+        kdf["book_navigation"]["n"][0]["nav_containers"][0]["entries"][0]["target_position"]["id"] =
+            name(&names[2]);
+        assert_eq!(differing(&kdf, &book()), [""; 0]);
+        assert_eq!(built(&kdf).nav[0].2, "\u{3000}夏");
         for (path, value, expected) in cases {
             let mut changed = book();
             match changed.pointer_mut(path) {
