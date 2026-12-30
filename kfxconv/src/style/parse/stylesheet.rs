@@ -503,7 +503,7 @@ mod tests {
         let has = |f: &dyn Fn(&Declaration) -> bool| d.iter().any(f);
         assert!(
             has(
-                &|x| matches!(x, Declaration::LineHeight(Length::Em(v)) if (*v - 1.6).abs() < 1e-6)
+                &|x| matches!(x, Declaration::LineHeight(Length::Percent(v)) if (*v - 160.0).abs() < 1e-3)
             ),
             "{d:?}"
         );

@@ -48,21 +48,21 @@ pub(crate) fn parse_font_size(input: &mut Parser<'_, '_>) -> Option<Length> {
     }
 }
 
-/// Parse line-height value (handles unitless numbers and "normal" keyword).
+/// Parse a `line-height`. A number, the multiple descendants inherit, is an
+/// [`Length::Em`]; `em` and `%`, whose computed height they inherit, are a
+/// [`Length::Percent`] of the font size.
 pub(crate) fn parse_line_height(input: &mut Parser<'_, '_>) -> Option<Length> {
     match input.next().ok()? {
         Token::Dimension { value, unit, .. } => {
             let length = match unit.as_ref() {
                 "px" => Length::Px(*value),
-                "em" => Length::Em(*value),
+                "em" => Length::Percent(*value * 100.0),
                 "rem" => Length::Rem(*value),
-                "%" => Length::Percent(*value),
                 _ => return None,
             };
             Some(length)
         }
         Token::Percentage { unit_value, .. } => Some(Length::Percent(*unit_value * 100.0)),
-        // Unitless number becomes em multiplier
         Token::Number { value, .. } => Some(Length::Em(*value)),
         Token::Ident(ident) => match ident.as_ref() {
             "normal" => Some(Length::Auto),

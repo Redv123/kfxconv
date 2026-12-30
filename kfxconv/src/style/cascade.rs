@@ -615,6 +615,15 @@ fn apply_matched(
     parent: Option<&ComputedStyle>,
 ) {
     let parent_font_px = parent.map_or(ROOT_FONT_SIZE_PX, computed_font_px);
+    // A percentage line height is inherited as the height it comes to: in px
+    // while the rules apply, then as a share of the box's own font size.
+    let inherited_line = parent.and_then(|p| match p.line_height {
+        Length::Percent(percent) => Some((percent, Length::Px(percent / 100.0 * parent_font_px))),
+        _ => None,
+    });
+    if let Some((_, line)) = inherited_line {
+        style.line_height = line;
+    }
     // What `revert` goes back to: `style` under the user-agent sheet alone.
     let reverts = matched.iter().any(|rule| {
         matches!(
@@ -649,16 +658,20 @@ fn apply_matched(
             }
             continue;
         };
+        let inherited = |parent: &ComputedStyle| ComputedStyle {
+            line_height: inherited_line.map_or(parent.line_height, |(_, line)| line),
+            ..parent.clone()
+        };
         // What a box with nothing to inherit starts from.
         let unstated = || ComputedStyle {
             display: Display::Inline,
             ..ComputedStyle::default()
         };
         let source = match (keyword, parent) {
-            (UniversalKeyword::Inherit, Some(parent)) => parent.clone(),
+            (UniversalKeyword::Inherit, Some(parent)) => inherited(parent),
             (UniversalKeyword::Unset, Some(parent)) => ComputedStyle {
                 display: Display::Inline,
-                ..inherit_from_parent(parent)
+                ..inherit_from_parent(&inherited(parent))
             },
             (UniversalKeyword::Revert, _) => user_agent.clone().unwrap_or_else(unstated),
             // The defaults of these two mean "unstated", not the initial value.
@@ -670,6 +683,11 @@ fn apply_matched(
             (UniversalKeyword::Inherit | UniversalKeyword::Unset, None) => unstated(),
         };
         copy_property(style, source, property);
+    }
+    if let Some((percent, line)) = inherited_line
+        && style.line_height == line
+    {
+        style.line_height = Length::Percent(percent * parent_font_px / computed_font_px(style));
     }
 }
 

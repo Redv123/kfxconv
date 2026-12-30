@@ -1139,6 +1139,37 @@ fn a_nested_run_keeps_the_background_and_edge_around_it() {
     }
 }
 
+/// `em` and `%` line heights are inherited as the height they come to, a
+/// number as the multiple.
+#[test]
+fn smaller_text_inherits_a_line_height_as_css_computes_it() {
+    for (css, expected) in [
+        (
+            "div { line-height: 1.5em } p { font-size: 0.5em }",
+            Some(2.5),
+        ),
+        (
+            "div { line-height: 150% } p { font-size: 0.5em }",
+            Some(2.5),
+        ),
+        (
+            "p { line-height: inherit; font-size: 0.5em } div { line-height: 1.5em }",
+            Some(2.5),
+        ),
+        // The size may be set after the line height.
+        (
+            "div { line-height: 3em } p { line-height: 1.5em } div p { font-size: 0.5em }",
+            Some(1.25),
+        ),
+        // Equal to the parent's multiple, so left to it.
+        ("div { line-height: 1.5 } p { font-size: 0.5em }", None),
+    ] {
+        let out = export_html("<div><p>a</p></div>", css);
+        let line = out.last().unwrap().dim(KfxSymbol::LineHeight);
+        assert_eq!(line, expected.map(|v| (v, KfxSymbol::Lh)), "{css}");
+    }
+}
+
 /// A ruby's event carries the ruby's own style, or else the one around it.
 #[test]
 fn a_ruby_event_keeps_its_style() {
