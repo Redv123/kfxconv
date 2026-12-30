@@ -118,7 +118,37 @@ impl BookContext {
             Self::from_raw(book)?
         };
         out.set_equations_as_text();
+        out.compress_pictures(book);
         Ok(out)
+    }
+
+    /// Set each picture [`Book::set_image_limit`] makes smaller as a JPEG, and count
+    /// them all. A picture is named by its record number, so its path may keep a
+    /// `.png`; the media type is what the markup states.
+    fn compress_pictures(&mut self, book: &mut Book) {
+        let pictures: Vec<(&String, &Resource)> = self
+            .resources
+            .iter()
+            .filter(|(_, r)| r.media_type.starts_with("image/"))
+            .collect();
+        let workers =
+            crate::util::resolve_workers(book.max_workers()).min(crate::image::shrink::MAX_WORKERS);
+        let quality = book.image_quality();
+        let jpegs = match book.image_limit() {
+            Some(limit) => crate::util::parallel_map(&pictures, workers, |(_, r)| {
+                crate::image::shrink::shrink_to_jpeg(&r.data, limit, quality)
+            }),
+            None => vec![None; pictures.len()],
+        };
+        let mut smaller = Vec::new();
+        for ((href, r), jpeg) in pictures.into_iter().zip(jpegs) {
+            book.count_image(r.data.len(), jpeg.as_ref().map_or(r.data.len(), Vec::len));
+            smaller.extend(jpeg.map(|data| (href.clone(), data)));
+        }
+        for (href, data) in smaller {
+            let media_type = "image/jpeg".to_string();
+            self.resources.insert(href, Resource { data, media_type });
+        }
     }
 
     /// KF8 draws no MathML: its text would run together, `x²` as `x2`.

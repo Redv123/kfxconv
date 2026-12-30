@@ -185,11 +185,29 @@ fn build_kfx_container(
     // Probe the cover image's pixel dimensions once, for both emission paths
     // (`build_cover_section` and `build_chapter_entities_grouped`) to size the
     // page_template's `fixed_width` / `fixed_height` to the image.
-    if let Some(ref p) = cover_path
-        && let Ok(bytes) = book.load_asset(std::path::Path::new(p))
-        && let Some(dims) = crate::util::extract_image_dimensions(&bytes)
-    {
-        ctx.cover_dimensions = Some(dims);
+    // A compressed cover may be smaller than its source, so it encodes here already.
+    let color_mode = book.image_color_mode();
+    let language = book.metadata().language.clone();
+    let pictures = Pictures {
+        mode: color_mode,
+        limit: book.image_limit(),
+        quality: book.image_quality(),
+        language: &language,
+    };
+    let mut compressed_cover = None;
+    if let Some(ref p) = cover_path {
+        let path = std::path::PathBuf::from(p);
+        let bytes = if pictures.limit.is_some() {
+            let stored = book.load_assets_stored(&[path]).pop();
+            compressed_cover = stored
+                .and_then(Result::ok)
+                .map(|(data, _)| pictures.cover(&data));
+            compressed_cover.clone()
+        } else {
+            book.load_asset(&path).ok()
+        };
+        ctx.cover_dimensions =
+            bytes.and_then(|bytes| crate::util::extract_image_dimensions(&bytes));
     }
 
     // If standalone cover needed, section offset starts at 1 (c0 reserved for cover)
@@ -494,10 +512,6 @@ fn build_kfx_container(
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
     });
-    // Interior plates become JXR in the book's color mode, captured ahead of the
-    // loop to free the `book` borrow inside.
-    let color_mode = book.image_color_mode();
-    let language = book.metadata().language.clone();
     // Bundle only loadable resources: images a section references
     // (`section_resource_deps`), the metadata cover, and fonts matched to
     // @font-face in `build_font_fragments`.
@@ -524,31 +538,45 @@ fn build_kfx_container(
     // Ask for each asset as the source stores it: a KFX already holds device-ready
     // JPEG-XR plates, and `load_asset` would hand back a transcoded JPEG.
     let stored = book.load_assets_stored(&bundle_paths);
-    for (i, (asset_path, loaded)) in bundle_paths.iter().zip(stored).enumerate() {
-        on_progress("images", i + 1, n_media, "Encoding images");
-        if let Ok((data, stored_format)) = loaded {
-            let href = asset_path.to_string_lossy().to_string();
-            // A typeface is not a picture: it skips the image transcode and the
-            // external_resource description, and lands in bcRawFont ($418).
-            if is_font_asset(asset_path) {
-                fragments.push(build_font_resource_fragment(&href, &data, &mut ctx));
-                continue;
+    let assets: Vec<(&std::path::PathBuf, Vec<u8>)> = bundle_paths
+        .iter()
+        .zip(stored)
+        .filter_map(|(path, loaded)| Some((path, loaded.ok()?.0)))
+        .collect();
+    let workers =
+        crate::util::resolve_workers(book.max_workers()).min(crate::image::shrink::MAX_WORKERS);
+    let mut done = 0;
+    for batch in assets.chunks(workers * 4) {
+        for (path, data) in batch {
+            if !is_font_asset(path) {
+                reject_unrasterizable_svg(&path.to_string_lossy(), data)?;
             }
-            reject_unrasterizable_svg(&href, &data)?;
-            let is_cover =
-                cover_filename.as_deref() == asset_path.file_name().and_then(|s| s.to_str());
-            let bundled = if is_cover {
+        }
+        let encoded = crate::util::parallel_map(batch, workers, |(path, data)| {
+            if is_font_asset(path) {
+                return None;
+            }
+            let is_cover = cover_filename.as_deref() == path.file_name().and_then(|s| s.to_str());
+            Some(if is_cover {
                 // The cover stays JPEG whatever the source holds: the
                 // sleep-screen thumbnailer does not read JPEG-XR.
-                cover_jpeg_for_kfx(&data, color_mode, &language).unwrap_or(data)
-            } else if color_mode == crate::jxr::ColorMode::Color
-                && stored_format.as_deref() == Some("jxr")
-                && crate::util::detect_media_format(&href, &data) == crate::util::MediaFormat::Jxr
-            {
-                data
+                let ready = compressed_cover.clone();
+                ready.unwrap_or_else(|| pictures.cover(data))
             } else {
-                encode_asset_for_kfx(&data, color_mode, &language)
+                pictures.interior(data)
+            })
+        });
+        for ((path, data), bundled) in batch.iter().zip(encoded) {
+            done += 1;
+            on_progress("images", done, n_media, "Encoding images");
+            let href = path.to_string_lossy().to_string();
+            // A typeface is not a picture: it skips the image transcode and the
+            // external_resource description, and lands in bcRawFont ($418).
+            let Some(bundled) = bundled else {
+                fragments.push(build_font_resource_fragment(&href, data, &mut ctx));
+                continue;
             };
+            book.count_image(data.len(), bundled.len());
             // external_resource ($164) - metadata about the resource
             fragments.push(build_external_resource_fragment(&href, &bundled, &mut ctx));
             // bcRawMedia ($417) - the actual bytes

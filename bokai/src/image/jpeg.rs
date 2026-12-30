@@ -134,6 +134,27 @@ pub(crate) fn encode_as_jpeg(img: &DynamicImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// [`encode_as_jpeg`] at `quality`, under Huffman tables fitted to the image.
+pub(crate) fn encode_as_small_jpeg(img: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
+    let width = u16::try_from(img.width()).ok()?;
+    let height = u16::try_from(img.height()).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
+    encoder.set_optimized_huffman_tables(true);
+    encoder
+        .encode(
+            &flatten_to_rgb(img),
+            width,
+            height,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .ok()?;
+    Some(out)
+}
+
 /// Encode as a one-component JPEG of the image's BT.601 luma, alpha flattened
 /// onto white.
 pub(crate) fn encode_as_gray_jpeg(img: &DynamicImage, quality: u8) -> Option<Vec<u8>> {

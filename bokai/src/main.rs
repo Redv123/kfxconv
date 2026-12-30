@@ -37,8 +37,9 @@ enum Command {
     ///
     /// Reads EPUB, KFX, `.kfx-zip`, AZW3 and MOBI; writes EPUB, KFX, AZW3 and Markdown.
     ///
-    /// KFX to KFX copies the file unless `--grayscale` asks for a rebuild. KFX and AZW3 output
-    /// keeps the ASIN of a Kindle store book.
+    /// KFX to KFX copies the file unless `--grayscale`, `--image-size` or `--image-quality` asks
+    /// for a rebuild. KFX and AZW3 output keeps the ASIN of a Kindle store book, and compresses the pictures for a
+    /// Kindle Paperwhite's screen.
     ///
     /// A KFX that wraps a PDF gives the PDF back when the output ends in `.pdf`.
     #[cfg_attr(
@@ -80,6 +81,21 @@ enum Command {
         /// smaller book on a grayscale Kindle.
         #[arg(long)]
         grayscale: bool,
+
+        /// Screen to compress the pictures of KFX and AZW3 output for, in pixels, held upright:
+        /// a larger picture is scaled down to it. Defaults to 1264x1680, a Kindle Paperwhite's;
+        /// a Kindle Scribe's is 1860x2480.
+        #[arg(long, value_name = "WIDTHxHEIGHT")]
+        image_size: Option<bokai::ImageLimit>,
+
+        /// Quality to compress the pictures of KFX and AZW3 output at, 1 to 100: lower makes a
+        /// smaller book. Defaults to 85.
+        #[arg(long, value_name = "QUALITY", value_parser = clap::value_parser!(u8).range(1..=100))]
+        image_quality: Option<u8>,
+
+        /// Keep the pictures at their own size and quality in KFX and AZW3 output.
+        #[arg(long, conflicts_with_all = ["image_size", "image_quality"])]
+        keep_images: bool,
 
         /// Skip the native EPUB validator pass on EPUB output, which prints its error-level
         /// findings and never fails the conversion.
@@ -723,6 +739,9 @@ fn main() -> ExitCode {
             #[cfg(feature = "pdf")]
             ppd,
             grayscale,
+            image_size,
+            image_quality,
+            keep_images,
             #[cfg(feature = "validate")]
             no_validate,
             max_workers,
@@ -759,6 +778,9 @@ fn main() -> ExitCode {
                         &merge_mode,
                         ppd,
                         grayscale,
+                        image_size,
+                        image_quality,
+                        keep_images,
                         validate_epub,
                         max_workers,
                     )
@@ -1963,6 +1985,8 @@ fn write_export(
         std::fs::File::create(&partial).map_err(|e| format!("Failed to create output: {e}"))?;
     let exported = book.export(output_format, &mut file);
     drop(file);
+    let compressed = book.image_limit().is_some();
+    let (source, written) = book.image_bytes();
     drop(book);
     if let Err(e) = exported {
         if !in_place {
@@ -1972,6 +1996,14 @@ fn write_export(
     }
     if !in_place {
         std::fs::rename(&partial, &target).map_err(|e| format!("Failed to write output: {e}"))?;
+    }
+    if compressed && written < source && !quiet {
+        let mb = |bytes: u64| bytes as f64 / 1e6;
+        eprintln!(
+            "Compressed the pictures from {:.1} MB to {:.1} MB; --keep-images keeps them as they are.",
+            mb(source),
+            mb(written)
+        );
     }
 
     #[cfg(feature = "validate")]
@@ -2062,6 +2094,9 @@ fn convert(
     merge_mode: &str,
     ppd: Option<&str>,
     grayscale: bool,
+    image_size: Option<bokai::ImageLimit>,
+    image_quality: Option<u8>,
+    keep_images: bool,
     validate: bool,
     max_workers: usize,
 ) -> Result<(), String> {
@@ -2093,7 +2128,12 @@ fn convert(
     };
     let path = (!from_stdin).then(|| std::path::Path::new(input));
     let (source, kind) = bokai::convert::open(source, stated, path, target)?;
-    let route = bokai::convert::plan(kind, target, grayscale)?;
+    let route = bokai::convert::plan(
+        kind,
+        target,
+        grayscale,
+        image_size.is_some() || image_quality.is_some(),
+    )?;
 
     if !quiet_progress {
         let input_name = if from_stdin { "stdin" } else { input };
@@ -2107,6 +2147,12 @@ fn convert(
                 .map_err(|e| format!("Failed to open input: {e}"))?;
             book.set_max_workers(max_workers);
             book.set_keep_store_identity(true);
+            if !keep_images {
+                book.set_image_limit(Some(image_size.unwrap_or(bokai::ImageLimit::PAPERWHITE)));
+                if let Some(quality) = image_quality {
+                    book.set_image_quality(quality);
+                }
+            }
             if grayscale {
                 book.set_image_color_mode(bokai::ColorMode::Grayscale);
             }

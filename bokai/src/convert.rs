@@ -147,9 +147,15 @@ pub fn open(
     Ok((merged, kind))
 }
 
-/// Pick the route from `kind` to `output`, with color pictures turned
-/// black-and-white on the way under `grayscale`, or say why there is none.
-pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, String> {
+/// Pick the route from `kind` to `output`, or say why there is none. On the way
+/// color pictures turn black-and-white under `grayscale`, and pictures are
+/// compressed to a size or quality the user named under `compress`.
+pub fn plan(
+    kind: InputKind,
+    output: Output,
+    grayscale: bool,
+    compress: bool,
+) -> Result<Route, String> {
     use InputKind as In;
 
     let route = match (kind, output) {
@@ -165,7 +171,7 @@ pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, S
                 kind.describe()
             ));
         }
-        (In::PdfBackedKfx, Output::Book(Format::Kfx)) if !grayscale => Route::Copy,
+        (In::PdfBackedKfx, Output::Book(Format::Kfx)) if !grayscale && !compress => Route::Copy,
         (In::PdfBackedKfx, _) => {
             return Err(
                 "this KFX is a PDF-backed container, with no book text to convert; extract \
@@ -178,7 +184,7 @@ pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, S
         (In::Pdf, _) => return Err("this build does not read PDF".into()),
         (In::Zip, _) => return Err("the .zip holds no EPUB or KFX".into()),
         (In::KfxZip, Output::Book(Format::Kfx)) => Route::MergeKfxZip,
-        (In::Kfx, Output::Book(Format::Kfx)) if !grayscale => Route::Copy,
+        (In::Kfx, Output::Book(Format::Kfx)) if !grayscale && !compress => Route::Copy,
         // An export rebuilds the package from the IR, which holds less than it does.
         (In::Epub, Output::Book(Format::Epub)) => {
             return Err(
@@ -193,6 +199,13 @@ pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, S
     if grayscale && route != Route::Export(Format::Kfx) {
         return Err(
             "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
+        );
+    }
+    if compress && !matches!(route, Route::Export(Format::Kfx | Format::Azw3)) {
+        return Err(
+            "--image-size and --image-quality apply to KFX and AZW3 output from an ebook \
+             (epub, azw3, mobi, kfx)"
+                .into(),
         );
     }
     Ok(route)
@@ -303,9 +316,24 @@ mod tests {
             (In::Zip, KFX, NONE, None),
         ] {
             assert_eq!(
-                plan(kind, output, grayscale).ok(),
+                plan(kind, output, grayscale, false).ok(),
                 want,
                 "{kind:?} -> {output:?}, grayscale {grayscale}"
+            );
+        }
+        // A named size or quality rebuilds a KFX, and is refused where pictures
+        // go through untouched.
+        for (kind, output, want) in [
+            (In::Epub, AZW3, to(Format::Azw3)),
+            (In::Kfx, KFX, to(Format::Kfx)),
+            (In::Kfx, EPUB, None),
+            (In::PdfBackedKfx, KFX, None),
+            (In::KfxZip, KFX, None),
+        ] {
+            assert_eq!(
+                plan(kind, output, false, true).ok(),
+                want,
+                "{kind:?} -> {output:?}, compress"
             );
         }
     }

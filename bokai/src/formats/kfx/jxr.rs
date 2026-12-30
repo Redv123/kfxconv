@@ -52,9 +52,41 @@ pub fn transcode(
     Ok((bytes, "jpg".into(), t))
 }
 
+/// Decode a JPEG-XR file to its pixels. `None` where [`transcode`] would fail.
+pub(crate) fn decode(jxr_bytes: &[u8]) -> Option<image::DynamicImage> {
+    use image::{DynamicImage, GrayImage, RgbImage};
+    let container = container::parse(jxr_bytes).ok()?;
+    let decoded = decoder::Decoder::new(container.image_data).decode().ok()?;
+    let (bytes, n_color) = pixels(&decoded).ok()?;
+    let (w, h) = (decoded.width, decoded.height);
+    if n_color == 1 {
+        GrayImage::from_raw(w, h, bytes).map(DynamicImage::ImageLuma8)
+    } else {
+        RgbImage::from_raw(w, h, bytes).map(DynamicImage::ImageRgb8)
+    }
+}
+
 fn encode_jpeg(img: &decoder::DecodedImage) -> Result<Vec<u8>, KfxError> {
-    use crate::jxr::decode::pixels::{ColorModel, SampleType};
     use jpeg_encoder::{ColorType, Encoder};
+
+    let (bytes, n_color) = pixels(img)?;
+    let color = if n_color == 1 {
+        ColorType::Luma
+    } else {
+        ColorType::Rgb
+    };
+
+    let mut out: Vec<u8> = Vec::new();
+    let encoder = Encoder::new(&mut out, 95);
+    encoder
+        .encode(&bytes, img.width as u16, img.height as u16, color)
+        .map_err(|e| KfxError::JpegEncode(format!("{:?}", e)))?;
+    Ok(out)
+}
+
+/// The 8-bit samples of `img` and how many each pixel has: 1, gray, or 3, RGB.
+fn pixels(img: &decoder::DecodedImage) -> Result<(Vec<u8>, usize), KfxError> {
+    use crate::jxr::decode::pixels::{ColorModel, SampleType};
 
     let buf = img
         .to_pixel_buffer()
@@ -90,16 +122,5 @@ fn encode_jpeg(img: &decoder::DecodedImage) -> Result<Vec<u8>, KfxError> {
             .flat_map(|px| px[..n_color].iter().copied())
             .collect()
     };
-    let color = if n_color == 1 {
-        ColorType::Luma
-    } else {
-        ColorType::Rgb
-    };
-
-    let mut out: Vec<u8> = Vec::new();
-    let encoder = Encoder::new(&mut out, 95);
-    encoder
-        .encode(&bytes, img.width as u16, img.height as u16, color)
-        .map_err(|e| KfxError::JpegEncode(format!("{:?}", e)))?;
-    Ok(out)
+    Ok((bytes, n_color))
 }

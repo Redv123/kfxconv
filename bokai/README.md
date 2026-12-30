@@ -35,7 +35,10 @@ cargo build --release \
 ## Examples
 
 ```sh
-bokai convert book.epub book.kfx
+# Pictures are compressed by default; --image-size sets the resolution (default 1264x1680)
+# and --image-quality the quality, 1 to 100 (default 85).
+bokai convert book.epub book.kfx --image-size 1860x2480 --image-quality 75
+bokai convert book.epub book.kfx --keep-images   # no compression
 bokai validate all book.epub book.kfx     # --direction kfx-to-epub for the reverse
 bokai kfx ls book.kfx
 
@@ -60,7 +63,7 @@ cargo build --release --features nbk --bin kfx-compare
 # On macOS or Windows, where Kindle Previewer runs (the output folder must exist):
 KindlePreviewer4CLI book.epub --convert --output out/   # → out/KPF/book_epub.kpf
 
-bokai convert book.epub book.kfx
+bokai convert book.epub book.kfx --keep-images
 kfx-compare diff book.kfx out/KPF/book_epub.kpf          # --own: no ancestor folding
 kfx-compare dump out/KPF/book_epub.kpf > ref.jsonl       # one JSON line per fragment
 ```

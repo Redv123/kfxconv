@@ -17,6 +17,13 @@ fn kfx_from_epub_holding(
     spine: &str,
     body: &str,
 ) -> crate::formats::kfx::loader::BookData {
+    let mut book = epub_holding(files, metadata, spine, body);
+    let mut kfx = std::io::Cursor::new(Vec::new());
+    book.export(crate::Format::Kfx, &mut kfx).unwrap();
+    crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap()
+}
+
+fn epub_holding(files: &[(&str, &[u8])], metadata: &str, spine: &str, body: &str) -> Book {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -55,10 +62,7 @@ fn kfx_from_epub_holding(
         zip.write_all(data).unwrap();
     }
     let epub = zip.finish().unwrap().into_inner();
-    let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
-    let mut kfx = std::io::Cursor::new(Vec::new());
-    book.export(crate::Format::Kfx, &mut kfx).unwrap();
-    crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap()
+    crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap()
 }
 
 /// The raw KFX of a one-chapter Japanese EPUB whose body is set in
@@ -1669,6 +1673,139 @@ mod resource_export_tests {
             .collect();
         let book = kfx_from_epub_holding(&files, "", "", &body);
         assert_eq!(book.raw_media.len(), 5);
+    }
+
+    /// Under an image limit every picture fits the screen, whatever the book's
+    /// layout, and what states a picture's size states its new one.
+    #[test]
+    fn an_image_limit_shrinks_every_picture_and_the_size_stated_of_it() {
+        let limit = crate::ImageLimit {
+            width: 100,
+            height: 160,
+        };
+        let photo =
+            ::image::DynamicImage::ImageRgb8(::image::ImageBuffer::from_fn(300, 400, |x, y| {
+                ::image::Rgb([(x * y % 251) as u8, (y / 2) as u8, (x / 2) as u8])
+            }));
+        let mut png = std::io::Cursor::new(Vec::new());
+        photo.write_to(&mut png, ::image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let jpeg = crate::image::jpeg::encode_as_jpeg(&photo).unwrap();
+        let mut jxr = std::io::Cursor::new(Vec::new());
+        let files: [(&str, &[u8]); 2] = [("a.png", &png), ("b.jpg", &jpeg)];
+        let reflowable = "<p>Text.</p><p><img src='a.png'/></p><p><img src='b.jpg'/></p>";
+        epub_holding(&files, "", "", reflowable)
+            .export(crate::Format::Kfx, &mut jxr)
+            .unwrap();
+        let fixed = r#"<meta property="rendition:layout">pre-paginated</meta>"#;
+        for (name, pictures, mut book) in [
+            (
+                "a cover",
+                1,
+                Book::open("tests/fixtures/[太宰 治] 人間失格.epub").unwrap(),
+            ),
+            ("reflowable", 2, epub_holding(&files, "", "", reflowable)),
+            (
+                "fixed layout",
+                1,
+                epub_holding(&files, fixed, "", "<img src='a.png'/>"),
+            ),
+            (
+                "stored JPEG-XR",
+                2,
+                Book::from_bytes(jxr.get_ref(), crate::Format::Kfx).unwrap(),
+            ),
+        ] {
+            book.set_image_limit(Some(limit));
+            let fits = |bytes: &[u8]| {
+                let (w, h) = crate::util::extract_image_dimensions(bytes).unwrap();
+                assert!(w <= 100 && h <= 160, "{name}: {w}x{h}");
+                (w as i64, h as i64)
+            };
+
+            let mut azw3 = std::io::Cursor::new(Vec::new());
+            book.export(crate::Format::Azw3, &mut azw3).unwrap();
+            let mut azw3 = Book::from_bytes(azw3.get_ref(), crate::Format::Azw3).unwrap();
+            let records: Vec<_> = azw3.list_assets().to_vec();
+            let mut shrunk = 0;
+            for path in &records {
+                let data = azw3.load_asset(path).unwrap();
+                if crate::image::ImageFormat::sniff(&data).is_some() {
+                    fits(&data);
+                    shrunk += 1;
+                }
+            }
+            assert!(shrunk >= pictures, "{name}: {shrunk} pictures in the AZW3");
+
+            let written = book.image_bytes().1;
+            let mut coarse = std::io::Cursor::new(Vec::new());
+            book.set_image_quality(30);
+            book.export(crate::Format::Azw3, &mut coarse).unwrap();
+            assert!(book.image_bytes().1 - written < written, "{name}: quality");
+            let mut coarse = std::io::Cursor::new(Vec::new());
+            book.export(crate::Format::Kfx, &mut coarse).unwrap();
+            book.set_image_quality(85);
+
+            let mut kfx = std::io::Cursor::new(Vec::new());
+            book.export(crate::Format::Kfx, &mut kfx).unwrap();
+            assert!(
+                coarse.get_ref().len() < kfx.get_ref().len(),
+                "{name}: quality"
+            );
+            let kfx = crate::formats::kfx::loader::load(kfx.get_ref()).unwrap();
+            let int = |fields: &[(u64, IonValue)], key: KfxSymbol| {
+                fields.iter().find_map(|(k, v)| match v {
+                    IonValue::Int(n) if *k == key as u64 => Some(*n),
+                    _ => None,
+                })
+            };
+            let mut sizes = Vec::new();
+            for resource in kfx.by_type[&(KfxSymbol::ExternalResource as u64)].values() {
+                let IonValue::Struct(fields) = resource else {
+                    panic!("{name}: {resource:?}");
+                };
+                let location = fields.iter().find_map(|(k, v)| match v {
+                    IonValue::String(s) if *k == KfxSymbol::Location as u64 => Some(s),
+                    _ => None,
+                });
+                // A fixed-layout page's thumbnail has a size of its own.
+                if location.unwrap().ends_with("thumb") {
+                    continue;
+                }
+                let size = fits(&kfx.raw_media[location.unwrap()]);
+                assert_eq!(
+                    int(fields, KfxSymbol::ResourceWidth),
+                    Some(size.0),
+                    "{name}"
+                );
+                assert_eq!(
+                    int(fields, KfxSymbol::ResourceHeight),
+                    Some(size.1),
+                    "{name}"
+                );
+                sizes.push(size);
+            }
+            assert!(sizes.len() >= pictures, "{name}: {sizes:?}");
+            // A page made for one picture is that picture's size.
+            for section in kfx.by_type[&(KfxSymbol::Section as u64)].values() {
+                let IonValue::Struct(fields) = section else {
+                    continue;
+                };
+                for (_, templates) in fields {
+                    let IonValue::List(templates) = templates else {
+                        continue;
+                    };
+                    for template in templates {
+                        if let IonValue::Struct(t) = template
+                            && let Some(w) = int(t, KfxSymbol::FixedWidth)
+                        {
+                            let page = (w, int(t, KfxSymbol::FixedHeight).unwrap());
+                            assert!(sizes.contains(&page), "{name}: {page:?} of {sizes:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

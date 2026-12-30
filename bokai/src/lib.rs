@@ -51,6 +51,7 @@ pub use html::compile_html;
 pub use export::{
     Azw3Config, Azw3Exporter, EpubExporter, Exporter, MarkdownConfig, MarkdownExporter,
 };
+pub use image::ImageLimit;
 pub use import::{ChapterId, Importer, SpineEntry};
 pub use io::{ByteSource, FileSource};
 pub use jxr::ColorMode;

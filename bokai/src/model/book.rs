@@ -432,6 +432,12 @@ pub struct Book {
     meta_override: Option<Metadata>,
     /// How raster images encode into a KFX export; see [`Book::set_image_color_mode`].
     image_color_mode: crate::jxr::ColorMode,
+    /// See [`Book::set_image_limit`].
+    image_limit: Option<crate::image::ImageLimit>,
+    /// See [`Book::set_image_quality`].
+    image_quality: u8,
+    /// See [`Book::image_bytes`].
+    image_bytes: (u64, u64),
     /// See [`Book::set_keep_store_identity`].
     keep_store_identity: bool,
     /// Worker-thread cap for parallel stages; `0` = the platform's parallelism.
@@ -723,6 +729,9 @@ impl Book {
             ir_cache: Arc::new(RwLock::new(HashMap::new())),
             meta_override: None,
             image_color_mode: crate::jxr::ColorMode::Color,
+            image_limit: None,
+            image_quality: crate::image::shrink::DEFAULT_QUALITY,
+            image_bytes: (0, 0),
             keep_store_identity: false,
             max_workers: 0,
             glyph_pictures: None,
@@ -794,6 +803,40 @@ impl Book {
     /// `24bppRGB`, `Color` collapsing one whose channels all match to grayscale.
     pub fn set_image_color_mode(&mut self, mode: crate::jxr::ColorMode) {
         self.image_color_mode = mode;
+    }
+
+    /// Compress the raster pictures of a KFX or AZW3 export, the cover and fixed-layout pages
+    /// included: each is scaled down to `limit` and re-encoded, and stays as it was where that
+    /// saves under a tenth. `None`, the default, compresses none.
+    pub fn set_image_limit(&mut self, limit: Option<crate::image::ImageLimit>) {
+        self.image_limit = limit;
+    }
+
+    /// The limit in force. See [`Book::set_image_limit`].
+    pub fn image_limit(&self) -> Option<crate::image::ImageLimit> {
+        self.image_limit
+    }
+
+    /// The quality [`Book::set_image_limit`] compresses at, 1 to 100 as JPEG counts it, 85 by
+    /// default; a JPEG-XR plate takes the quantizers nearest it. No effect without a limit.
+    pub fn set_image_quality(&mut self, quality: u8) {
+        self.image_quality = quality.clamp(1, 100);
+    }
+
+    /// The quality in force. See [`Book::set_image_quality`].
+    pub fn image_quality(&self) -> u8 {
+        self.image_quality
+    }
+
+    /// Bytes of the pictures the KFX and AZW3 exports so far wrote, as the source held them and
+    /// as written.
+    pub fn image_bytes(&self) -> (u64, u64) {
+        self.image_bytes
+    }
+
+    pub(crate) fn count_image(&mut self, source: usize, written: usize) {
+        self.image_bytes.0 += source as u64;
+        self.image_bytes.1 += written as u64;
     }
 
     /// Set `pictures` in the text in place of their grapheme clusters, as inline images, for every

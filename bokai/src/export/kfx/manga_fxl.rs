@@ -13,9 +13,6 @@ const MANGA_THUMB_H: u32 = 384;
 /// Quality of a black-and-white page's thumbnail.
 const GRAY_THUMB_QUALITY: u8 = 75;
 
-/// Pages encoded at once, under the book's `max_workers`. A bound on memory, not on
-/// speed: more would still be faster, but each one holds another decoded page.
-const MAX_PAGE_WORKERS: usize = 4;
 /// Source pages read ahead for each worker.
 const PAGES_PER_WORKER: usize = 4;
 
@@ -132,6 +129,12 @@ pub(super) fn image_fxl_to_kfx(
 
     let color_mode = book.image_color_mode();
     let language = book.metadata().language.clone();
+    let pictures = Pictures {
+        mode: color_mode,
+        limit: book.image_limit(),
+        quality: book.image_quality(),
+        language: &language,
+    };
     let mut box_dims = book.metadata().default_viewport;
 
     // ---- Load the per-page image href for every spine page ----
@@ -216,7 +219,8 @@ pub(super) fn image_fxl_to_kfx(
     let mut origin: Vec<(usize, Option<crate::model::PageSpread>)> =
         Vec::with_capacity(hrefs.len());
     let total = hrefs.len();
-    let workers = crate::util::resolve_workers(book.max_workers()).min(MAX_PAGE_WORKERS);
+    let workers =
+        crate::util::resolve_workers(book.max_workers()).min(crate::image::shrink::MAX_WORKERS);
     let spine_pages: Vec<usize> = (0..total).collect();
     for batch in spine_pages.chunks(workers * PAGES_PER_WORKER) {
         let mut sources: Vec<(usize, Vec<u8>)> = Vec::with_capacity(batch.len());
@@ -237,10 +241,15 @@ pub(super) fn image_fxl_to_kfx(
             let split = *i > 0
                 && portrait_canvas
                 && is_facing_spread_image(w, h, box_w, box_h, viewports[*i]);
-            encode_page(raw, (w, h), split, turns_rtl, color_mode, &language)
+            encode_page(raw, (w, h), split, turns_rtl, &pictures)
         });
-        for (&i, page) in batch.iter().zip(encoded) {
+        for ((&i, page), (_, raw)) in batch.iter().zip(encoded).zip(&sources) {
             on_progress("images", i + 1, total, "Encoding pages");
+            let written = match &page {
+                EncodedPage::Whole(enc) => enc.img.len(),
+                EncodedPage::Spread(first, second) => first.img.len() + second.img.len(),
+            };
+            book.count_image(raw.len(), written);
             match page {
                 EncodedPage::Whole(enc) => {
                     encs.push(enc);
@@ -289,7 +298,10 @@ pub(super) fn image_fxl_to_kfx(
             .and_then(|c| Some((c.to_string(), resolve(c)?)))
             .and_then(|(c, path)| {
                 let raw = book.load_asset(&path).ok()?;
-                let (w, h) = crate::util::extract_image_dimensions(&raw)?;
+                let source_size = crate::util::extract_image_dimensions(&raw)?;
+                let img = pictures.cover(&raw);
+                let (w, h) = crate::util::extract_image_dimensions(&img).unwrap_or(source_size);
+                book.count_image(raw.len(), img.len());
                 ctx.resource_registry.assign_name(&c, MANGA_COVER_RSRC);
                 ctx.symbols.get_or_intern(MANGA_COVER_RSRC);
                 ctx.symbols
@@ -300,7 +312,7 @@ pub(super) fn image_fxl_to_kfx(
                 let (thumb, tw, th) =
                     make_cover_thumbnail(&raw, color_mode).unwrap_or((Vec::new(), 0, 0));
                 Some(MangaEnc {
-                    img: cover_jpeg_for_kfx(&raw, color_mode, &language).unwrap_or(raw.clone()),
+                    img,
                     w,
                     h,
                     thumb,
@@ -714,17 +726,18 @@ enum EncodedPage {
 /// but its arguments, so pages encode side by side.
 fn encode_page(
     raw: &[u8],
-    (w, h): (u32, u32),
+    source_size: (u32, u32),
     split: bool,
     turns_rtl: bool,
-    mode: crate::jxr::ColorMode,
-    language: &str,
+    pictures: &Pictures,
 ) -> EncodedPage {
-    if split && let Some((first, second)) = split_spread_image(raw, mode, turns_rtl) {
+    if split && let Some((first, second)) = split_spread_image(raw, pictures, turns_rtl) {
         return EncodedPage::Spread(first, second);
     }
-    let img = encode_asset_for_kfx(raw, mode, language);
-    let (thumb, tw, th) = make_manga_thumbnail(raw, mode).unwrap_or((Vec::new(), 0, 0));
+    let img = pictures.interior(raw);
+    // Compression may have scaled the page down.
+    let (w, h) = crate::util::extract_image_dimensions(&img).unwrap_or(source_size);
+    let (thumb, tw, th) = make_manga_thumbnail(raw, pictures.mode).unwrap_or((Vec::new(), 0, 0));
     EncodedPage::Whole(MangaEnc {
         img,
         w,
@@ -740,7 +753,7 @@ fn encode_page(
 /// when `raw` doesn't decode.
 fn split_spread_image(
     raw: &[u8],
-    mode: crate::jxr::ColorMode,
+    pictures: &Pictures,
     turns_rtl: bool,
 ) -> Option<(MangaEnc, MangaEnc)> {
     let img = ::image::load_from_memory(raw).ok()?;
@@ -751,12 +764,16 @@ fn split_spread_image(
     let mid = w / 2;
     let build = |x: u32, cw: u32| -> Option<MangaEnc> {
         let half = img.crop_imm(x, 0, cw, h);
-        let (thumb, tw, th) = manga_thumbnail_of(&half, mode).unwrap_or((Vec::new(), 0, 0));
-        let encoded = encode_page_jpeg(&half, mode, GRAY_JPEG_QUALITY)
-            .or_else(|| encode_dynimg_jxr(half, mode))?;
+        let (thumb, tw, th) =
+            manga_thumbnail_of(&half, pictures.mode).unwrap_or((Vec::new(), 0, 0));
+        let half = match pictures.limit {
+            Some(limit) => limit.shrink(half),
+            None => half,
+        };
+        let (w, h) = (half.width(), half.height());
         Some(MangaEnc {
-            img: encoded,
-            w: cw,
+            img: pictures.page(half)?,
+            w,
             h,
             thumb,
             tw,

@@ -132,6 +132,86 @@ pub(super) fn encode_asset_for_kfx(
     crate::image::jpeg::sanitize_for_kfx(data).unwrap_or_else(|| data.to_vec())
 }
 
+/// How a book's pictures go into its KFX.
+#[derive(Clone, Copy)]
+pub(super) struct Pictures<'a> {
+    pub(super) mode: crate::jxr::ColorMode,
+    /// The screen they are compressed for; `None` leaves them uncompressed.
+    pub(super) limit: Option<crate::image::ImageLimit>,
+    /// The quality they are compressed at.
+    pub(super) quality: u8,
+    /// The book's, for an SVG's text.
+    pub(super) language: &'a str,
+}
+
+impl Pictures<'_> {
+    /// A cover's bytes, [`cover_jpeg_for_kfx`]'s compressed.
+    pub(super) fn cover(&self, data: &[u8]) -> Vec<u8> {
+        let whole =
+            cover_jpeg_for_kfx(data, self.mode, self.language).unwrap_or_else(|| data.to_vec());
+        smaller(self.compressed_jpeg(data), whole)
+    }
+
+    /// Any other picture's bytes, [`encode_asset_for_kfx`]'s compressed.
+    pub(super) fn interior(&self, data: &[u8]) -> Vec<u8> {
+        let whole = || encode_asset_for_kfx(data, self.mode, self.language);
+        let plate = |limit: crate::image::ImageLimit| {
+            encode_jxr_at(limit.shrink(self.decode(data)?), self.mode, self.qp())
+        };
+        let Some(limit) = self.limit else {
+            return whole();
+        };
+        match crate::image::ImageFormat::sniff(data) {
+            Some(crate::image::ImageFormat::Jpeg) => smaller(self.compressed_jpeg(data), whole()),
+            Some(crate::image::ImageFormat::Jxr) => smaller(plate(limit), whole()),
+            // KFX holds none of the others as it is.
+            _ => plate(limit).unwrap_or_else(whole),
+        }
+    }
+
+    /// One page cut from a decoded picture.
+    pub(super) fn page(&self, img: ::image::DynamicImage) -> Option<Vec<u8>> {
+        let jpeg = match self.limit {
+            Some(_) => crate::image::shrink::encode_jpeg(&img, self.gray(), self.quality),
+            None => encode_page_jpeg(&img, self.mode, GRAY_JPEG_QUALITY),
+        };
+        jpeg.or_else(|| encode_dynimg_jxr(img, self.mode))
+    }
+
+    /// The plate quantizers for `quality`: [`JXR_DEFAULT_QP`] at the default one,
+    /// eight steps down `quality_to_qp`'s own scale.
+    fn qp(&self) -> crate::jxr::QpSet {
+        crate::jxr::quality_to_qp(self.quality.saturating_sub(8))
+    }
+
+    fn gray(&self) -> bool {
+        self.mode == crate::jxr::ColorMode::Grayscale
+    }
+
+    fn compressed_jpeg(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let img = self.limit?.shrink(self.decode(data)?);
+        crate::image::shrink::encode_jpeg(&img, self.gray(), self.quality)
+    }
+
+    fn decode(&self, data: &[u8]) -> Option<::image::DynamicImage> {
+        if crate::image::ImageFormat::sniff(data) == Some(crate::image::ImageFormat::Jxr) {
+            return crate::formats::kfx::jxr::decode(data);
+        }
+        #[cfg(feature = "svg")]
+        if let Some(img) = crate::image::svg::rasterize(data, self.language) {
+            return Some(img);
+        }
+        ::image::load_from_memory(data).ok()
+    }
+}
+
+/// `small`, or `whole` where that saves too little.
+fn smaller(small: Option<Vec<u8>>, whole: Vec<u8>) -> Vec<u8> {
+    small
+        .filter(|small| crate::image::shrink::saves(small, &whole))
+        .unwrap_or(whole)
+}
+
 /// Decode a raster image and re-encode it as JPEG-XR in the requested
 /// [`ColorMode`][crate::jxr::ColorMode]: `8bppGray` or `24bppRGB`. `None` for bytes that
 /// aren't a decodable raster or exceed the encoder's range.
@@ -147,6 +227,14 @@ pub(super) fn encode_jxr_asset(data: &[u8], mode: crate::jxr::ColorMode) -> Opti
 pub(super) fn encode_dynimg_jxr(
     img: ::image::DynamicImage,
     mode: crate::jxr::ColorMode,
+) -> Option<Vec<u8>> {
+    encode_jxr_at(img, mode, JXR_DEFAULT_QP)
+}
+
+fn encode_jxr_at(
+    img: ::image::DynamicImage,
+    mode: crate::jxr::ColorMode,
+    qp: crate::jxr::QpSet,
 ) -> Option<Vec<u8>> {
     use crate::jxr::{ChromaSampling, ColorMode, EncodeOptions, ImageInput, encode_with_options};
     let (w, h) = (img.width(), img.height());
@@ -190,7 +278,7 @@ pub(super) fn encode_dynimg_jxr(
         premultiplied_alpha: false,
     };
     let opts = EncodeOptions {
-        qp: JXR_DEFAULT_QP,
+        qp,
         // Every colour Kindle is a Kaleido panel: colour resolves at 150 ppi
         // against 300 ppi luma, so 4:4:4 stores chroma no device can display.
         // Ignored on the grayscale path, which never reaches the chroma arms.
