@@ -32,7 +32,6 @@ mod kfx_source_elements;
 mod kfx_source_text;
 mod kfx_vertical_text_styles;
 mod kfx_zip_import;
-mod krds_sidecar;
 mod link_resolution;
 mod normalized_export;
 mod table_cell_spans;

@@ -5,7 +5,6 @@ mod declaration;
 mod font_family;
 pub(crate) mod parse;
 mod properties;
-pub(crate) mod source;
 mod style_pool;
 mod to_css;
 mod types;

@@ -15,10 +15,7 @@ pub(crate) mod text_clusters;
 pub mod toc_repair;
 mod zip_repair;
 
-pub use edit::{
-    Changes, EpubPackage, UnusedRule, beautify, merge_with_next, remove_unused_css, rename_class,
-    split_document, unused_css, upgrade_to_epub3,
-};
+pub use edit::{Changes, EpubPackage, upgrade_to_epub3};
 #[cfg(feature = "validate")]
 pub(crate) use flattened_styles::flattened_styles;
 pub(crate) use parser::{

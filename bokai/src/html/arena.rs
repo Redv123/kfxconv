@@ -304,6 +304,7 @@ impl ArenaDom {
     }
 
     /// Get the number of nodes.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }

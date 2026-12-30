@@ -255,8 +255,7 @@ mod tests {
 
     #[test]
     fn characters_no_kindle_font_draws_make_one_finding_until_a_shipped_face_covers_them() {
-        use crate::formats::epub::edit::add_manifest_item;
-        use crate::formats::epub::text_clusters::tests::glyph_book;
+        use crate::formats::epub::text_clusters::tests::{glyph_book, ship_font};
         let bytes = glyph_book().to_bytes().unwrap();
         let findings = super::glyph_findings(&bytes);
         assert_eq!(findings.len(), 1);
@@ -275,9 +274,7 @@ mod tests {
         );
 
         let mut pkg = glyph_book();
-        let path = "OEBPS/fonts/khojki.ttf";
-        pkg.set(path, crate::font::tests::face_covering(&['\u{1121C}']));
-        add_manifest_item(&mut pkg, path, "font/ttf").unwrap();
+        ship_font(&mut pkg, &['\u{1121C}']);
         let findings = super::glyph_findings(&pkg.to_bytes().unwrap());
         assert!(
             findings[0].message.starts_with("3 characters"),

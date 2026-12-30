@@ -78,18 +78,12 @@ Usage: bokai <COMMAND>
 Commands:
   info               Show book metadata and structure
   convert            Convert between ebook formats
-  sections           Extract hierarchical section tree (JSON)
   position           Read the source text at a reading position without converting the book: a position on its own reading axis (a KFX position id, a MOBI or KF8 text offset) or the `<element>:<offset>` pair an anchor and a TOC entry state
   dump               Dump the IR (Intermediate Representation) for a book
   validate           Validate a conversion. Works in both directions: EPUB→KFX (default) or KFX→EPUB (via `--direction kfx-to-epub`). The ground truth is always the source format of the named direction
   repair-toc         Rebuild a book's table of contents from its own structure (KFX or EPUB). Prints the chapters the proposer derives; with `output`, writes the repaired book
   reorder-spine      Reorder an EPUB's spine to the order its own navigation reads, for a book whose spine contradicts its TOC. Prints the proposed reading order; with `output`, writes the reordered book
   split              Split a collection (合本版 / 全集 / boxed set) into the volumes it collects. Prints the proposed cuts; with `--out`, writes one EPUB per volume into that directory
-  rename-class       Rename a CSS class across an EPUB: every selector, `<style>` block and `class` attribute
-  remove-unused-css  Remove stylesheet rules no document in the EPUB can match. Prints the rules; with `output`, writes the trimmed book
-  beautify           Re-indent an EPUB's XHTML and CSS members without changing what they render
-  split-document     Split a content document in two before the block at a line, moving ids, links, manifest and spine entries with it
-  merge-document     Fold the next spine document into this one, retargeting every link
   upgrade            Upgrade an EPUB 2 package to EPUB 3 in place: version, metadata, navigation document, manifest properties, DOCTYPEs
   kfx                Read and compare KFX containers at the entity level
   help               Print this message or the help of the given subcommand(s)

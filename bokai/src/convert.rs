@@ -182,8 +182,7 @@ pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, S
         // An export rebuilds the package from the IR, which holds less than it does.
         (In::Epub, Output::Book(Format::Epub)) => {
             return Err(
-                "the input is an EPUB already; `bokai upgrade` and `bokai beautify` \
-                 change one in place"
+                "the input is an EPUB already; `bokai upgrade` turns an EPUB 2 into an EPUB 3"
                     .into(),
             );
         }

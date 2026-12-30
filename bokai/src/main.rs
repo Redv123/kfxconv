@@ -9,9 +9,7 @@ use serde::Serialize;
 use bokai::convert::{Output, Route};
 use bokai::io::{ByteSource, FileSource, MemorySource};
 use bokai::model::{Coordinate, Point};
-use bokai::{
-    Book, Chapter, ChapterId, Format, NodeId, Role, ToCss, TocEntry, extract_section_tree,
-};
+use bokai::{Book, Chapter, ChapterId, Format, NodeId, Role, ToCss, TocEntry};
 
 #[derive(Parser)]
 #[command(name = "bokai")]
@@ -100,12 +98,6 @@ enum Command {
         #[cfg(feature = "ja-segment")]
         #[arg(long)]
         dict: Option<String>,
-    },
-
-    /// Extract hierarchical section tree (JSON)
-    Sections {
-        /// Input file (EPUB, KFX, AZW3, or MOBI)
-        file: String,
     },
 
     /// Read the source text at a reading position without converting the book: a position
@@ -212,67 +204,6 @@ enum Command {
         /// Series name to write into every volume's `belongs-to-collection`.
         #[arg(long = "series")]
         series: Option<String>,
-    },
-
-    /// Rename a CSS class across an EPUB: every selector, `<style>` block and
-    /// `class` attribute.
-    RenameClass {
-        /// Input EPUB file.
-        input: String,
-        /// The class to rename.
-        from: String,
-        /// Its new name.
-        to: String,
-        /// Output path. Omit to only report the changes (dry run).
-        output: Option<String>,
-    },
-
-    /// Remove stylesheet rules no document in the EPUB can match. Prints the
-    /// rules; with `output`, writes the trimmed book.
-    RemoveUnusedCss {
-        /// Input EPUB file.
-        input: String,
-        /// Output path. Omit to only list the unused rules (dry run).
-        output: Option<String>,
-    },
-
-    /// Re-indent an EPUB's XHTML and CSS members without changing what they
-    /// render.
-    Beautify {
-        /// Input EPUB file.
-        input: String,
-        /// Output path. Omit to only report the members that change.
-        output: Option<String>,
-        /// Only this member (zip path).
-        #[arg(long)]
-        member: Option<String>,
-    },
-
-    /// Split a content document in two before the block at a line, moving
-    /// ids, links, manifest and spine entries with it.
-    SplitDocument {
-        /// Input EPUB file.
-        input: String,
-        /// The document to split (zip path).
-        member: String,
-        /// Line of the block that starts the new document.
-        #[arg(long)]
-        line: usize,
-        /// Column on that line (1-based characters).
-        #[arg(long, default_value_t = 1)]
-        col: usize,
-        /// Output path. Omit to only report the changes.
-        output: Option<String>,
-    },
-
-    /// Fold the next spine document into this one, retargeting every link.
-    MergeDocument {
-        /// Input EPUB file.
-        input: String,
-        /// The document that absorbs its successor (zip path).
-        member: String,
-        /// Output path. Omit to only report the changes.
-        output: Option<String>,
     },
 
     /// Upgrade an EPUB 2 package to EPUB 3 in place: version, metadata,
@@ -478,9 +409,6 @@ where
     }
     for (path, _) in &changes.added {
         println!("  added    {path}");
-    }
-    for path in &changes.removed {
-        println!("  removed  {path}");
     }
     let Some(out) = output else {
         if !changes.is_empty() {
@@ -779,7 +707,6 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::Info { file, json } => show_info(&file, json),
-        Command::Sections { file } => show_sections(&file),
         Command::Position {
             file,
             start,
@@ -910,45 +837,6 @@ fn main() -> ExitCode {
         Command::Split { input, out, series } => {
             split_cmd(&input, out.as_deref(), series.as_deref())
         }
-        Command::RenameClass {
-            input,
-            from,
-            to,
-            output,
-        } => epub_op_cmd(&input, output.as_deref(), "rename class", |pkg| {
-            bokai::formats::epub::rename_class(pkg, &from, &to)
-        }),
-        Command::RemoveUnusedCss { input, output } => {
-            epub_op_cmd(&input, output.as_deref(), "remove unused CSS", |pkg| {
-                for r in bokai::formats::epub::unused_css(pkg)? {
-                    println!("  {}:{}  {}", r.sheet, r.line, r.selector);
-                }
-                bokai::formats::epub::remove_unused_css(pkg)
-            })
-        }
-        Command::Beautify {
-            input,
-            output,
-            member,
-        } => epub_op_cmd(&input, output.as_deref(), "beautify", |pkg| {
-            bokai::formats::epub::beautify(pkg, member.as_deref())
-        }),
-        Command::SplitDocument {
-            input,
-            member,
-            line,
-            col,
-            output,
-        } => epub_op_cmd(&input, output.as_deref(), "split document", |pkg| {
-            bokai::formats::epub::split_document(pkg, &member, line, col)
-        }),
-        Command::MergeDocument {
-            input,
-            member,
-            output,
-        } => epub_op_cmd(&input, output.as_deref(), "merge document", |pkg| {
-            bokai::formats::epub::merge_with_next(pkg, &member)
-        }),
         Command::Upgrade { input, output } => {
             epub_op_cmd(&input, output.as_deref(), "upgrade", |pkg| {
                 bokai::formats::epub::upgrade_to_epub3(pkg)
@@ -1581,14 +1469,6 @@ impl From<Coordinate> for CoordinateReport {
             offset: at.element.map(|(_, offset)| offset),
         }
     }
-}
-
-fn show_sections(path: &str) -> Result<(), String> {
-    let mut book = Book::open(path).map_err(|e| e.to_string())?;
-    let tree = extract_section_tree(&mut book).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string_pretty(&tree).map_err(|e| e.to_string())?;
-    println!("{json}");
-    Ok(())
 }
 
 #[cfg(feature = "validate")]

@@ -169,7 +169,6 @@ fn resolve_references(raw: &str) -> (String, Vec<Range<usize>>) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::edit::add_manifest_item;
     use super::super::edit::tests::package_from;
     use super::*;
 
@@ -192,6 +191,19 @@ pub(crate) mod tests {
             ),
             ("OEBPS/styles/main.css", "p { margin: 0 }\n"),
         ])
+    }
+
+    /// Add a font covering `chars` to a [`glyph_book`], file and manifest item.
+    pub(crate) fn ship_font(pkg: &mut EpubPackage, chars: &[char]) {
+        pkg.set(
+            "OEBPS/fonts/k.ttf",
+            crate::font::tests::face_covering(chars),
+        );
+        let opf = member_text(pkg, "OEBPS/content.opf").unwrap().replace(
+            "</manifest>",
+            "<item href=\"fonts/k.ttf\" id=\"k\" media-type=\"font/ttf\"/></manifest>",
+        );
+        pkg.replace("OEBPS/content.opf", opf.into_bytes());
     }
 
     fn ascii_only(cluster: &str) -> bool {
@@ -218,11 +230,7 @@ pub(crate) mod tests {
     #[test]
     fn a_face_the_book_ships_covers_its_characters() {
         let mut pkg = glyph_book();
-        pkg.set(
-            "OEBPS/fonts/k.ttf",
-            crate::font::tests::face_covering(&['\u{1121C}']),
-        );
-        add_manifest_item(&mut pkg, "OEBPS/fonts/k.ttf", "font/ttf").unwrap();
+        ship_font(&mut pkg, &['\u{1121C}']);
         let found = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
         assert!(found.iter().all(|c| c.text != "\u{1121C}"));
         assert_eq!(found.len(), 3);

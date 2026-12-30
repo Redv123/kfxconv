@@ -1,63 +1,17 @@
-//! Kindle Scribe handwritten-notebook (`.nbk`) decode → SVG.
+//! KDF store reading: the SQLite container of Kindle Previewer's KPF and of a
+//! Kindle Scribe notebook (`.nbk`).
 
-mod density;
 mod fingerprint;
 mod kdf;
-mod note_model;
-mod render_svg;
-mod shapes;
-mod stroke;
 mod symtab;
-mod template;
 
 use std::path::Path;
 
-pub use note_model::{Page, Stroke};
-
-/// A decoded Scribe notebook: pages in reading order.
-#[derive(Debug, Clone)]
-pub struct Notebook {
-    pub pages: Vec<Page>,
-}
-
-impl Notebook {
-    /// Number of pages (matches the device's page count).
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
-    /// Render every page to a standalone SVG document.
-    pub fn page_svgs(&self) -> Vec<String> {
-        self.pages.iter().map(render_svg::page_to_svg).collect()
-    }
-
-    /// Render a single page (0-indexed) to an SVG document.
-    pub fn page_svg(&self, index: usize) -> Option<String> {
-        self.pages.get(index).map(render_svg::page_to_svg)
-    }
-
-    /// Render every page as a transparent, ink-only overlay (no white page, no
-    /// ruled template) — for compositing the user's handwritten ink on top of
-    /// its host document page in the reader. See [`render_svg::page_to_overlay_svg`].
-    pub fn page_overlay_svgs(&self) -> Vec<String> {
-        self.pages
-            .iter()
-            .map(render_svg::page_to_overlay_svg)
-            .collect()
-    }
-
-    /// Render a single page (0-indexed) as a transparent ink-only overlay.
-    pub fn page_overlay_svg(&self, index: usize) -> Option<String> {
-        self.pages.get(index).map(render_svg::page_to_overlay_svg)
-    }
-}
-
-/// Errors from notebook decoding.
 #[derive(Debug)]
 pub enum NbkError {
     Io(std::io::Error),
     Sqlite(rusqlite::Error),
-    /// Malformed or unexpected note-model structure.
+    /// Malformed or unexpected store content.
     Format(String),
 }
 
@@ -131,11 +85,4 @@ pub fn read_kdf(path: &Path) -> Result<KdfFragments, NbkError> {
     }
     fragments.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(KdfFragments { fragments, symtab })
-}
-
-/// Open and fully decode a Scribe `.nbk` file into a [`Notebook`].
-pub fn open(nbk_path: &Path) -> Result<Notebook, NbkError> {
-    let fragments = kdf::read_fragments(nbk_path)?;
-    let pages = note_model::build_pages(&fragments)?;
-    Ok(Notebook { pages })
 }

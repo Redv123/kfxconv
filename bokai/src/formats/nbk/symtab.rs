@@ -1,7 +1,7 @@
 //! Per-notebook symbol resolution.
 
 use crate::formats::kfx::ion::{IonParser, IonValue};
-use crate::formats::kfx::symbols::{KFX_SYMBOL_TABLE, symbol_name};
+use crate::formats::kfx::symbols::symbol_name;
 
 use super::NbkError;
 
@@ -52,8 +52,6 @@ impl SymTab {
     }
 
     /// Resolve a symbol id to its name (base YJ table, then local symbols).
-    /// The id→name counterpart of [`SymTab::id_of`]; the template layer uses it
-    /// to follow a page's `nmdl.template_id` symbol to its fragment id.
     pub fn name(&self, id: u64) -> Option<&str> {
         if id < self.base {
             symbol_name(id)
@@ -62,18 +60,6 @@ impl SymTab {
                 .get((id - self.base) as usize)
                 .map(|s| s.as_str())
         }
-    }
-
-    /// Resolve a name to its symbol id. Locals (e.g. `nmdl.*`) take precedence,
-    /// then the base `KFX_SYMBOL_TABLE`.
-    pub fn id_of(&self, name: &str) -> Option<u64> {
-        if let Some(i) = self.locals.iter().position(|s| s == name) {
-            return Some(self.base + i as u64);
-        }
-        KFX_SYMBOL_TABLE
-            .iter()
-            .position(|&s| s == name)
-            .map(|i| i as u64)
     }
 }
 

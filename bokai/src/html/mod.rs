@@ -15,7 +15,6 @@ pub(crate) fn is_html_whitespace(c: char) -> bool {
 pub use arena::{ArenaDom, ArenaNodeData, ArenaNodeId};
 #[cfg(feature = "validate")]
 pub use element_ref::BokoSelectors;
-pub(crate) use element_ref::any_element_matches;
 pub use panels::parse_panels;
 
 pub use crate::style::{Origin, Stylesheet};

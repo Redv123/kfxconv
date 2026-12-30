@@ -1,6 +1,6 @@
 //! Core data model for ebook processing: `book` (metadata and the runtime
 //! handle), `chapter` and `node` (the IR tree), `semantic`, `links`, `notes`,
-//! `position`, `search`, `text`, `font`, `section_tree` and `toc_shape`.
+//! `position`, `text`, `font` and `toc_shape`.
 
 mod book;
 mod chapter;
@@ -11,8 +11,6 @@ mod notes;
 mod position;
 mod resolved;
 pub(crate) mod role_map;
-pub mod search;
-pub mod section_tree;
 mod semantic;
 mod text;
 pub(crate) mod toc_shape;
@@ -31,12 +29,9 @@ pub use semantic::{Generated, SemanticMap};
 pub use links::{AnchorTarget, GlobalNodeId, InternalLocation, Link, LinkTarget};
 
 pub use position::{AxisSlice, Coordinate, Point, PositionError, PositionMap, PositionText};
-pub use search::Match;
 pub use text::SourceText;
 
 pub use notes::{NoteCitations, NoteRole};
 pub use resolved::ResolvedLinks;
 
 pub use font::FontFace;
-
-pub use section_tree::{ContentBlock, SectionNode, SectionTree, extract_section_tree};

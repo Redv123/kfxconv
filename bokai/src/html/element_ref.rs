@@ -476,33 +476,6 @@ impl<'a> selectors::Element for ElementRef<'a> {
     }
 }
 
-pub(crate) fn any_element_matches(
-    dom: &ArenaDom,
-    selectors: &[selectors::parser::Selector<BokoSelectors>],
-) -> bool {
-    let mut caches = selectors::context::SelectorCaches::default();
-    let mut context = MatchingContext::new(
-        selectors::matching::MatchingMode::Normal,
-        None,
-        &mut caches,
-        selectors::context::QuirksMode::NoQuirks,
-        selectors::matching::NeedsSelectorFlags::No,
-        selectors::matching::MatchingForInvalidation::No,
-    );
-    (0..dom.len() as u32).map(ArenaNodeId).any(|id| {
-        dom.is_element(id)
-            && selectors.iter().any(|s| {
-                selectors::matching::matches_selector(
-                    s,
-                    0,
-                    None,
-                    &ElementRef::new(dom, id),
-                    &mut context,
-                )
-            })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use selectors::context::SelectorCaches;

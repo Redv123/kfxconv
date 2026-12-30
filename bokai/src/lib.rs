@@ -37,9 +37,8 @@ pub(crate) mod util;
 
 // exports from model
 pub use model::{
-    Book, Chapter, ContentBlock, Contributor, Format, GlyphPicture, Metadata, Node, NodeId,
-    Resource, Role, SectionNode, SectionTree, SemanticMap, TextRange, TocEntry,
-    extract_section_tree,
+    Book, Chapter, Contributor, Format, GlyphPicture, Metadata, Node, NodeId, Resource, Role,
+    SemanticMap, TextRange, TocEntry,
 };
 
 // exports from style

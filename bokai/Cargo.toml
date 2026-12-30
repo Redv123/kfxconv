@@ -51,7 +51,7 @@ pdf = ["dep:lopdf", "svg"]
 validate = ["dep:regex"]
 # `svg`: SVG rasterization, for KFX asset plates.
 svg = ["dep:resvg"]
-# `nbk`: Kindle Scribe handwritten-notebook (.nbk) decode → SVG, through
+# `nbk`: KDF store reading (Kindle Previewer's KPF) for `kfx-compare`, through
 # `rusqlite` (bundled C SQLite). Off by default.
 nbk = ["dep:rusqlite"]
 # `ja-segment`: Japanese morphological segmentation via `lindera` for KFX
@@ -138,7 +138,7 @@ lopdf = { version = "0.48", default-features = false, optional = true }
 # Fast pure-Rust deflate backend.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
-# KDF/KPF SQLite reader for the `nbk` feature (Scribe notebooks). `bundled`
+# KDF/KPF SQLite reader for the `nbk` feature. `bundled`
 # compiles SQLite from source; no host libsqlite3 takes part.
 rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 
