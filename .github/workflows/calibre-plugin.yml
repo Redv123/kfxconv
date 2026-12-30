@@ -32,6 +32,8 @@ jobs:
         env:
             CARGO_INCREMENTAL: 0
             ZIP: target/kfxconv-calibre-${{ matrix.platform }}.zip
+            # The Linux installer runs as root and can leave the default folder to root.
+            CALIBRE_CONFIG_DIRECTORY: ${{ github.workspace }}/calibre-config
         defaults:
             run:
                 shell: bash

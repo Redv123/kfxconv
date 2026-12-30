@@ -1,6 +1,6 @@
 [package]
 name = "kfxconv"
-version = "0.2.5"
+version = "0.1.0"
 edition = "2024"
 description = "Ebook converter for Kindle KFX: EPUB, KFX, AZW3, MOBI and PDF in, KFX, EPUB and AZW3 out"
 license = "GPL-3.0-or-later"
