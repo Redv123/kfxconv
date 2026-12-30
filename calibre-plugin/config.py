@@ -13,6 +13,12 @@ SIZES = (
     ('Custom size', CUSTOM),
     ('Keep original resolution', ORIGINAL),
 )
+# Shown when the mouse is over the checkbox: the option's own help is about turning it off.
+KEEP_FIXED_LAYOUT_HELP = (
+    'Calibre converts every book by way of reflowable HTML, which loses the fixed layout, facing pages and panel view '
+    'of a manga. With this on, a fixed-layout book goes to kfxconv as it is. The title, authors, publisher, comments '
+    'and cover set here are kept; settings such as Look & feel and Search & replace do not change it. Other books are '
+    'not affected.')
 
 
 class PluginWidget(Widget):
@@ -22,12 +28,16 @@ class PluginWidget(Widget):
     ICON = 'mimetypes/kfx.png'
 
     def __init__(self, parent, get_option, get_help, db=None, book_id=None):
-        Widget.__init__(self, parent, ['kfx_image_size', 'kfx_image_quality', 'kfx_grayscale', 'kfx_dictionaries'])
+        Widget.__init__(self, parent, [
+            'kfx_reflow_fixed_layout', 'kfx_image_size', 'kfx_image_quality', 'kfx_grayscale', 'kfx_dictionaries'])
         self.db, self.book_id = db, book_id
         self.initialize_options(get_option, get_help, db, book_id)
 
     def setupUi(self, _):
         form = QFormLayout(self)
+        # Ticked keeps the layout: the opposite of the option, which is off by default as calibre's switches are.
+        self.opt_kfx_reflow_fixed_layout = QCheckBox('&Keep the fixed layout of manga (AZW3, MOBI, EPUB)', self)
+        form.addRow(self.opt_kfx_reflow_fixed_layout)
         self.opt_kfx_image_size = QComboBox(self)
         for label, size in SIZES:
             self.opt_kfx_image_size.addItem(label, size)
@@ -75,6 +85,8 @@ class PluginWidget(Widget):
 
     def setup_help(self, get_help):
         Widget.setup_help(self, get_help)
+        self.opt_kfx_reflow_fixed_layout._help = KEEP_FIXED_LAYOUT_HELP
+        self.setup_widget_help(self.opt_kfx_reflow_fixed_layout)
         for spin in (self.custom_width, self.custom_height):
             spin._help = get_help('kfx_image_size')
             self.setup_widget_help(spin)
@@ -85,12 +97,17 @@ class PluginWidget(Widget):
         self.opt_kfx_image_quality.setDisabled(size == ORIGINAL)
 
     def get_value_handler(self, g):
+        if g is self.opt_kfx_reflow_fixed_layout:
+            return not g.isChecked()
         if g is self.opt_kfx_image_size:
             size = g.currentData()
             return f'{self.custom_width.value()}x{self.custom_height.value()}' if size == CUSTOM else size
         return Widget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
+        if g is self.opt_kfx_reflow_fixed_layout:
+            g.setChecked(not val)
+            return True
         if g is not self.opt_kfx_image_size:
             return False
         index = g.findData(val)

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Calibre output plugin: writes KFX by handing Calibre's EPUB to kfxconv."""
+"""Calibre output plugin: writes KFX by handing Calibre's EPUB,
+or a fixed-layout book's own file, to kfxconv."""
 
 import errno
 import os
@@ -20,6 +21,26 @@ EPUB_OPTIONS = {
     'no_svg_cover': True,
 }
 
+# Inputs that state a fixed layout and that kfxconv reads itself.
+MOBI_FORMATS = ('azw3', 'azw', 'mobi', 'prc')
+DIRECT_FORMATS = MOBI_FORMATS + ('epub', 'kepub')
+
+
+def same_picture(a, b):
+    """Whether two covers show the same picture, whatever their size and compression."""
+    from calibre.utils.img import image_from_data
+    from qt.core import QImage, Qt
+
+    def shades(data):
+        img = image_from_data(data).scaled(
+            16, 24, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        img = img.convertToFormat(QImage.Format.Format_RGB32)
+        colors = [img.pixelColor(x, y) for y in range(24) for x in range(16)]
+        return [v for c in colors for v in (c.red(), c.green(), c.blue())]
+
+    pairs = list(zip(shades(a), shades(b)))
+    return sum(abs(x - y) for x, y in pairs) / len(pairs) < 8
+
 
 class KFXConvOutput(OutputFormatPlugin):
     name = 'KFXConv Output'
@@ -33,6 +54,13 @@ class KFXConvOutput(OutputFormatPlugin):
     commit_name = 'kfxconv_output'
 
     options = {
+        OptionRecommendation(
+            name='kfx_reflow_fixed_layout', recommended_value=False,
+            help='Convert a fixed-layout AZW3, MOBI or EPUB, such as a manga, like any other book. '
+                 'Calibre converts by way of reflowable HTML, which loses the fixed layout, the facing pages and the '
+                 'panel view, so such a book otherwise goes to kfxconv as it is. The title, authors, publisher, '
+                 'comments and cover set in calibre are then kept, but settings such as Look & feel and '
+                 'Search & replace do not change it.'),
         OptionRecommendation(
             name='kfx_grayscale', recommended_value=False,
             help='Turn color pictures black-and-white, for a smaller book on a grayscale Kindle.'),
@@ -106,11 +134,35 @@ class KFXConvOutput(OutputFormatPlugin):
         # the pictures, so they reach it as they are.
         if hasattr(opts, 'no_process'):
             opts.no_process = True
+        self.source = None
+        self.expects_source = not opts.kfx_reflow_fixed_layout and input_fmt.lower() in DIRECT_FORMATS
+        if self.expects_source:
+            self.note_source(input_fmt)
+
+    def note_source(self, input_fmt):
+        """Have the input plugin leave the path of the book it reads in `self.source`.
+
+        Calibre gives an output plugin only the book it made of the file. It
+        calls specialize_options just before the input plugin's convert.
+        """
+        from calibre.customize.ui import plugin_for_input_format
+
+        input_plugin = plugin_for_input_format(input_fmt)
+        convert = input_plugin.convert
+
+        def noting_convert(stream, *args, **kwargs):
+            del input_plugin.convert  # the class's own again
+            self.source = getattr(stream, 'name', None)
+            return convert(stream, *args, **kwargs)
+
+        input_plugin.convert = noting_convert
 
     def convert(self, oeb_book, output, input_plugin, opts, log):
         from calibre.customize.ui import plugin_for_output_format
 
         kfxconv = self.bundled_kfxconv()
+        if not opts.kfx_reflow_fixed_layout and self.convert_fixed_layout(kfxconv, oeb_book, output, opts, log):
+            return
         epub_output = plugin_for_output_format('epub')
         for option in epub_output.options:
             name = option.option.name
@@ -123,8 +175,103 @@ class KFXConvOutput(OutputFormatPlugin):
             self.report_progress(0.5, 'Running kfxconv...')
             self.run_kfxconv(kfxconv, epub, os.path.abspath(output), opts, log)
 
-    def run_kfxconv(self, kfxconv, epub, output, opts, log):
-        cmd = [kfxconv, 'convert', epub, output, '--to', 'kfx']
+    def convert_fixed_layout(self, kfxconv, oeb_book, output, opts, log):
+        """Convert a fixed-layout book from its own file. False leaves the book to the EPUB route."""
+        source = self.source
+        if not source or not os.path.isfile(source):
+            if self.expects_source:
+                log.warning('Calibre did not say which file it read: a fixed layout would be lost')
+            return False
+        if not self.is_fixed_layout(kfxconv, source):
+            return False
+        log.info('Fixed-layout book: converting the original file, without the changes other pages of the dialog make')
+        self.report_progress(0.5, 'Running kfxconv...')
+        with TemporaryDirectory('_kfxconv') as tdir:
+            try:
+                source = self.with_metadata(source, tdir, oeb_book, opts, log)
+            except Exception:
+                log.exception('Could not put the metadata set in calibre into the book; its own is kept')
+            self.run_kfxconv(kfxconv, source, os.path.abspath(output), opts, log)
+        if self.is_fixed_layout(kfxconv, output):
+            return True
+        log.warning('Not every page of this book is a single picture, so it cannot keep its fixed layout: '
+                    'converting it as a reflowable book')
+        return False
+
+    def is_fixed_layout(self, kfxconv, book):
+        process = subprocess.run(
+            [kfxconv, 'info', book], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        head = process.stdout.decode('utf-8', 'replace').partition('\nSpine (')[0]
+        return '\nFixed layout: yes' in head
+
+    def with_metadata(self, source, folder, oeb_book, opts, log):
+        """`source`, or a copy in `folder` with the metadata and cover set in calibre where they differ."""
+        from calibre.ebooks.metadata.book.base import Metadata
+        from calibre.ebooks.metadata.meta import get_metadata
+
+        ext = os.path.splitext(source)[1][1:].lower()
+        kind = 'mobi' if ext in MOBI_FORMATS else 'epub'
+        with open(source, 'rb') as f:
+            old = get_metadata(f, kind)
+
+        wanted = oeb_book.metadata
+        title = str(wanted.title[0]) if wanted.title else old.title
+        authors = [str(c) for c in wanted.creator if c.role.lower() in ('aut', '')] or old.authors
+        publisher = str(wanted.publisher[0]) if wanted.publisher else None
+        comments = str(wanted.description[0]) if wanted.description else None
+        new = Metadata(title, authors)
+        changed = []
+        if title != old.title:
+            changed.append('title')
+        if authors != old.authors:
+            changed.append('authors')
+        if publisher and publisher != old.publisher:
+            new.publisher = publisher
+            changed.append('publisher')
+        if comments and comments != old.comments:
+            new.comments = comments
+            changed.append('comments')
+        if opts.cover and not opts.prefer_metadata_cover and os.path.isfile(opts.cover):
+            with open(opts.cover, 'rb') as f:
+                cover = f.read()
+            old_cover = old.cover_data[1] if old.cover_data else None
+            if not old_cover or not same_picture(cover, old_cover):
+                new.cover_data = ('jpg', cover)
+                changed.append('cover')
+        if not changed:
+            return source
+
+        log.info('Set in calibre:', ', '.join(changed))
+        copy = os.path.join(folder, f'book.{ext}')
+        shutil.copyfile(source, copy)
+        with open(copy, 'r+b') as f:
+            if kind == 'mobi':
+                self.set_mobi_metadata(f, new, changed)
+            else:
+                from calibre.ebooks.metadata.epub import set_metadata
+
+                if 'authors' not in changed:
+                    new.authors = []
+                if 'title' not in changed:
+                    new.title = None
+                set_metadata(f, new)
+        return copy
+
+    def set_mobi_metadata(self, stream, new, changed):
+        from calibre.ebooks.metadata.mobi import MetadataUpdater
+
+        updater = MetadataUpdater(stream)
+        # The katakana readings Kindle sorts by belong to the old names. Of
+        # several authors' readings the updater keeps one, so none is kept.
+        if 'title' in changed:
+            updater.original_exth_records.pop(508, None)
+        if 'authors' in changed or len(new.authors) > 1:
+            updater.original_exth_records.pop(517, None)
+        updater.update(new)
+
+    def run_kfxconv(self, kfxconv, book, output, opts, log):
+        cmd = [kfxconv, 'convert', book, output, '--to', 'kfx']
         if opts.kfx_grayscale:
             cmd.append('--grayscale')
         if opts.kfx_image_size == 'original':
