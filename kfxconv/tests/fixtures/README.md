@@ -11,5 +11,3 @@
   calibre (KFX Input plugin).
 - `fonts_only.kfx.gz` — KFX container stripped down to its bcRawFont and
   font entities, gzipped.
-- `minimal.pdf` — smallest structurally valid PDF (one blank page); the PDF
-  edit / metadata / TOC / cover primitives test against it.
