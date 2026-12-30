@@ -46,7 +46,7 @@ pub(crate) fn parse_four_sides<T: Copy>(
 }
 
 /// Whether nothing but `!important` is left of the declaration.
-fn at_declaration_end(input: &mut Parser<'_, '_>) -> bool {
+pub(crate) fn at_declaration_end(input: &mut Parser<'_, '_>) -> bool {
     let start = input.state();
     let end = matches!(input.next(), Err(_) | Ok(Token::Delim('!')));
     input.reset(&start);

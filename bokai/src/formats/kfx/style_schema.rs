@@ -2079,7 +2079,9 @@ pub fn extract_ir_field_with_parent(
         }
         IrField::TextEmphasisColor => {
             if ir_style.text_emphasis_color != parent.text_emphasis_color {
-                ir_style.text_emphasis_color.map(|c| c.to_css_string())
+                // Unset, the marks take the text's own color.
+                let color = ir_style.text_emphasis_color.or(ir_style.color);
+                color.map(|c| c.to_css_string())
             } else {
                 None
             }

@@ -998,6 +998,51 @@ fn a_ruby_event_covers_an_inline_element() {
     }
 }
 
+/// `text-emphasis` sets a style and a color in either order, and a value left
+/// out goes back to its initial one.
+#[test]
+fn text_emphasis_sets_the_marks_and_their_color() {
+    use crate::formats::kfx::style_schema::KfxValue;
+    use KfxSymbol as S;
+    let red = KfxValue::Integer(0xffff_0000);
+    let dot = Some(S::FilledDot);
+    for (css, marks, color) in [
+        ("text-emphasis: filled dot red", dot, Some(&red)),
+        ("text-emphasis: red dot", dot, Some(&red)),
+        ("-webkit-text-emphasis: dot #f00", dot, Some(&red)),
+        ("-epub-text-emphasis: dot red !important", dot, Some(&red)),
+        ("text-emphasis: dot red; text-emphasis: dot", dot, None),
+        (
+            "text-emphasis: dot red; text-emphasis: dot bogus",
+            dot,
+            Some(&red),
+        ),
+        ("text-emphasis: dot red; text-emphasis: none", None, None),
+        (
+            "text-emphasis-color: red; text-emphasis-style: dot",
+            dot,
+            Some(&red),
+        ),
+    ] {
+        let out = export_html("<p>a</p>", &format!("p {{ {css} }}"));
+        let style = &out[0].style;
+        let expected = marks.map(KfxValue::Symbol);
+        assert_eq!(style.get(S::TextEmphasisStyle), expected.as_ref(), "{css}");
+        assert_eq!(style.get(S::TextEmphasisColor), color, "{css}");
+    }
+
+    // Within red marks, the reset states the color the text has.
+    let css = "p { text-emphasis: dot red; color: blue } b { text-emphasis: dot }";
+    let (out, ctx) = export_html_with("<p>a<b>b</b></p>", css, S::HorizontalTb);
+    let events = out[0].field(S::StyleEvents).and_then(|e| e.as_list());
+    let run = struct_field(&events.unwrap()[0], S::Style)
+        .and_then(|s| s.as_symbol())
+        .and_then(|s| ctx.style_registry.style_by_symbol(s))
+        .unwrap();
+    let blue = KfxValue::Integer(0xff00_00ff);
+    assert_eq!(run.get(S::TextEmphasisColor), Some(&blue));
+}
+
 /// A ruby's event carries the ruby's own style, or else the one around it.
 #[test]
 fn a_ruby_event_keeps_its_style() {

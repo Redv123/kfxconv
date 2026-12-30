@@ -11,6 +11,9 @@ use crate::style::properties::{
 };
 
 use crate::style::Declaration;
+use crate::style::declaration::UniversalKeyword;
+use crate::style::parse::box_model::at_declaration_end;
+use crate::style::parse::values::parse_color;
 
 /// Macro for generating keyword parser functions.
 macro_rules! keyword_parser {
@@ -125,7 +128,6 @@ pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_, '_>) -> Option<Te
     if first.as_ref() == "none" {
         return Some(T::None);
     }
-    let second = input.try_parse(|p| p.expect_ident_cloned()).ok();
 
     enum Fill {
         Filled,
@@ -141,20 +143,25 @@ pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_, '_>) -> Option<Te
 
     let mut fill: Option<Fill> = None;
     let mut shape: Option<Shape> = None;
-    let mut classify = |tok: &str| match tok {
-        "filled" => fill = Some(Fill::Filled),
-        "open" => fill = Some(Fill::Open),
-        "dot" => shape = Some(Shape::Dot),
-        "circle" => shape = Some(Shape::Circle),
-        "double-circle" => shape = Some(Shape::DoubleCircle),
-        "triangle" => shape = Some(Shape::Triangle),
-        "sesame" => shape = Some(Shape::Sesame),
-        _ => {}
+    let mut classify = |tok: &str| {
+        match tok {
+            "filled" => fill = Some(Fill::Filled),
+            "open" => fill = Some(Fill::Open),
+            "dot" => shape = Some(Shape::Dot),
+            "circle" => shape = Some(Shape::Circle),
+            "double-circle" => shape = Some(Shape::DoubleCircle),
+            "triangle" => shape = Some(Shape::Triangle),
+            "sesame" => shape = Some(Shape::Sesame),
+            _ => return false,
+        }
+        true
     };
     classify(first.as_ref());
-    if let Some(s) = second.as_deref() {
-        classify(s);
-    }
+    // A second word that is neither is left for the shorthand's color.
+    let _ = input.try_parse(|p| match p.expect_ident() {
+        Ok(word) if classify(word) => Ok(()),
+        _ => Err(()),
+    });
     let shape = shape?; // shape is required
     let fill = fill.unwrap_or(Fill::Filled); // CSS spec default
     Some(match (fill, shape) {
@@ -169,6 +176,39 @@ pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_, '_>) -> Option<Te
         (Fill::Filled, Shape::Sesame) => T::FilledSesame,
         (Fill::Open, Shape::Sesame) => T::OpenSesame,
     })
+}
+
+/// Parse the `text-emphasis` shorthand: a style and a color, in either order.
+/// It sets both, so the one left out goes back to its initial value.
+pub(crate) fn parse_text_emphasis_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaration> {
+    let mut style = None;
+    let mut color = None;
+    while !at_declaration_end(input) {
+        if color.is_none()
+            && let Ok(c) = input.try_parse(|i| parse_color(i).ok_or(()))
+        {
+            color = Some(c);
+        } else if style.is_none()
+            && let Ok(s) = input.try_parse(|i| parse_text_emphasis_style(i).ok_or(()))
+        {
+            style = Some(s);
+        } else {
+            return Vec::new();
+        }
+    }
+    if style.is_none() && color.is_none() {
+        return Vec::new();
+    }
+    vec![
+        Declaration::TextEmphasisStyle(style.unwrap_or(TextEmphasisStyle::None)),
+        color.map_or_else(
+            || Declaration::UniversalKeyword {
+                property: "text-emphasis-color".to_string(),
+                keyword: UniversalKeyword::Initial,
+            },
+            Declaration::TextEmphasisColor,
+        ),
+    ]
 }
 
 /// Parse break-before/break-after values with CSS aliases.

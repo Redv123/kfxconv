@@ -17,9 +17,9 @@ use super::parse::keywords::{
     parse_font_style, parse_font_variant, parse_hyphens, parse_line_break,
     parse_list_style_position, parse_list_style_shorthand, parse_list_style_type,
     parse_overflow_wrap, parse_text_align, parse_text_align_last, parse_text_combine_upright,
-    parse_text_emphasis_position, parse_text_emphasis_style, parse_text_orientation,
-    parse_text_transform, parse_vertical_align, parse_visibility, parse_white_space,
-    parse_word_break, parse_writing_mode,
+    parse_text_emphasis_position, parse_text_emphasis_shorthand, parse_text_emphasis_style,
+    parse_text_orientation, parse_text_transform, parse_vertical_align, parse_visibility,
+    parse_white_space, parse_word_break, parse_writing_mode,
 };
 use super::parse::values::{
     Axis, parse_background_position, parse_background_position_axis, parse_background_repeat,
@@ -293,6 +293,9 @@ impl Declaration {
             "border-bottom" => parse_border_side_shorthand(input, BorderSide::Bottom),
             "border-left" => parse_border_side_shorthand(input, BorderSide::Left),
             "list-style" => parse_list_style_shorthand(input),
+            "text-emphasis" | "-webkit-text-emphasis" | "-epub-text-emphasis" => {
+                parse_text_emphasis_shorthand(input)
+            }
             _ => return None,
         })
     }
@@ -316,9 +319,8 @@ impl Declaration {
             "background-image" => parse_url_value(input).map(Self::BackgroundImage),
             "background-repeat" => parse_background_repeat(input).map(Self::BackgroundRepeat),
             "background-size" => parse_background_size(input).map(Self::BackgroundSize),
-            "background-position-x" => {
-                parse_background_position_axis(input, Axis::Horizontal).map(Self::BackgroundPositionX)
-            }
+            "background-position-x" => parse_background_position_axis(input, Axis::Horizontal)
+                .map(Self::BackgroundPositionX),
             "background-position-y" => {
                 parse_background_position_axis(input, Axis::Vertical).map(Self::BackgroundPositionY)
             }
@@ -365,17 +367,14 @@ impl Declaration {
             "line-break" | "-webkit-line-break" | "-epub-line-break" => {
                 parse_line_break(input).map(Self::LineBreak)
             }
-            "text-emphasis-style" | "-webkit-text-emphasis-style"
-            | "-epub-text-emphasis-style"
-            // The `text-emphasis` shorthand sets style (+ optional color).
-            | "text-emphasis" | "-webkit-text-emphasis" | "-epub-text-emphasis" => {
+            "text-emphasis-style" | "-webkit-text-emphasis-style" | "-epub-text-emphasis-style" => {
                 parse_text_emphasis_style(input).map(Self::TextEmphasisStyle)
             }
-            "text-emphasis-color" | "-webkit-text-emphasis-color"
-            | "-epub-text-emphasis-color" => {
+            "text-emphasis-color" | "-webkit-text-emphasis-color" | "-epub-text-emphasis-color" => {
                 parse_color(input).map(Self::TextEmphasisColor)
             }
-            "text-emphasis-position" | "-webkit-text-emphasis-position"
+            "text-emphasis-position"
+            | "-webkit-text-emphasis-position"
             | "-epub-text-emphasis-position" => {
                 parse_text_emphasis_position(input).map(Self::TextEmphasisPosition)
             }
