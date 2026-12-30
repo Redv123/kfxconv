@@ -1,4 +1,5 @@
 bokai
+Copyright (C) 2026 Redv123
 Copyright (C) 2026 Ziwei Huang
 
 Licensed under the GNU General Public License, version 3 or later. The full
@@ -6,7 +7,9 @@ text is in LICENSE.
 
 bokai is a fork of boko (https://github.com/zacharydenton/boko) by Zachary
 Denton, distributed under the same license. README.md names the upstream commit
-this fork left.
+this fork left. The fork was developed in sidle
+(https://github.com/huangziwei/sidle) by Ziwei Huang, and is continued here by
+Redv123.
 
 The JPEG-XR codec under src/jxr/ is the `jxr` crate, carried here as sources
 rather than as a dependency, under the same license.
