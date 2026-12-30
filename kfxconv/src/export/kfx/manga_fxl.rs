@@ -30,8 +30,7 @@ pub(super) fn is_fixed_layout_image_book(book: &mut Book) -> bool {
     ids.iter().all(|&id| {
         book.load_chapter(id)
             .ok()
-            .and_then(|c| get_chapter_image_path(&c))
-            .is_some()
+            .is_some_and(|c| is_image_only_chapter(&c))
     })
 }
 

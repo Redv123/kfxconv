@@ -1679,6 +1679,26 @@ mod resource_export_tests {
         assert_eq!(book.raw_media.len(), 5);
     }
 
+    /// A page takes the fixed-layout route as its picture alone, so a page with
+    /// text beside the picture keeps the book off it.
+    #[test]
+    fn a_fixed_layout_page_with_text_keeps_its_text() {
+        let picture = crate::image::jpeg::encode_as_jpeg(&::image::DynamicImage::new_rgb8(8, 8));
+        let files: [(&str, &[u8]); 1] = [("a.jpg", &picture.unwrap())];
+        let fixed = r#"<meta property="rendition:layout">pre-paginated</meta>"#;
+        for (body, pictures_only) in [
+            ("<div><img src='a.jpg'/></div>", true),
+            ("<div><img src='a.jpg'/></div><p>Colophon</p>", false),
+        ] {
+            let mut book = epub_holding(&files, fixed, "", body);
+            assert_eq!(
+                is_fixed_layout_image_book(&mut book),
+                pictures_only,
+                "{body}"
+            );
+        }
+    }
+
     /// Under an image limit every picture fits the screen, whatever the book's
     /// layout, and what states a picture's size states its new one.
     #[test]
