@@ -18,7 +18,7 @@ SIZES = (
 class PluginWidget(Widget):
     TITLE = 'KFX output'
     HELP = 'Options specific to KFX output'
-    COMMIT_NAME = 'bokai_kfx_output'
+    COMMIT_NAME = 'kfxconv_output'
     ICON = 'mimetypes/kfx.png'
 
     def __init__(self, parent, get_option, get_help, db=None, book_id=None):
@@ -103,6 +103,6 @@ class PluginWidget(Widget):
         return True
 
     def browse(self):
-        folder = choose_dir(self, 'bokai kfx dictionaries', 'Choose the dictionaries folder')
+        folder = choose_dir(self, 'kfxconv kfx dictionaries', 'Choose the dictionaries folder')
         if folder:
             self.opt_kfx_dictionaries.setText(folder)

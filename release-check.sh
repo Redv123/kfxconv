@@ -1,38 +1,38 @@
 #!/bin/sh
 
-# Whether bokai needs a release, and whether a tag's claim holds.
-#   ./release-check.sh [bokai-vX.Y.Z]   $GITHUB_OUTPUT, when set, takes the scope.
+# Whether kfxconv needs a release, and whether a tag's claim holds.
+#   ./release-check.sh [kfxconv-vX.Y.Z]   $GITHUB_OUTPUT, when set, takes the scope.
 set -eu
 
 cd "$(dirname "$0")"
 
-BOKAI_PATHS="bokai jxr build-bokai.sh device/extensions/bokai"
+KFXCONV_PATHS="kfxconv jxr build-kindle.sh device/extensions/kfxconv"
 
-BOKAI_VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' bokai/Cargo.toml | head -1)"
-[ -n "$BOKAI_VERSION" ] || { echo "error: no version in bokai/Cargo.toml [package]" >&2; exit 1; }
+KFXCONV_VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' kfxconv/Cargo.toml | head -1)"
+[ -n "$KFXCONV_VERSION" ] || { echo "error: no version in kfxconv/Cargo.toml [package]" >&2; exit 1; }
 
 version_of() {
     case "$1" in
-    bokai) echo "$BOKAI_VERSION" ;;
+    kfxconv) echo "$KFXCONV_VERSION" ;;
     esac
 }
 
 paths_of() {
     case "$1" in
-    bokai) echo "$BOKAI_PATHS" ;;
+    kfxconv) echo "$KFXCONV_PATHS" ;;
     esac
 }
 
 manifest_of() {
     case "$1" in
-    bokai) echo "bokai/Cargo.toml [package]" ;;
+    kfxconv) echo "kfxconv/Cargo.toml [package]" ;;
     esac
 }
 
-# build-bokai.sh stamps config.xml from the manifest at build time.
+# build-kindle.sh stamps config.xml from the manifest at build time.
 config_drift() {
     case "$1" in
-    bokai) file="device/extensions/bokai/config.xml" ;;
+    kfxconv) file="device/extensions/kfxconv/config.xml" ;;
     esac
     [ -f "$file" ] || return 0
     stamped="$(sed -n 's#.*<version>\([^<]*\)</version>.*#\1#p' "$file" | head -1)"
@@ -46,7 +46,7 @@ config_drift() {
 tag_claims() {
     printf '%s\n' "$1" | tr '+' '\n' | while IFS= read -r part; do
         case "$part" in
-        bokai-v[0-9]*) echo "bokai ${part#bokai-v}" ;;
+        kfxconv-v[0-9]*) echo "kfxconv ${part#kfxconv-v}" ;;
         *) echo "unknown $part" ;;
         esac
     done
@@ -116,7 +116,7 @@ row() {
     product="$1"
     last="$(last_tag "$product")"
     if [ -z "$last" ]; then
-        printf '%-6s %-8s %-16s %s\n' "$product" "$(version_of "$product")" "(none)" "everything"
+        printf '%-8s %-8s %-16s %s\n' "$product" "$(version_of "$product")" "(none)" "everything"
         return
     fi
     last_name="${last#* }"
@@ -129,25 +129,25 @@ row() {
     esac
     dirty="$(uncommitted "$product")"
     [ "$dirty" = 0 ] || since="$since, $dirty uncommitted"
-    printf '%-6s %-8s %-16s %s\n' "$product" "$(version_of "$product")" "$last_name" "$since"
+    printf '%-8s %-8s %-16s %s\n' "$product" "$(version_of "$product")" "$last_name" "$since"
 }
 
 TAG="${1:-}"
 
-printf '%-6s %-8s %-16s %s\n' product version "last tag" "changed since"
-row bokai
-config_drift bokai
+printf '%-8s %-8s %-16s %s\n' product version "last tag" "changed since"
+row kfxconv
+config_drift kfxconv
 echo
 
 if [ -z "$TAG" ]; then
-    verdict bokai
+    verdict kfxconv
     if [ -n "${GITHUB_OUTPUT:-}" ]; then
         {
             echo "products="
-            echo "bokai_version=$BOKAI_VERSION"
-            echo "bokai_build=true"
-            echo "bokai_check=true"
-            echo "asset=bokai-v$BOKAI_VERSION-kindle"
+            echo "kfxconv_version=$KFXCONV_VERSION"
+            echo "kfxconv_build=true"
+            echo "kfxconv_check=true"
+            echo "asset=kfxconv-v$KFXCONV_VERSION-kindle"
         } >>"$GITHUB_OUTPUT"
     fi
     exit 0
@@ -164,7 +164,7 @@ for claim in $CLAIMS; do
     claimed="${claim#* }"
     if [ "$product" = unknown ]; then
         echo "error: '$claimed' in tag '$TAG' names no product." >&2
-        echo "       expected bokai-vX.Y.Z." >&2
+        echo "       expected kfxconv-vX.Y.Z." >&2
         FAILED=1
         continue
     fi
@@ -183,9 +183,9 @@ IFS="$OLD_IFS"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
     {
         echo "products=$PRODUCTS"
-        echo "bokai_version=$BOKAI_VERSION"
-        echo "bokai_build=true"
-        echo "bokai_check=true"
-        echo "asset=bokai-v$BOKAI_VERSION-kindle"
+        echo "kfxconv_version=$KFXCONV_VERSION"
+        echo "kfxconv_build=true"
+        echo "kfxconv_check=true"
+        echo "asset=kfxconv-v$KFXCONV_VERSION-kindle"
     } >>"$GITHUB_OUTPUT"
 fi

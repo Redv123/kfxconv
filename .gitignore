@@ -8,25 +8,25 @@ scripts/
 /target
 convert/
 font/
-# The equation font is compiled into bokai.
-!/bokai/src/math/font/
+# The equation font is compiled into kfxconv.
+!/kfxconv/src/math/font/
 
 artifacts/
 
-# build-bokai.sh output.
-device/extensions/bokai/bin/bokai
-device/extensions/bokai/bin/bokai-armsf
+# build-kindle.sh output.
+device/extensions/kfxconv/bin/kfxconv
+device/extensions/kfxconv/bin/kfxconv-armsf
 
 # Per-machine vendored 3rd-party binaries (not source). Previously the
 # bblanchon libpdfium cache; the PDF engine is now macOS PDFKit (no bundled
 # dylib), so this is only kept ignored for any stale cache from older builds.
 vendor/
 # CI packaging output (the release zip + its checksum). Made by the release
-# workflow from device/extensions/bokai; never committed.
+# workflow from device/extensions/kfxconv; never committed.
 dist/
 
 # Kindle dictionaries whose headwords guide Japanese segmentation (see
-# bokai/src/text/ja_segment.rs). The user's own purchased files: never committed.
+# kfxconv/src/text/ja_segment.rs). The user's own purchased files: never committed.
 /dictionaries/*.azw
 /dictionaries/*.azw3
 /dictionaries/*.mobi

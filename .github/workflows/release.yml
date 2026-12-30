@@ -6,7 +6,7 @@ name: Release
 on:
     release:
         types: [published]
-    # workflow_dispatch builds bokai and attaches nothing.
+    # workflow_dispatch builds kfxconv and attaches nothing.
     workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
                   fetch-depth: 0
 
             # release-check.sh names the products the tag claims, exits nonzero
-            # on a false claim, and writes bokai_build and bokai_check for the
+            # on a false claim, and writes kfxconv_build and kfxconv_check for the
             # steps below.
             - name: What this release covers
               id: scope
@@ -53,7 +53,7 @@ jobs:
               run: cargo fmt --all --check
 
             - uses: actions/cache@v4
-              if: steps.scope.outputs.bokai_check == 'true'
+              if: steps.scope.outputs.kfxconv_check == 'true'
               with:
                   path: |
                       ~/.cargo/registry
@@ -61,49 +61,49 @@ jobs:
                       target
                   key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
-            # `--features native` is build-bokai.sh's feature set, gating the
+            # `--features native` is build-kindle.sh's feature set, gating the
             # code that ships in the zip.
-            - name: Lint and test bokai
-              if: steps.scope.outputs.bokai_check == 'true'
+            - name: Lint and test kfxconv
+              if: steps.scope.outputs.kfxconv_check == 'true'
               run: |
-                  cargo clippy -p bokai --no-default-features --features native --all-targets -- -D warnings
-                  cargo test -p bokai --no-default-features --features native
+                  cargo clippy -p kfxconv --no-default-features --features native --all-targets -- -D warnings
+                  cargo test -p kfxconv --no-default-features --features native
 
             # .cargo/config.toml names rust-lld as the cross linker, and rustup
             # keeps it inside the toolchain. The host triple differs between
             # runners.
             - name: Put rust-lld on PATH
-              if: steps.scope.outputs.bokai_build == 'true'
+              if: steps.scope.outputs.kfxconv_build == 'true'
               run: |
                   ln -sf "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin/rust-lld" \
                       ~/.cargo/bin/rust-lld
 
             - name: Build the install tree
-              if: steps.scope.outputs.bokai_build == 'true'
+              if: steps.scope.outputs.kfxconv_build == 'true'
               env:
-                  # BOKAI_BUILD reaches `bokai --version`. github.ref_name
+                  # KFXCONV_BUILD reaches `kfxconv --version`. github.ref_name
                   # stands in on a dry run.
-                  BOKAI_BUILD: ${{ github.event.release.tag_name || github.ref_name }}
-              # build-bokai.sh writes both ABIs into device/extensions/bokai.
+                  KFXCONV_BUILD: ${{ github.event.release.tag_name || github.ref_name }}
+              # build-kindle.sh writes both ABIs into device/extensions/kfxconv.
               run: |
-                  ./build-bokai.sh armhf
-                  ./build-bokai.sh armsf
+                  ./build-kindle.sh armhf
+                  ./build-kindle.sh armsf
 
             - name: Package
-              if: steps.scope.outputs.bokai_build == 'true'
+              if: steps.scope.outputs.kfxconv_build == 'true'
               env:
                   NAME: ${{ steps.scope.outputs.asset }}
               run: |
                   set -eu
                   mkdir -p dist
-                  # `cd device` puts extensions/bokai at the archive root.
-                  (cd device && zip -qr "../dist/$NAME.zip" extensions/bokai)
+                  # `cd device` puts extensions/kfxconv at the archive root.
+                  (cd device && zip -qr "../dist/$NAME.zip" extensions/kfxconv)
                   (cd dist && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
                   ls -lh "dist/$NAME.zip"
                   unzip -l "dist/$NAME.zip"
 
             - name: Attach to the release
-              if: github.event_name == 'release' && steps.scope.outputs.bokai_build == 'true'
+              if: github.event_name == 'release' && steps.scope.outputs.kfxconv_build == 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
                   TAG: ${{ github.event.release.tag_name }}
@@ -116,8 +116,8 @@ jobs:
                     --clobber
 
             - name: Keep the tree from a manual run
-              if: github.event_name != 'release' && steps.scope.outputs.bokai_build == 'true'
+              if: github.event_name != 'release' && steps.scope.outputs.kfxconv_build == 'true'
               uses: actions/upload-artifact@v4
               with:
                   name: ${{ steps.scope.outputs.asset }}
-                  path: device/extensions/bokai
+                  path: device/extensions/kfxconv

@@ -1,5 +1,5 @@
 //! Regression guard for the JPEG-XR **color** decode path (INT_YUV444 →
-//! OUT_RGB), which is load-bearing for the Sidle reader once color KFX exist.
+//! OUT_RGB), which color pictures in a KFX need.
 
 use jxr::decode::{container, decoder::Decoder};
 

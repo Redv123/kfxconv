@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Calibre output plugin: writes KFX by handing Calibre's EPUB to bokai."""
+"""Calibre output plugin: writes KFX by handing Calibre's EPUB to kfxconv."""
 
 import errno
 import os
@@ -21,16 +21,16 @@ EPUB_OPTIONS = {
 }
 
 
-class BokaiKFXOutput(OutputFormatPlugin):
-    name = 'bokai KFX Output'
+class KFXConvOutput(OutputFormatPlugin):
+    name = 'KFXConv Output'
     author = 'Redv123'
-    description = 'Convert books to KFX with bokai'
+    description = 'Convert books to KFX with kfxconv'
     version = (0, 1, 0)
     minimum_calibre_version = (6, 0, 0)
-    # build.py narrows this to the system of the bokai it puts in.
+    # build.py narrows this to the system of the kfxconv it puts in.
     supported_platforms = ['linux', 'osx', 'windows']
     file_type = 'kfx'
-    commit_name = 'bokai_kfx_output'
+    commit_name = 'kfxconv_output'
 
     options = {
         OptionRecommendation(
@@ -48,23 +48,23 @@ class BokaiKFXOutput(OutputFormatPlugin):
             name='kfx_dictionaries', recommended_value=None,
             help='Folder of dictionaries for Japanese word segmentation: IPADIC in japanese/ipadic, '
                  'and any Kindle dictionaries beside it. Only Japanese books use it. When empty, '
-                 'plugins/bokai-kfx/dictionaries in the calibre configuration folder is used, if there is one.'),
+                 'plugins/kfxconv/dictionaries in the calibre configuration folder is used, if there is one.'),
     }
 
-    def bundled_bokai(self):
-        """Path of the bokai in this plugin's zip, unpacked on first use.
+    def bundled_kfxconv(self):
+        """Path of the kfxconv in this plugin's zip, unpacked on first use.
 
         `bundle-id` names the contents, so an updated plugin unpacks afresh.
-        bokai looks for `dictionaries/` in the folders above itself, so
-        `plugins/bokai-kfx/dictionaries/` serves every version.
+        kfxconv looks for `dictionaries/` in the folders above itself, so
+        `plugins/kfxconv/dictionaries/` serves every version.
         """
         from calibre.constants import config_dir
 
-        root = os.path.join(config_dir, 'plugins', 'bokai-kfx')
+        root = os.path.join(config_dir, 'plugins', 'kfxconv')
         with zipfile.ZipFile(self.plugin_path) as zf:
             bundle = zf.read('bundle-id').decode('ascii').strip()
             home = os.path.join(root, bundle)
-            program = os.path.join(home, 'bokai.exe' if os.name == 'nt' else 'bokai')
+            program = os.path.join(home, 'kfxconv.exe' if os.name == 'nt' else 'kfxconv')
             if os.path.isfile(program):
                 return program
             os.makedirs(root, exist_ok=True)
@@ -86,7 +86,7 @@ class BokaiKFXOutput(OutputFormatPlugin):
         return program
 
     def gui_configuration_widget(self, parent, get_option_by_name, get_option_help, db, book_id=None):
-        from calibre_plugins.bokai_kfx_output.config import PluginWidget
+        from calibre_plugins.kfxconv_output.config import PluginWidget
 
         return PluginWidget(parent, get_option_by_name, get_option_help, db, book_id)
 
@@ -103,7 +103,7 @@ class BokaiKFXOutput(OutputFormatPlugin):
         config_widget.commit(save_defaults=True)
 
     def specialize_options(self, log, opts, input_fmt):
-        # Comic input shrinks and grays its pages by default; bokai compresses
+        # Comic input shrinks and grays its pages by default; kfxconv compresses
         # the pictures, so they reach it as they are.
         if hasattr(opts, 'no_process'):
             opts.no_process = True
@@ -111,21 +111,21 @@ class BokaiKFXOutput(OutputFormatPlugin):
     def convert(self, oeb_book, output, input_plugin, opts, log):
         from calibre.customize.ui import plugin_for_output_format
 
-        bokai = self.bundled_bokai()
+        kfxconv = self.bundled_kfxconv()
         epub_output = plugin_for_output_format('epub')
         for option in epub_output.options:
             name = option.option.name
             setattr(opts, name, EPUB_OPTIONS.get(name, option.recommended_value))
 
-        with TemporaryDirectory('_bokai_kfx') as tdir:
+        with TemporaryDirectory('_kfxconv') as tdir:
             epub = os.path.join(tdir, 'book.epub')
             with epub_output:
                 epub_output.convert(oeb_book, epub, input_plugin, opts, log)
-            self.report_progress(0.5, 'Running bokai...')
-            self.run_bokai(bokai, epub, os.path.abspath(output), opts, log)
+            self.report_progress(0.5, 'Running kfxconv...')
+            self.run_kfxconv(kfxconv, epub, os.path.abspath(output), opts, log)
 
-    def run_bokai(self, bokai, epub, output, opts, log):
-        cmd = [bokai, 'convert', epub, output, '--to', 'kfx']
+    def run_kfxconv(self, kfxconv, epub, output, opts, log):
+        cmd = [kfxconv, 'convert', epub, output, '--to', 'kfx']
         if opts.kfx_grayscale:
             cmd.append('--grayscale')
         if opts.kfx_image_size == 'original':
@@ -137,10 +137,10 @@ class BokaiKFXOutput(OutputFormatPlugin):
             folder = os.path.expanduser(opts.kfx_dictionaries)
             if not os.path.isdir(folder):
                 raise ValueError(f'{self.name}: no dictionaries folder at {folder}')
-            env['BOKAI_JA_LOOKUP_DICT'] = folder
+            env['KFXCONV_JA_LOOKUP_DICT'] = folder
             ipadic = os.path.join(folder, 'japanese', 'ipadic')
             if os.path.isdir(ipadic):
-                env['BOKAI_IPADIC'] = ipadic
+                env['KFXCONV_IPADIC'] = ipadic
         log.info('Running:', ' '.join(cmd))
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         try:
@@ -157,4 +157,4 @@ class BokaiKFXOutput(OutputFormatPlugin):
         for line in process.stdout.decode('utf-8', 'replace').splitlines():
             log.info(line)
         if process.returncode != 0:
-            raise RuntimeError(f'bokai failed with exit code {process.returncode}; its messages are in the log above')
+            raise RuntimeError(f'kfxconv failed with exit code {process.returncode}; its messages are in the log above')

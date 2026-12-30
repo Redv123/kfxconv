@@ -1,7 +1,7 @@
-# Build keeps a desktop `bokai` and `kfx-compare` for each push to main, so an
+# Build keeps a desktop `kfxconv` and `kfx-compare` for each push to main, so an
 # older version is a download when its output is compared:
 #
-#   gh run download -R <repo> -n bokai-<short sha>
+#   gh run download -R <repo> -n kfxconv-<short sha>
 #
 # A push builds its last commit. A manual run builds any commit.
 
@@ -11,7 +11,7 @@ on:
     push:
         branches: [main]
         paths:
-            - 'bokai/**'
+            - 'kfxconv/**'
             - 'Cargo.toml'
             - 'Cargo.lock'
             - 'rust-toolchain.toml'
@@ -42,7 +42,7 @@ jobs:
 
             - name: Name the build
               id: name
-              run: echo "artifact=bokai-$(git rev-parse --short=7 HEAD)" >>"$GITHUB_OUTPUT"
+              run: echo "artifact=kfxconv-$(git rev-parse --short=7 HEAD)" >>"$GITHUB_OUTPUT"
 
             - uses: actions/cache@v4
               with:
@@ -54,16 +54,16 @@ jobs:
 
             - name: Build
               run: |
-                  cargo build --profile fast -p bokai --features nbk --bin bokai --bin kfx-compare
-                  strip target/fast/bokai target/fast/kfx-compare
+                  cargo build --profile fast -p kfxconv --features nbk --bin kfxconv --bin kfx-compare
+                  strip target/fast/kfxconv target/fast/kfx-compare
 
             - uses: actions/upload-artifact@v4
               with:
                   name: ${{ steps.name.outputs.artifact }}
-                  # bokai looks for dictionaries/japanese/ipadic above itself: the
+                  # kfxconv looks for dictionaries/japanese/ipadic above itself: the
                   # artifact keeps both paths.
                   path: |
-                      target/fast/bokai
+                      target/fast/kfxconv
                       target/fast/kfx-compare
                       dictionaries/japanese/ipadic
                   retention-days: 14

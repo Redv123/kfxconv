@@ -3,8 +3,8 @@
 A pure-Rust JPEG XR (ITU-T T.832 / ISO/IEC 29199-2) codec: decoder + encoder.
 Zero dependencies, no `unsafe`, `std` only.
 
-It lives inside the sidle repo and exists because Kindle KFX media is JPEG XR
-and sidle's app bundle must stay free of C FFI (no libjxr, no ImageMagick). It
+It lives inside the kfxconv repo and exists because Kindle KFX media is JPEG XR
+and kfxconv must stay free of C FFI (no libjxr, no ImageMagick). It
 is **not published to crates.io and carries no maintenance promises** — but it
 is deliberately kept liftable: the crate is fully self-contained (no workspace
 inheritance, no dependencies), so copying this directory into your own tree

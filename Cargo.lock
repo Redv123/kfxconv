@@ -200,47 +200,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bokai"
-version = "0.2.5"
-dependencies = [
- "base64 0.23.1",
- "bstr",
- "clap",
- "cssparser",
- "encoding_rs",
- "flate2",
- "html5ever",
- "image",
- "ion-rs",
- "jpeg-encoder",
- "lindera",
- "lopdf",
- "memchr",
- "objc2",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-pdf-kit",
- "percent-encoding",
- "precomputed-hash",
- "proptest",
- "quick-xml",
- "regex",
- "resvg",
- "rusqlite",
- "selectors",
- "serde",
- "serde_json",
- "sha1_smol",
- "tempfile",
- "ttf-parser",
- "unicode-normalization",
- "unicode-properties",
- "unicode-segmentation",
- "xml5ever",
- "zip",
-]
-
-[[package]]
 name = "borsh"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1243,6 +1202,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0f9d9652540055ac4fded998a73aca97d965899077ab1212587437da44196ff"
 dependencies = [
  "bitflags 1.3.2",
+]
+
+[[package]]
+name = "kfxconv"
+version = "0.2.5"
+dependencies = [
+ "base64 0.23.1",
+ "bstr",
+ "clap",
+ "cssparser",
+ "encoding_rs",
+ "flate2",
+ "html5ever",
+ "image",
+ "ion-rs",
+ "jpeg-encoder",
+ "lindera",
+ "lopdf",
+ "memchr",
+ "objc2",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-pdf-kit",
+ "percent-encoding",
+ "precomputed-hash",
+ "proptest",
+ "quick-xml",
+ "regex",
+ "resvg",
+ "rusqlite",
+ "selectors",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "tempfile",
+ "ttf-parser",
+ "unicode-normalization",
+ "unicode-properties",
+ "unicode-segmentation",
+ "xml5ever",
+ "zip",
 ]
 
 [[package]]

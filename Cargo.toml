@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "bokai",
+    "kfxconv",
     "jxr",
 ]
-# A bare `cargo build` or `cargo test` at the root covers bokai alone; jxr takes
+# A bare `cargo build` or `cargo test` at the root covers kfxconv alone; jxr takes
 # `-p jxr` or `--workspace`.
-default-members = ["bokai"]
+default-members = ["kfxconv"]
 # jxr/fuzz is its own nightly-only cargo-fuzz workspace.
 exclude = ["jxr/fuzz"]
 
@@ -22,8 +22,8 @@ strip = "symbols"
 # runs fast, without release's thin LTO and single codegen unit, which make
 # every test binary a slow serial link.
 #
-#   cargo test --profile fast -p bokai
-#   cargo build --profile fast -p bokai --features nbk --bin bokai --bin kfx-compare
+#   cargo test --profile fast -p kfxconv
+#   cargo build --profile fast -p kfxconv --features nbk --bin kfxconv --bin kfx-compare
 [profile.fast]
 inherits = "dev"
 opt-level = 1
@@ -31,7 +31,7 @@ debug = false
 incremental = true
 
 # The on-device build. `panic = "abort"` emits no unwind tables, and ends the
-# process on a panic in `bokai::util::parallel_map`, which joins with `expect`.
+# process on a panic in `kfxconv::util::parallel_map`, which joins with `expect`.
 [profile.device]
 inherits = "release"
 lto = "fat"

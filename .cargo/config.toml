@@ -1,6 +1,6 @@
 # Cross-compilation to the Kindle. Host (macOS) builds read nothing here.
 #
-#   ./build-bokai.sh armhf
+#   ./build-kindle.sh armhf
 #
 # `link-self-contained=yes` links with rustc's bundled `rust-lld`, which the
 # active toolchain ships outside `PATH`:
@@ -13,7 +13,7 @@
 linker = "rust-lld"
 rustflags = ["-C", "link-self-contained=yes"]
 
-# Soft-float: the Paperwhite 2 generation, built by `build-bokai.sh armsf`.
+# Soft-float: the Paperwhite 2 generation, built by `build-kindle.sh armsf`.
 [target.armv7-unknown-linux-musleabi]
 linker = "rust-lld"
 rustflags = ["-C", "link-self-contained=yes"]

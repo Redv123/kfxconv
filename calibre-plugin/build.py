@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build target/bokai-kfx-output-<platform>.zip: the Calibre plugin with bokai inside.
+"""Build target/kfxconv-calibre-<platform>.zip: the Calibre plugin with kfxconv inside.
 
     calibre-plugin/build.py                       # for this computer
     calibre-plugin/build.py --platform macos      # Intel and Apple silicon in one
@@ -40,7 +40,7 @@ def this_platform():
     return 'linux-arm64' if machine in ('aarch64', 'arm64') else 'linux-x64'
 
 
-def compile_bokai(targets, profile, scratch):
+def compile_kfxconv(targets, profile, scratch):
     env = os.environ.copy()
     if any('windows' in t for t in targets):
         # No Visual C++ runtime to install.
@@ -49,13 +49,13 @@ def compile_bokai(targets, profile, scratch):
     programs = []
     for target in targets:
         subprocess.run(
-            ['cargo', 'build', '--profile', profile, '--target', target, '-p', 'bokai', '--bin', 'bokai'],
+            ['cargo', 'build', '--profile', profile, '--target', target, '-p', 'kfxconv', '--bin', 'kfxconv'],
             cwd=ROOT, env=env, check=True)
-        name = 'bokai.exe' if 'windows' in target else 'bokai'
+        name = 'kfxconv.exe' if 'windows' in target else 'kfxconv'
         programs.append(ROOT / 'target' / target / profile / name)
     if len(programs) == 1:
         return programs[0]
-    universal = Path(scratch) / 'bokai'
+    universal = Path(scratch) / 'kfxconv'
     subprocess.run(['lipo', '-create', '-output', universal, *programs], check=True)
     return universal
 
@@ -72,16 +72,16 @@ def main():
         raise SystemExit(f'__init__.py has to hold this line once: {ANY_SYSTEM}')
     init = init.replace(ANY_SYSTEM, f'supported_platforms = [{system!r}]')
 
-    out = ROOT / 'target' / f'bokai-kfx-output-{args.platform}.zip'
+    out = ROOT / 'target' / f'kfxconv-calibre-{args.platform}.zip'
     with tempfile.TemporaryDirectory() as scratch:
-        program = compile_bokai(targets, args.profile, scratch)
+        program = compile_kfxconv(targets, args.profile, scratch)
         data = program.read_bytes()
         with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.writestr('__init__.py', init)
             zf.write(PLUGIN / 'config.py', 'config.py')
-            zf.writestr('plugin-import-name-bokai_kfx_output.txt', '')
+            zf.writestr('plugin-import-name-kfxconv_output.txt', '')
             for name in ('LICENSE', 'NOTICE'):
-                zf.write(ROOT / 'bokai' / name, name)
+                zf.write(ROOT / 'kfxconv' / name, name)
             zf.writestr('bundle-id', hashlib.sha256(data).hexdigest()[:16])
             zf.writestr(f'bundle/{program.name}', data)
     print(out)
