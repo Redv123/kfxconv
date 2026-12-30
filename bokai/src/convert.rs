@@ -22,7 +22,7 @@ pub enum InputKind {
     PdfBackedKfx,
     /// A bundle of KFX containers making one book.
     KfxZip,
-    /// Any other archive: an Aozora Bunko download, or nothing bokai reads.
+    /// Any other archive, which holds no book bokai reads.
     Zip,
     Pdf,
 }
@@ -97,8 +97,6 @@ pub enum Route {
     WrapPdf,
     /// Take the PDF back out of a PDF-backed KFX.
     ExtractPdf,
-    /// Build an EPUB from an Aozora Bunko text.
-    Aozora,
 }
 
 /// Say what `source` is. `stated` is the format the user named and must agree
@@ -178,11 +176,7 @@ pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, S
         (In::Pdf, Output::Book(Format::Kfx)) if cfg!(feature = "pdf") => Route::WrapPdf,
         (In::Pdf, _) if cfg!(feature = "pdf") => return Err("a PDF converts to .kfx only".into()),
         (In::Pdf, _) => return Err("this build does not read PDF".into()),
-        (In::Zip, Output::Book(Format::Epub)) if cfg!(feature = "aozora") => Route::Aozora,
-        (In::Zip, _) if cfg!(feature = "aozora") => {
-            return Err("a .zip converts to .epub only, from an Aozora Bunko text".into());
-        }
-        (In::Zip, _) => return Err("this build does not read .zip".into()),
+        (In::Zip, _) => return Err("the .zip holds no EPUB or KFX".into()),
         (In::KfxZip, Output::Book(Format::Kfx)) => Route::MergeKfxZip,
         (In::Kfx, Output::Book(Format::Kfx)) if !grayscale => Route::Copy,
         // An export rebuilds the package from the IR, which holds less than it does.
@@ -281,7 +275,6 @@ mod tests {
         const NONE: bool = false;
         const GRAY: bool = true;
         let pdf = cfg!(feature = "pdf").then_some(Route::WrapPdf);
-        let aozora = cfg!(feature = "aozora").then_some(Route::Aozora);
         let to = |format| Some(Route::Export(format));
 
         for (kind, output, grayscale, want) in [
@@ -307,7 +300,7 @@ mod tests {
             (In::Pdf, KFX, NONE, pdf),
             (In::Pdf, KFX, GRAY, None),
             (In::Pdf, EPUB, NONE, None),
-            (In::Zip, EPUB, NONE, aozora),
+            (In::Zip, EPUB, NONE, None),
             (In::Zip, KFX, NONE, None),
         ] {
             assert_eq!(

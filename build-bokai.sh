@@ -52,7 +52,7 @@ rm -f "$EXT/config.xml.bak"
 BUILD="${BOKAI_BUILD:-dev}"
 
 echo "==> building bokai $VERSION (build $BUILD) for $TARGET"
-# `--features native` is KFX<->EPUB without aozora, pdf and validate; `--profile
+# `--features native` is KFX<->EPUB without pdf and validate; `--profile
 # device` is release plus fat LTO and panic = "abort".
 BOKAI_BUILD="$BUILD" cargo build \
     --profile device \

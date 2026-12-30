@@ -15,7 +15,7 @@ cargo add bokai --no-default-features
 ```
 
 The default features build the complete CLI. A library consumer wants
-`--no-default-features` plus the formats it needs (`aozora`, `pdf`, `validate`,
+`--no-default-features` plus the formats it needs (`pdf`, `validate`,
 `nbk`); `kfx` and `epub` are always present.
 
 ## Build
@@ -24,7 +24,7 @@ The default features build the complete CLI. A library consumer wants
 cargo build --release
 cargo test --profile fast   # no LTO: the suite builds in seconds
 
-# Kindle: KFX<->EPUB and the subcommands over it, without aozora, pdf, validate.
+# Kindle: KFX<->EPUB and the subcommands over it, without pdf, validate.
 rustup target add armv7-unknown-linux-musleabihf
 cargo build --release \
     --target armv7-unknown-linux-musleabihf \

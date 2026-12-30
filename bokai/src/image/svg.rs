@@ -26,7 +26,7 @@ const SCALE: f32 = 4.0;
 /// whose family resolves to nothing is dropped without an error. Where those are
 /// missing, as on most Linux systems, [`stand_ins`] names the faces to use.
 #[cfg(feature = "svg")]
-pub fn system_fonts(language: &str) -> &'static usvg::FontdbResolver {
+fn system_fonts(language: &str) -> &'static usvg::FontdbResolver {
     use usvg::fontdb::{Database, Family};
 
     static INSTALLED: LazyLock<Database> = LazyLock::new(|| {

@@ -9463,12 +9463,10 @@ mod tests {
         assert_eq!(join_opf("OEBPS", "a%20b.xhtml"), "OEBPS/a b.xhtml");
     }
 
-    /// Everything below validates a real EPUB, and the only EPUB *writer* in
-    /// the crate is the Aozora builder; these tests live in a build that has it.
-    #[cfg(feature = "aozora")]
-    mod on_a_generated_epub {
+    /// Everything below validates a whole EPUB: the sample, or the sample with
+    /// one entry rewritten.
+    mod on_a_whole_epub {
         use super::super::*;
-        use crate::formats::aozora::{Document, EpubInput, TocEntry, build_epub};
 
         fn tiny_jpeg() -> Vec<u8> {
             // A genuine, decodable 2x2 JPEG — like a real cover. (A bare JFIF
@@ -9481,43 +9479,139 @@ mod tests {
             out
         }
 
-        fn sample_aozora_epub() -> Vec<u8> {
-            let doc = Document {
-                title: "テスト".to_string(),
-                author: "著者".to_string(),
-                body_xhtml: r#"<p>序文</p><h2 id="h1">第一章</h2><p>本文</p>"#.to_string(),
-                toc: vec![TocEntry {
-                    id: "h1".to_string(),
-                    level: 2,
-                    text: "第一章".to_string(),
-                }],
-                colophon: String::new(),
-                referenced_images: vec![],
+        /// A small valid vertical-text EPUB 3 with a cover, a nav document and an NCX.
+        fn sample_epub() -> Vec<u8> {
+            use zip::write::{SimpleFileOptions, ZipWriter};
+            let page = |title: &str, body: &str| {
+                format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja" lang="ja">
+<head><title>{title}</title><link rel="stylesheet" type="text/css" href="../style.css"/></head>
+<body>{body}</body>
+</html>"#
+                )
+                .into_bytes()
             };
-            build_epub(EpubInput {
-                document: &doc,
-                images: &[],
-                cover_jpeg: &tiny_jpeg(),
-            })
-            .unwrap()
+            let entries: [(&str, Vec<u8>); 9] = [
+                ("mimetype", b"application/epub+zip".to_vec()),
+                ("META-INF/container.xml", CONTAINER.into()),
+                ("OEBPS/style.css", STYLE.into()),
+                ("OEBPS/images/cover.jpg", tiny_jpeg()),
+                (
+                    "OEBPS/text/cover.xhtml",
+                    page("Cover", r#"<img src="../images/cover.jpg" alt="Cover"/>"#),
+                ),
+                (
+                    "OEBPS/text/title.xhtml",
+                    page("テスト", "<h1>テスト</h1><p>著者</p><p>序文</p>"),
+                ),
+                (
+                    "OEBPS/text/ch1.xhtml",
+                    page("第一章", r#"<h2 id="h1">第一章</h2><p>本文</p>"#),
+                ),
+                ("OEBPS/toc.xhtml", NAV.into()),
+                ("OEBPS/toc.ncx", NCX.into()),
+            ];
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            let stored =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for (name, data) in entries
+                .into_iter()
+                .chain([("OEBPS/content.opf", OPF.into())])
+            {
+                zip.start_file(name, stored).unwrap();
+                std::io::Write::write_all(&mut zip, &data).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
         }
 
+        const CONTAINER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#;
+
+        const STYLE: &str = r#"@charset "utf-8";
+body { writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; -epub-writing-mode: vertical-rl; }
+p { text-indent: 1em; margin: 0; }
+"#;
+
+        const NAV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">
+<head><title>Navigation</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
+<body>
+<nav epub:type="toc" id="toc">
+  <h1>目次</h1>
+  <ol>
+    <li><a href="text/title.xhtml">テスト</a></li>
+    <li><a href="text/ch1.xhtml#h1">第一章</a></li>
+  </ol>
+</nav>
+</body>
+</html>"#;
+
+        const NCX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+<head><meta name="dtb:uid" content="urn:uuid:6f0c2a7e-3b1d-5c48-9a52-7d1e4b8f9c03"/></head>
+<docTitle><text>テスト</text></docTitle>
+<navMap>
+  <navPoint id="np0" playOrder="0">
+    <navLabel><text>テスト</text></navLabel>
+    <content src="text/title.xhtml"/>
+  </navPoint>
+  <navPoint id="np1" playOrder="1">
+    <navLabel><text>第一章</text></navLabel>
+    <content src="text/ch1.xhtml#h1"/>
+  </navPoint>
+</navMap>
+</ncx>"#;
+
+        const OPF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="ja" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:6f0c2a7e-3b1d-5c48-9a52-7d1e4b8f9c03</dc:identifier>
+    <dc:title>テスト</dc:title>
+    <dc:creator>著者</dc:creator>
+    <dc:language>ja</dc:language>
+    <meta property="dcterms:modified">2023-11-14T22:13:20Z</meta>
+    <meta property="rendition:layout">reflowable</meta>
+    <meta name="primary-writing-mode" content="vertical-rl"/>
+  </metadata>
+  <manifest>
+    <item id="cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cover-image" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+    <item id="ch0" href="text/title.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="style" href="style.css" media-type="text/css"/>
+    <item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine page-progression-direction="rtl" toc="ncx">
+    <itemref idref="cover"/>
+    <itemref idref="ch0"/>
+    <itemref idref="ch1"/>
+  </spine>
+</package>"#;
+
         #[test]
-        fn aozora_output_passes_after_fix() {
-            let bytes = sample_aozora_epub();
+        fn sample_epub_is_clean() {
+            let bytes = sample_epub();
             let report = validate(&bytes);
             assert!(
                 report.is_clean(),
-                "aozora epub should validate clean; got:\n{}",
+                "the sample should validate clean; got:\n{}",
                 report
             );
         }
 
         #[test]
         fn detects_non_linear_cover_without_hyperlink() {
-            // Take a valid aozora epub and rewrite the OPF to set `linear="no"`
+            // Take the valid sample and rewrite the OPF to set `linear="no"`
             // on the cover. The validator must catch it.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/content.opf", |opf| {
                 opf.replace(
                     r#"<itemref idref="cover"/>"#,
@@ -9537,7 +9631,7 @@ mod tests {
             // OPF-096 must NOT fire when the only inbound reference to a
             // linear="no" item is an NCX `<content src>`: epubcheck's NCXHandler
             // registers those as HYPERLINK references, and the item is reachable.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             // Cover becomes non-linear...
             let m1 = rewrite_zip_entry(&bytes, "OEBPS/content.opf", |opf| {
                 opf.replace(
@@ -9562,7 +9656,7 @@ mod tests {
         #[test]
         fn detects_missing_manifest_file() {
             // Rewrite OPF to reference a nonexistent file.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/content.opf", |opf| {
                 opf.replace(
                     r#"<item id="style" href="style.css" media-type="text/css"/>"#,
@@ -9580,9 +9674,9 @@ mod tests {
         #[test]
         fn detects_broken_image_reference() {
             // Broadened RSC-007: a missing `<img src>` (not just `<a href>`)
-            // must be caught. The clean epub validating (aozora_output_passes…)
+            // must be caught. The clean epub validating (sample_epub_is_clean)
             // is the paired proof the cover image / stylesheet don't false-fire.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |xhtml| {
                 xhtml.replace("</body>", r#"<img src="missing.png"/></body>"#)
             });
@@ -9596,7 +9690,7 @@ mod tests {
 
         #[test]
         fn detects_relative_url_with_query() {
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |x| {
                 x.replace("</body>", r##"<a href="body.xhtml?x=1">q</a></body>"##)
             });
@@ -9612,7 +9706,7 @@ mod tests {
             // A scheme'd URL (`kindle:embed:…?mime=…`, common in Kindle-origin
             // EPUBs) is no relative reference — its '?' is part of an opaque
             // path, not a query — and must not trip RSC-033.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |x| {
                 x.replace(
                     "</body>",
@@ -9628,7 +9722,7 @@ mod tests {
 
         #[test]
         fn detects_rootfile_without_ops_media_type() {
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "META-INF/container.xml", |c| {
                 c.replace("application/oebps-package+xml", "application/xml")
             });
@@ -9642,9 +9736,9 @@ mod tests {
         #[test]
         fn detects_dangling_fragment() {
             // A same-document `#frag` naming no element id must trip RSC-012.
-            // (The untouched epub validating clean — `aozora_output_passes_after_fix`
+            // (The untouched epub validating clean — `sample_epub_is_clean`
             // — is the paired proof that resolved fragments do *not* fire.)
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |xhtml| {
                 xhtml.replace("</body>", r##"<a href="#does-not-exist">x</a></body>"##)
             });
@@ -9660,7 +9754,7 @@ mod tests {
         fn detects_dangling_fragment_in_ncx() {
             // RSC-012 must also fire on an NCX `<content src="…#frag">` whose fragment names
             // no id in the target; epubcheck resolves NCX targets as it does nav hrefs.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/toc.ncx", |ncx| {
                 ncx.replace(
                     r#"<content src="text/title.xhtml"/>"#,
@@ -9690,7 +9784,7 @@ mod tests {
             // RSC-007: an NCX `<content src>` pointing at a file absent from the
             // container is a broken navigation target (the clean sample's NCX
             // points at a real file, the paired proof against a false fire).
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/toc.ncx", |ncx| {
                 ncx.replace(
                     r#"<content src="text/title.xhtml"/>"#,
@@ -9712,7 +9806,7 @@ mod tests {
             // NCX-001: change only the NCX `dtb:uid`, diverging it from the OPF
             // unique identifier. (The untouched epub validating clean is the
             // paired proof a matching uid does not fire.)
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/toc.ncx", |ncx| {
                 ncx.replace("urn:uuid:", "urn:mismatch:")
             });
@@ -9727,7 +9821,7 @@ mod tests {
         fn detects_reference_to_undeclared_container_file() {
             // RSC-008: a reference resolving to a file present in the container
             // but absent from the manifest (`mimetype`) must be caught.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |x| {
                 x.replace("</body>", r#"<a href="../../mimetype">x</a></body>"#)
             });
@@ -9741,7 +9835,7 @@ mod tests {
         #[test]
         fn detects_rootfile_missing_full_path() {
             // OPF-016: a <rootfile> with no full-path attribute.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "META-INF/container.xml", |c| {
                 c.replace(r#"full-path="OEBPS/content.opf" "#, "")
             });
@@ -9755,7 +9849,7 @@ mod tests {
         #[test]
         fn detects_rootfile_empty_full_path() {
             // OPF-017: a <rootfile> whose full-path is empty.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "META-INF/container.xml", |c| {
                 c.replace(r#"full-path="OEBPS/content.opf""#, r#"full-path="""#)
             });
@@ -9771,7 +9865,7 @@ mod tests {
             // RSC-028: a content document declaring a non-UTF-8 charset. The
             // bytes stay UTF-8 (only the declaration changes), and the sniffer —
             // not the decoder — is what catches it.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |x| {
                 x.replace(r#"encoding="UTF-8""#, r#"encoding="Shift_JIS""#)
             });
@@ -9785,7 +9879,7 @@ mod tests {
         #[test]
         fn detects_opf_doctype_external_identifier() {
             // OPF-073: an external identifier in the package document's DOCTYPE.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/content.opf", |opf| {
                 opf.replace(
                     "<package",
@@ -9802,7 +9896,7 @@ mod tests {
         #[test]
         fn detects_href_escaping_opf_root() {
             // RSC-026 is a *container-root* escape, not an OPF-dir escape.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |xhtml| {
                 xhtml.replace(
                     "</body>",
@@ -9823,12 +9917,12 @@ mod tests {
         }
 
         #[test]
-        fn source_validate_is_clean_for_aozora_epub() {
-            let bytes = sample_aozora_epub();
+        fn source_validate_is_clean_for_sample_epub() {
+            let bytes = sample_epub();
             let report = crate::validate::source::validate(&bytes);
             assert!(
                 report.is_clean(),
-                "aozora epub should be clean through source::validate; got:\n{report}"
+                "the sample should be clean through source::validate; got:\n{report}"
             );
         }
 
@@ -9836,7 +9930,7 @@ mod tests {
         fn source_validate_surfaces_epub_defect() {
             // A manifest-file-missing epub must surface as an `epub` Finding via the
             // source aggregator — proving it wires the epub check's lowering.
-            let bytes = sample_aozora_epub();
+            let bytes = sample_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/content.opf", |opf| {
                 opf.replace(
                     r#"<item id="style" href="style.css" media-type="text/css"/>"#,
@@ -9856,7 +9950,7 @@ mod tests {
         #[test]
         fn added_errors_reports_only_what_an_edit_introduced() {
             use crate::validate::source::added_errors;
-            let clean = sample_aozora_epub();
+            let clean = sample_epub();
             // A wild book that is invalid on its own terms: two manifest items
             // point at files the container does not hold.
             let before = rewrite_zip_entry(&clean, "OEBPS/content.opf", |opf| {

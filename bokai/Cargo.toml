@@ -31,19 +31,16 @@ default = ["desktop"]
 # `desktop` is the host target: the complete CLI.
 desktop = ["cli"]
 # `native` is the Kindle target: KFX↔EPUB and the subcommands over it.
-# `aozora`, `pdf` and `validate` are absent, and the subcommands reaching them
+# `pdf` and `validate` are absent, and the subcommands reaching them
 # compile out with their help text.
 native = ["bin"]
 
 # --- capabilities: bundled by the install targets above --------------------
 # `cli`: every subcommand over every format.
-cli = ["bin", "aozora", "pdf", "validate", "ja-segment"]
+cli = ["bin", "pdf", "validate", "ja-segment"]
 # `bin` is what a `bokai` binary needs before any format capability: a command
 # line to parse, a JSON writer to report through.
 bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs"]
-# `aozora`: Aozora Bunko TXT → EPUB, parsed through `regex`. Its generated
-# cover is SVG, rasterized to JPEG.
-aozora = ["dep:regex", "svg"]
 # PDF as a source format: `import::pdf` probes one, `formats::pdf` reads
 # one, and the PDF→KFX route embeds one. `formats::pdf::structure` sits
 # outside the gate, reached from a PDF-backed KFX's own fragments.
@@ -52,8 +49,7 @@ pdf = ["dep:lopdf", "svg"]
 # schemas, whose XPath assertions call `regex`) and the KFX and TOC checks
 # beside it.
 validate = ["dep:regex"]
-# `svg`: SVG rasterization, for KFX asset plates and the Aozora cover. A build
-# without it refuses either conversion.
+# `svg`: SVG rasterization, for KFX asset plates.
 svg = ["dep:resvg"]
 # `nbk`: Kindle Scribe handwritten-notebook (.nbk) decode → SVG, through
 # `rusqlite` (bundled C SQLite). Off by default.
@@ -87,12 +83,10 @@ encoding_rs = "0.8"
 # behind `ja-segment`.
 lindera = { version = "7.4", default-features = false, features = ["mmap"], optional = true }
 
-# Regex engine, behind `aozora` and `validate`: the Aozora Bunko TXT parser
-# (annotations.rs, parser_txt.rs) and the Schematron half of the EPUB
-# validator, whose assertions call `matches`, `replace` and `tokenize`.
+# Regex engine, behind `validate`: the Schematron half of the EPUB validator, whose assertions call `matches`, `replace` and `tokenize`.
 regex = { version = "1.11", optional = true }
 
-# SVG rasterization, behind `svg`: EPUB→KFX asset plates and the Aozora cover. `system-fonts` reaches host fonts
+# SVG rasterization, behind `svg`: EPUB→KFX asset plates. `system-fonts` reaches host fonts
 # for `<text>`; `raster-images` renders `<image>` elements embedding PNG/JPEG.
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 
@@ -101,7 +95,7 @@ base64 = "0.23"
 
 # Pure-Rust JPEG encoder, the single encoder in the crate: `formats::kfx::jxr`
 # and `image::jpeg` re-encode decoded JPEG-XR through it, and it writes the
-# Aozora cover and PDF page plates.
+# PDF page plates.
 jpeg-encoder = { version = "0.7", default-features = false }
 
 # Pure-Rust multi-format image decoder. The EPUB→KFX path transcodes every

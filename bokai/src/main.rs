@@ -48,11 +48,6 @@ enum Command {
         doc = "",
         doc = "A PDF converts to KFX only, wrapped page for page."
     )]
-    #[cfg_attr(
-        feature = "aozora",
-        doc = "",
-        doc = "An Aozora Bunko `.zip` converts to EPUB only."
-    )]
     Convert {
         /// Input file (use - for stdin, with --from)
         input: String,
@@ -2287,15 +2282,8 @@ fn convert(
             let kfx = wrap_pdf(read_all(&*source)?, input, quiet_progress, ppd)?;
             write_bytes(output, &kfx)?;
         }
-        #[cfg(feature = "aozora")]
-        Route::Aozora => {
-            let epub = aozora_epub(source)?;
-            write_bytes(output, &epub)?;
-            #[cfg(feature = "validate")]
-            report_epub_validation(&epub, validate, max_workers, quiet);
-        }
         // `plan` picks no route this build leaves out.
-        #[cfg(not(all(feature = "pdf", feature = "aozora")))]
+        #[cfg(not(feature = "pdf"))]
         _ => return Err("this build does not support the conversion".into()),
     }
 
@@ -2779,66 +2767,6 @@ fn pdf_file_stem(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled")
         .to_string()
-}
-
-// =========================================================================
-// Aozora Bunko → EPUB (`Route::Aozora`)
-// =========================================================================
-
-#[cfg(feature = "aozora")]
-fn aozora_epub(source: Arc<dyn ByteSource>) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-
-    const NOT_AOZORA: &str = "the .zip holds no Aozora Bunko text (底本 or ［＃ markers)";
-    let mut archive = zip::ZipArchive::new(bokai::io::ByteSourceCursor::new(source))
-        .map_err(|e| format!("Failed to open input: {e}"))?;
-
-    let mut txt_buf: Option<Vec<u8>> = None;
-    let mut images: Vec<(String, Vec<u8>)> = Vec::new();
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
-        if !entry.is_file() {
-            continue;
-        }
-        let name = entry
-            .name()
-            .map_err(|e| format!("zip entry: {e}"))?
-            .into_owned();
-        let lower = name.to_ascii_lowercase();
-        let mut buf = Vec::with_capacity(entry.size() as usize);
-        entry
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("read zip: {e}"))?;
-        if lower.ends_with(".txt") {
-            txt_buf = Some(buf);
-        } else if lower.ends_with(".png")
-            || lower.ends_with(".jpg")
-            || lower.ends_with(".jpeg")
-            || lower.ends_with(".gif")
-        {
-            let basename = std::path::Path::new(&name)
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or(name);
-            images.push((basename, buf));
-        }
-    }
-
-    let txt = txt_buf.ok_or(NOT_AOZORA)?;
-    let text = bokai::formats::aozora::parser_txt::decode_bytes(&txt);
-    // Sniff: must look like an Aozora source (底本：/［＃ markers).
-    if !text.contains("底本") && !text.contains("［＃") {
-        return Err(NOT_AOZORA.into());
-    }
-    let doc = bokai::formats::aozora::parse_txt(&text);
-    let cover = bokai::formats::aozora::render_cover_jpeg(&doc.title, &doc.author)
-        .map_err(|e| format!("cover render: {e}"))?;
-    bokai::formats::aozora::build_epub(bokai::formats::aozora::EpubInput {
-        document: &doc,
-        images: &images,
-        cover_jpeg: &cover,
-    })
-    .map_err(|e| format!("build epub: {e}"))
 }
 
 /// `bokai kfx …` — read and compare KFX containers at the entity level.
