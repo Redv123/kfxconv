@@ -375,10 +375,11 @@ impl Default for StyleRegistry {
 
 /// The trimmed `class` when it is one token of ASCII alphanumerics, `_` and
 /// `-` that opens with a non-digit — the shape a KFX style symbol takes.
-/// `None` for a multi-token, empty, or special-character string.
+/// `None` for a multi-token, empty, or special-character string, and for the
+/// `koboSpan` Kobo wraps every run of text in, which names no style.
 fn usable_class_hint(class: &str) -> Option<String> {
     let trimmed = class.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == "koboSpan" {
         return None;
     }
     if trimmed.contains(char::is_whitespace) {
@@ -539,12 +540,16 @@ mod tests {
         unhinted.set(KfxSymbol::FontWeight, KfxValue::Integer(400));
         let unhinted_sym = registry.register(unhinted, &mut symbols);
 
+        let mut kobo = ComputedStyle::new();
+        kobo.set(KfxSymbol::FontWeight, KfxValue::Integer(300));
+        registry.register_with_hint(kobo, Some("koboSpan"), &mut symbols);
+
         assert_ne!(hinted_sym, unhinted_sym);
         let drained = registry.drain_to_ion("ja");
         let names: Vec<&str> = drained.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names.len(), 2);
-        assert!(names.contains(&"s2"));
+        assert_eq!(names.len(), 3);
+        assert!(names.contains(&"s2") && !names.contains(&"koboSpan"));
         let unique: std::collections::HashSet<&str> = names.into_iter().collect();
-        assert_eq!(unique.len(), 2);
+        assert_eq!(unique.len(), 3);
     }
 }
