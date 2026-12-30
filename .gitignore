@@ -31,3 +31,4 @@ dist/
 /dictionaries/*.azw3
 /dictionaries/*.mobi
 /dictionaries/*.prc
+/dictionaries/*.gz
