@@ -113,6 +113,20 @@ impl ResourceKind {
     }
 }
 
+/// Drop the `id` of every `koboSpan`: Kobo numbers each run of text for its own
+/// readers, and the rule that ids are unique takes time quadratic in their count.
+fn drop_kobo_ids(doc: &mut Document) {
+    for node in doc.descendants(doc.root()) {
+        if doc.attr(node, None, "class") == Some("koboSpan")
+            && let Some(element) = doc.element_mut(node)
+        {
+            element.attrs.retain(|a| {
+                !(a.name.ns.is_none() && a.name.local == "id" && a.value.starts_with("kobo."))
+            });
+        }
+    }
+}
+
 /// Compiled schemas, cached across one book's resources.
 #[derive(Default)]
 pub struct Engine {
@@ -141,6 +155,9 @@ impl Engine {
         // are written against the rewritten form.
         if epub3 && let Some(as_kind) = kind.preprocess_as() {
             preprocess::preprocess(&mut doc, as_kind);
+        }
+        if matches!(kind, ResourceKind::Xhtml | ResourceKind::Nav) {
+            drop_kobo_ids(&mut doc);
         }
         let mut out = Vec::new();
         for path in kind.schemas(epub3) {
@@ -576,6 +593,20 @@ mod tests {
         assert!(found.is_empty(), "EPUB 3: {found:?}");
         let found = errors(ResourceKind::Xhtml, false, XHTML2);
         assert!(found.is_empty(), "EPUB 2: {found:?}");
+        // Ids are unique, but for those Kobo gives its spans.
+        for (class, id, repeats) in [
+            ("koboSpan", "kobo.1.1", 0),
+            ("koboSpan", "note", 2),
+            ("x", "kobo.1.1", 2),
+        ] {
+            let span = format!(r#"<p><span class="{class}" id="{id}">a</span></p>"#);
+            for (epub3, base) in [(true, XHTML3), (false, XHTML2)] {
+                let doubled = base.replace("</body>", &format!("{span}{span}</body>"));
+                let found = errors(ResourceKind::Xhtml, epub3, &doubled);
+                let reported = found.iter().filter(|m| m.starts_with("Duplicate")).count();
+                assert_eq!(reported, repeats, "{class} {id}: {found:?}");
+            }
+        }
     }
 
     #[test]
