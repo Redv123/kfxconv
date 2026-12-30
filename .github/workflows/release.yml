@@ -90,17 +90,20 @@ jobs:
                 include:
                     - platform: linux-x64
                       os: ubuntu-latest
+                      calibre: calibre-*-x86_64.txz
                     - platform: linux-arm64
                       os: ubuntu-24.04-arm
+                      calibre: calibre-*-arm64.txz
                     - platform: macos
                       os: macos-latest
+                      calibre: calibre-*.dmg
                     - platform: windows
                       os: windows-latest
+                      calibre: calibre-64bit-*.msi
         runs-on: ${{ matrix.os }}
         timeout-minutes: 90
         env:
             ZIP: target/kfxconv-${{ needs.scope.outputs.version }}-${{ matrix.platform }}.zip
-            # The Linux installer runs as root and can leave the default folder to root.
             CALIBRE_CONFIG_DIRECTORY: ${{ github.workspace }}/calibre-config
         defaults:
             run:
@@ -134,25 +137,35 @@ jobs:
                   arch -x86_64 unzipped/kfxconv convert book.epub intel.kfx
                   test "$(head -c 4 intel.kfx)" = CONT
 
+            # Calibre's own releases on GitHub: its site's servers are left alone.
+            - name: Download Calibre
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh release download -R kovidgoyal/calibre -p '${{ matrix.calibre }}' -D calibre
+
             - name: Install Calibre on Linux
               if: runner.os == 'Linux'
               run: |
                   sudo apt-get update -q
                   sudo apt-get install -qy libegl1 libopengl0 libxcb-cursor0 libxkbcommon0 libnss3 libasound2t64
-                  curl -sSf https://download.calibre-ebook.com/linux-installer.sh | sudo sh /dev/stdin
+                  tar -xf calibre/*.txz -C calibre
+                  echo "$PWD/calibre" >>"$GITHUB_PATH"
                   echo QT_QPA_PLATFORM=offscreen >>"$GITHUB_ENV"
 
             - name: Install Calibre on macOS
               if: runner.os == 'macOS'
               run: |
-                  brew install --cask calibre
-                  echo /Applications/calibre.app/Contents/MacOS >>"$GITHUB_PATH"
+                  hdiutil attach calibre/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/calibre"
+                  echo "$RUNNER_TEMP/calibre/calibre.app/Contents/MacOS" >>"$GITHUB_PATH"
 
             - name: Install Calibre on Windows
               if: runner.os == 'Windows'
+              shell: pwsh
               run: |
-                  choco install calibre -y --no-progress
-                  echo 'C:\Program Files\Calibre2' >>"$GITHUB_PATH"
+                  $msi = (Get-Item calibre/*.msi).FullName
+                  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+                  if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+                  'C:\Program Files\Calibre2' >> $env:GITHUB_PATH
 
             - name: Convert a book in Calibre
               run: |
