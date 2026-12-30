@@ -217,7 +217,7 @@ Amazon does not publish the table. It ships on every Kindle, inside the SDK that
 
 Many revisions of `YJ_symbols` are in circulation at once. A book keeps whatever revision its producer had, forever, and declares it as the import `max_id` in its own symbol table; declared sizes span at least 626 through 859. A reading device carries a revision of its own, which may be older or newer than any file it opens.
 
-**The table is append-only.** Each revision is a strict prefix of every later one: differences are a contiguous block at the tail, and no id below that block changes meaning. Ids `$828`–`$833` added `rendition_flow`, `continue_rendition_flow`, `scrollable`, `paginated`, `standalone_entities` and `document_regions`; `$834`–`$851` added a vector-shape block — `ellipse`, `rectangle`, `line`, `polygon`, `polyline`, `shape_dimensions`, `vertex_list` and their geometry fields.
+**The table is append-only.** Each revision is a strict prefix of every later one: differences are a contiguous block at the tail, and no id below that block changes meaning. Ids `$828`–`$833` added `rendition_flow`, `continue_rendition_flow`, `scrollable`, `paginated`, `standalone_entities` and `document_regions`; `$834` added `yj.user_margin_bounds`; `$835`–`$851` added a vector-shape block — `ellipse`, `rectangle`, `line`, `polygon`, `polyline`, `shape_dimensions`, `vertex_list` and their geometry fields.
 
 Two consequences follow, and together they are the whole argument for §5.4.
 
@@ -863,7 +863,7 @@ A reader carrying its own `YJ_symbols` **should** carry the newest revision it c
 
 ### 14.2. Conforming producer
 
-A conforming producer **must** emit a symbol table whose declared import `max_id` matches the shared-table revision actually used, **must** assign every content element a unique element id, and **must** emit a genuine SHA-1 in the generator trailer (§3.5).
+A conforming producer **must** emit a symbol table whose declared import `max_id` matches the shared-table revision actually used, **must** assign every content element a unique element id, and **should** emit a genuine SHA-1 in the generator trailer (§3.5).
 
 A producer **must** give every content element a position (§10.2), and **must** close the position map it emits: the `{eid, pid}` list with its `{eid: 0}` entry, each section walk with its `[advance, 0]` entry at the length the section's span declares. Nothing else states where the last element ends. A producer **should** emit a position map at all: a book without one has no addressable reading positions — no Locations, no syncing, no highlights.
 
@@ -899,7 +899,7 @@ Ids are symbols in the shared table; "cardinality" is how the fragment is identi
 | $264 | position_map | singleton | Section-level position summary. |
 | $265 | position_id_map | singleton | Element id to position id (§10.1). |
 | $266 | anchor | named | Named position or external URI (§9.3). |
-| $270 | container_info | singleton | The container directory (§3.2). |
+| $270 | container | singleton | The container directory (§3.2). |
 | $389 | book_navigation | singleton | TOC, landmarks, page list (§9.1). |
 | $391 | nav_container | named | Referenced navigation container (§9.1). |
 | $395 | resource_path | singleton | Base path for resource locations. |
@@ -961,7 +961,7 @@ The shared vocabulary and Amazon's authoring model both name constructs no known
 - **Page-template conditions** — The `$171` `condition` field and Ion's s-expression type both exist. Whatever selects templates by device state is exercised by content outside trade publishing, likely interactive or educational titles. The predicate grammar is unknown.
 - **Multi-rendition books** — Multiple reading orders are structurally permitted by `document_data`. How a device chooses between them is unknown.
 - **Interactive and media elements** — The authoring model names audio, video, slideshow, button, scrollable and interactive elements, each with a pop-up variant, alongside plugin containers and guided-view target panels. The vocabulary carries matching symbols. No element-level encoding for them is specified here.
-- **The vector-shape block** — `$834`–`$851`: `ellipse`, `rectangle`, `line`, `polygon`, `polyline`, `shape_dimensions`, `vertex_list` and their geometry fields. Which producer emits them, and how they relate to the vector-path containers in the authoring model, is unknown.
+- **The vector-shape block** — `$835`–`$851`: `ellipse`, `rectangle`, `line`, `polygon`, `polyline`, `shape_dimensions`, `vertex_list` and their geometry fields. Which producer emits them, and how they relate to the vector-path containers in the authoring model, is unknown.
 - **`$608 structure`** — Named by the shared vocabulary; no fragment of this type is known, and its shape is unknown.
 
 ### C.2. Fields whose meaning is unresolved

@@ -3,9 +3,9 @@
 A pure-Rust JPEG XR (ITU-T T.832 / ISO/IEC 29199-2) codec: decoder + encoder,
 no `unsafe`, `std` only.
 
-KFX stores its bundled images as JPEG XR, so every route that reads or writes
-one goes through here: `import::kfx` decodes raw media on the way to the IR,
-and `export::kfx` encodes interior plates on the way back.
+KFX stores bundled images as JPEG or JPEG XR, and every route that reads or
+writes a JPEG XR one goes through here: `import::kfx` decodes raw media on the way to the IR,
+and `export::kfx` encodes interior plates that do not stay JPEG on the way back.
 
 The decoder covers the full T.832 codestream syntax — all band modes, planar
 alpha, every overlap mode, tiling, frequency and spatial order, trimmed
@@ -13,8 +13,10 @@ flexbits, windowing — with YONLY, YUV 4:4:4 and YUV 4:2:0/4:2:2 reconstruction
 and output formats from 8-bit gray through 16/32-bit integer, fixed point,
 half/full float, RGBE and CMYK(A). The container parser knows the pixel-format
 GUID table, tolerates unknown tags and extra IFDs, and exposes the ICC profile,
-XMP packet and orientation tag when present. The encoder writes 8bppGray and
-24bppRGB, lossless or lossy.
+XMP packet and orientation tag when present. The encoder writes
+8-bit gray, RGB and RGBA, lossless or lossy, and through `encode_typed` the
+deeper integer, fixed-point and float formats; kfxconv itself writes 8bppGray and
+24bppRGB.
 
 ## Usage
 

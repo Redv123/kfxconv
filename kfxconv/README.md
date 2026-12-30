@@ -1,7 +1,8 @@
 # kfxconv
 
 `kfxconv` converts ebooks to and from Kindle's KFX format. It reads EPUB, KFX,
-AZW3, MOBI and PDF, and writes KFX, EPUB, AZW3 and Markdown.
+AZW3, MOBI and PDF, and writes KFX, EPUB, AZW3 and Markdown. A PDF converts to
+KFX only.
 
 It is a diverged fork of [boko](https://github.com/zacharydenton/boko) [^1], and
 was called `bokai` before.
@@ -11,6 +12,16 @@ was called `bokai` before.
 ```sh
 cargo install --path kfxconv   # from the repository root
 ```
+
+Japanese word segmentation reads its dictionary, IPADIC, at run time, and
+`cargo install` does not copy it. Copy `dictionaries/japanese/ipadic` from this
+repository to `dictionaries/japanese/ipadic` in kfxconv's data folder, or name
+the folder in `KFXCONV_IPADIC`. Without it, Japanese text goes without word
+boundaries. The data folder is:
+
+- Linux: `~/.local/share/kfxconv`
+- macOS: `~/Library/Application Support/kfxconv`
+- Windows: `%APPDATA%\kfxconv`
 
 A library consumer wants `--no-default-features` plus the formats it needs
 (`pdf`, `validate`, `nbk`); `kfx` and `epub` are always present. The default
@@ -23,6 +34,7 @@ cargo build --release
 cargo test --profile fast   # no LTO: the suite builds in seconds
 
 # Kindle: KFX<->EPUB and the subcommands over it, without pdf, validate.
+# Needs rust-lld on PATH: see .cargo/config.toml.
 rustup target add armv7-unknown-linux-musleabihf
 cargo build --release \
     --target armv7-unknown-linux-musleabihf \
