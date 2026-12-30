@@ -141,12 +141,13 @@ pub(super) fn build_headings_entries(ctx: &ExportContext) -> Vec<IonValue> {
     // Convert heading level to KFX symbol
     fn level_to_symbol(level: u8) -> Option<KfxSymbol> {
         match level {
+            1 => Some(KfxSymbol::H1),
             2 => Some(KfxSymbol::H2),
             3 => Some(KfxSymbol::H3),
             4 => Some(KfxSymbol::H4),
             5 => Some(KfxSymbol::H5),
             6 => Some(KfxSymbol::H6),
-            _ => None, // h1 not typically used in body
+            _ => None,
         }
     }
 

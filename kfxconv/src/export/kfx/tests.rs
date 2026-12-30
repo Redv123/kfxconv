@@ -1007,7 +1007,11 @@ fn test_build_headings_entries_multiple_levels() {
 
     let mut ctx = ExportContext::new();
 
-    // Push h2, h3, h4 headings
+    ctx.heading_positions.push(HeadingPosition {
+        level: 1,
+        fragment_id: 99,
+        offset: 0,
+    });
     ctx.heading_positions.push(HeadingPosition {
         level: 2,
         fragment_id: 100,
@@ -1031,9 +1035,9 @@ fn test_build_headings_entries_multiple_levels() {
 
     let entries = build_headings_entries(&ctx);
 
-    assert_eq!(entries.len(), 3, "Should have three level groups");
+    assert_eq!(entries.len(), 4, "Should have four level groups");
 
-    // Verify ordering is by level (BTreeMap ensures h2 < h3 < h4)
+    // Verify ordering is by level (BTreeMap ensures h1 < h2 < h3 < h4)
     let levels: Vec<u64> = entries
         .iter()
         .filter_map(|e| {
@@ -1061,27 +1065,12 @@ fn test_build_headings_entries_multiple_levels() {
     assert_eq!(
         levels,
         vec![
+            KfxSymbol::H1 as u64,
             KfxSymbol::H2 as u64,
             KfxSymbol::H3 as u64,
             KfxSymbol::H4 as u64
         ]
     );
-}
-
-#[test]
-fn test_build_headings_entries_ignores_h1() {
-    use crate::formats::kfx::context::HeadingPosition;
-
-    let mut ctx = ExportContext::new();
-
-    ctx.heading_positions.push(HeadingPosition {
-        level: 1,
-        fragment_id: 100,
-        offset: 0,
-    });
-
-    let entries = build_headings_entries(&ctx);
-    assert!(entries.is_empty(), "h1 should be ignored");
 }
 
 #[test]
