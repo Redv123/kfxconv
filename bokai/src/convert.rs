@@ -84,13 +84,6 @@ pub enum Output {
     Pdf,
 }
 
-/// The changes a conversion is asked to make on the way.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Edits {
-    pub grayscale: bool,
-    pub writing_mode: bool,
-}
-
 /// How an input becomes an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -156,8 +149,9 @@ pub fn open(
     Ok((merged, kind))
 }
 
-/// Pick the route from `kind` to `output`, or say why there is none.
-pub fn plan(kind: InputKind, output: Output, edits: Edits) -> Result<Route, String> {
+/// Pick the route from `kind` to `output`, with color pictures turned
+/// black-and-white on the way under `grayscale`, or say why there is none.
+pub fn plan(kind: InputKind, output: Output, grayscale: bool) -> Result<Route, String> {
     use InputKind as In;
 
     let route = match (kind, output) {
@@ -173,11 +167,7 @@ pub fn plan(kind: InputKind, output: Output, edits: Edits) -> Result<Route, Stri
                 kind.describe()
             ));
         }
-        (In::PdfBackedKfx, Output::Book(Format::Kfx))
-            if !edits.grayscale && !edits.writing_mode =>
-        {
-            Route::Copy
-        }
+        (In::PdfBackedKfx, Output::Book(Format::Kfx)) if !grayscale => Route::Copy,
         (In::PdfBackedKfx, _) => {
             return Err(
                 "this KFX is a PDF-backed container, with no book text to convert; extract \
@@ -194,27 +184,23 @@ pub fn plan(kind: InputKind, output: Output, edits: Edits) -> Result<Route, Stri
         }
         (In::Zip, _) => return Err("this build does not read .zip".into()),
         (In::KfxZip, Output::Book(Format::Kfx)) => Route::MergeKfxZip,
-        (In::Kfx, Output::Book(Format::Kfx)) if !edits.grayscale && !edits.writing_mode => {
-            Route::Copy
+        (In::Kfx, Output::Book(Format::Kfx)) if !grayscale => Route::Copy,
+        // An export rebuilds the package from the IR, which holds less than it does.
+        (In::Epub, Output::Book(Format::Epub)) => {
+            return Err(
+                "the input is an EPUB already; `bokai upgrade` and `bokai beautify` \
+                 change one in place"
+                    .into(),
+            );
         }
         (_, Output::Book(format)) => Route::Export(format),
     };
 
     // A merge and a wrapped PDF carry their pictures over as they are.
-    if edits.grayscale && route != Route::Export(Format::Kfx) {
+    if grayscale && route != Route::Export(Format::Kfx) {
         return Err(
             "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
         );
-    }
-    // The override lands in the metadata, which these never read a writing mode from.
-    let reads_writing_mode = match route {
-        Route::Export(Format::Markdown) => false,
-        Route::Export(Format::Epub) => kind.format() != Some(Format::Kfx),
-        Route::Export(_) => true,
-        _ => false,
-    };
-    if edits.writing_mode && !reads_writing_mode {
-        return Err("--writing-mode has no effect on this conversion".into());
     }
     Ok(route)
 }
@@ -284,7 +270,7 @@ fn sniff_zip(source: &Arc<dyn ByteSource>) -> io::Result<Option<InputKind>> {
 mod tests {
     use super::*;
 
-    /// Every kind against every output, with and without an edit.
+    /// Every kind against every output, in color and in grayscale.
     #[test]
     fn plan_routes_each_kind_or_refuses_it() {
         use InputKind as In;
@@ -292,59 +278,42 @@ mod tests {
         const KFX: Output = Output::Book(Format::Kfx);
         const AZW3: Output = Output::Book(Format::Azw3);
         const MD: Output = Output::Book(Format::Markdown);
-        const NONE: Edits = Edits {
-            grayscale: false,
-            writing_mode: false,
-        };
-        const GRAY: Edits = Edits {
-            grayscale: true,
-            writing_mode: false,
-        };
-        const MODE: Edits = Edits {
-            grayscale: false,
-            writing_mode: true,
-        };
+        const NONE: bool = false;
+        const GRAY: bool = true;
         let pdf = cfg!(feature = "pdf").then_some(Route::WrapPdf);
         let aozora = cfg!(feature = "aozora").then_some(Route::Aozora);
         let to = |format| Some(Route::Export(format));
 
-        for (kind, output, edits, want) in [
+        for (kind, output, grayscale, want) in [
             (In::Epub, KFX, NONE, to(Format::Kfx)),
             (In::Epub, KFX, GRAY, to(Format::Kfx)),
-            (In::Epub, KFX, MODE, to(Format::Kfx)),
-            (In::Epub, EPUB, MODE, to(Format::Epub)),
+            (In::Epub, EPUB, NONE, None),
+            (In::Azw3, EPUB, NONE, to(Format::Epub)),
             (In::Epub, AZW3, GRAY, None),
-            (In::Azw3, MD, MODE, None),
             (In::Mobi, Output::Book(Format::Mobi), NONE, None),
             (In::Epub, Output::Pdf, NONE, None),
             (In::Kfx, KFX, NONE, Some(Route::Copy)),
             (In::Kfx, KFX, GRAY, to(Format::Kfx)),
-            (In::Kfx, KFX, MODE, to(Format::Kfx)),
             (In::Kfx, EPUB, NONE, to(Format::Epub)),
-            (In::Kfx, EPUB, MODE, None),
             (In::Kfx, Output::Pdf, NONE, None),
             (In::PdfBackedKfx, Output::Pdf, NONE, Some(Route::ExtractPdf)),
             (In::PdfBackedKfx, KFX, NONE, Some(Route::Copy)),
             (In::PdfBackedKfx, KFX, GRAY, None),
-            (In::PdfBackedKfx, KFX, MODE, None),
             (In::PdfBackedKfx, EPUB, NONE, None),
             (In::PdfBackedKfx, AZW3, NONE, None),
             (In::PdfBackedKfx, MD, NONE, None),
             (In::KfxZip, KFX, NONE, Some(Route::MergeKfxZip)),
             (In::KfxZip, KFX, GRAY, None),
-            (In::KfxZip, KFX, MODE, None),
             (In::Pdf, KFX, NONE, pdf),
             (In::Pdf, KFX, GRAY, None),
-            (In::Pdf, KFX, MODE, None),
             (In::Pdf, EPUB, NONE, None),
             (In::Zip, EPUB, NONE, aozora),
-            (In::Zip, EPUB, MODE, None),
             (In::Zip, KFX, NONE, None),
         ] {
             assert_eq!(
-                plan(kind, output, edits).ok(),
+                plan(kind, output, grayscale).ok(),
                 want,
-                "{kind:?} -> {output:?}, {edits:?}"
+                "{kind:?} -> {output:?}, grayscale {grayscale}"
             );
         }
     }

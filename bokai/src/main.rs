@@ -6,7 +6,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use bokai::convert::{Edits, Output, Route};
+use bokai::convert::{Output, Route};
 use bokai::io::{ByteSource, FileSource, MemorySource};
 use bokai::model::{Coordinate, Point};
 use bokai::{
@@ -39,8 +39,8 @@ enum Command {
     ///
     /// Reads EPUB, KFX, `.kfx-zip`, AZW3 and MOBI; writes EPUB, KFX, AZW3 and Markdown.
     ///
-    /// KFX to KFX copies the file unless `--grayscale` or `--writing-mode` asks for a rebuild.
-    /// KFX and AZW3 output keeps the ASIN of a Kindle store book.
+    /// KFX to KFX copies the file unless `--grayscale` asks for a rebuild. KFX and AZW3 output
+    /// keeps the ASIN of a Kindle store book.
     ///
     /// A KFX that wraps a PDF gives the PDF back when the output ends in `.pdf`.
     #[cfg_attr(
@@ -82,14 +82,6 @@ enum Command {
         #[cfg(feature = "pdf")]
         #[arg(long = "ppd")]
         ppd: Option<String>,
-
-        /// Force the book's writing mode, a `-rl` mode turning pages right-to-left. Not for
-        /// KFX → EPUB or Markdown output.
-        #[arg(
-            long = "writing-mode",
-            value_parser = ["vertical-rl", "vertical-lr", "horizontal-lr", "horizontal-rl"]
-        )]
-        writing_mode: Option<String>,
 
         /// Turn color pictures black-and-white in KFX output, the cover included, for a
         /// smaller book on a grayscale Kindle.
@@ -808,7 +800,6 @@ fn main() -> ExitCode {
             merge_mode,
             #[cfg(feature = "pdf")]
             ppd,
-            writing_mode,
             grayscale,
             #[cfg(feature = "validate")]
             no_validate,
@@ -845,7 +836,6 @@ fn main() -> ExitCode {
                         quiet,
                         &merge_mode,
                         ppd,
-                        writing_mode.as_deref(),
                         grayscale,
                         validate_epub,
                         max_workers,
@@ -2195,7 +2185,6 @@ fn convert(
     quiet: bool,
     merge_mode: &str,
     ppd: Option<&str>,
-    writing_mode: Option<&str>,
     grayscale: bool,
     validate: bool,
     max_workers: usize,
@@ -2228,11 +2217,7 @@ fn convert(
     };
     let path = (!from_stdin).then(|| std::path::Path::new(input));
     let (source, kind) = bokai::convert::open(source, stated, path, target)?;
-    let edits = Edits {
-        grayscale,
-        writing_mode: writing_mode.is_some(),
-    };
-    let route = bokai::convert::plan(kind, target, edits)?;
+    let route = bokai::convert::plan(kind, target, grayscale)?;
 
     if !quiet_progress {
         let input_name = if from_stdin { "stdin" } else { input };
@@ -2248,17 +2233,6 @@ fn convert(
             book.set_keep_store_identity(true);
             if grayscale {
                 book.set_image_color_mode(bokai::ColorMode::Grayscale);
-            }
-
-            // Force the writing mode via a metadata override — the same
-            // `Book::set_metadata_override` hook an embedding caller uses to bake
-            // its own edited metadata. A `-rl` mode also turns the page right-to-left.
-            if let Some(wm) = writing_mode {
-                let mut meta = book.metadata().clone();
-                meta.primary_writing_mode = Some(wm.to_string());
-                meta.page_progression_direction =
-                    Some(if wm.ends_with("-rl") { "rtl" } else { "ltr" }.to_string());
-                book.set_metadata_override(meta);
             }
 
             if !quiet && format != Format::Markdown {
