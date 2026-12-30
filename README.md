@@ -21,21 +21,21 @@ This project is based on two others, and has since gone its own way:
 
 The plugin needs Calibre 6 or later. It carries its own copy of `kfxconv`, so there is nothing else to install.
 
-1. Build the plugin with `calibre-plugin/build.py` (see [Build](#build)).
-2. In Calibre, open Preferences → Plugins → Load plugin from file, choose `kfxconv-calibre-<platform>.zip`, and restart Calibre.
+1. Download `kfxconv-calibre.zip` from the [Releases](https://github.com/Redv123/kfxconv/releases) page. It works on Linux, macOS and Windows.
+2. In Calibre, open Preferences → Plugins → Load plugin from file, choose that zip, and restart Calibre.
 3. Select a book, click Convert books, and set the output format at the top right to KFX.
 
 To change the defaults, select KFXConv Output in Preferences → Plugins and click Customize plugin.
 
 ### Japanese dictionary
 
-To have selecting text in a Japanese book pick out whole words, download the dictionary from the [Releases](https://github.com/Redv123/kfxconv/releases) page and unzip it. You get a folder named `dictionaries`. Set **Japanese dictionaries folder** on the KFX output page of the conversion dialog to it. Without the dictionary, Japanese books still convert.
+To have selecting text in a Japanese book pick out whole words, download `kfxconv-dictionaries.zip` from the [Releases](https://github.com/Redv123/kfxconv/releases) page and unzip it. You get a folder named `dictionaries`. Set **Japanese dictionaries folder** on the KFX output page of the conversion dialog to it. Without the dictionary, Japanese books still convert.
 
 For more accurate word segmentation, also put your own Kindle Japanese dictionary (`.azw` or `.mobi`) directly in the `dictionaries` folder. Its index is read automatically, so that the words selected are ones the dictionary has an entry for.
 
 ## Use on the command line
 
-Build `kfxconv` first (see [Build](#build)). The extension of the output file sets the format:
+Download the zip for your system from the [Releases](https://github.com/Redv123/kfxconv/releases) page and unzip it. The extension of the output file sets the format:
 
 ```sh
 kfxconv convert book.epub book.kfx                 # EPUB to KFX

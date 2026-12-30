@@ -81,7 +81,7 @@ jobs:
               if: runner.os == 'macOS'
               run: |
                   softwareupdate --install-rosetta --agree-to-license || true
-                  unzip -jo "$ZIP" bundle/kfxconv -d intel
+                  unzip -jo "$ZIP" bundle/macos/kfxconv -d intel
                   chmod +x intel/kfxconv
                   arch -x86_64 intel/kfxconv convert book.epub intel.kfx
                   test "$(head -c 4 intel.kfx)" = CONT

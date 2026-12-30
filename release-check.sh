@@ -6,7 +6,7 @@ set -eu
 
 cd "$(dirname "$0")"
 
-KFXCONV_PATHS="kfxconv jxr build-kindle.sh device/extensions/kfxconv"
+KFXCONV_PATHS="kfxconv jxr calibre-plugin dictionaries"
 
 KFXCONV_VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' kfxconv/Cargo.toml | head -1)"
 [ -n "$KFXCONV_VERSION" ] || { echo "error: no version in kfxconv/Cargo.toml [package]" >&2; exit 1; }
@@ -145,9 +145,6 @@ if [ -z "$TAG" ]; then
         {
             echo "products="
             echo "kfxconv_version=$KFXCONV_VERSION"
-            echo "kfxconv_build=true"
-            echo "kfxconv_check=true"
-            echo "asset=kfxconv-v$KFXCONV_VERSION-kindle"
         } >>"$GITHUB_OUTPUT"
     fi
     exit 0
@@ -184,8 +181,5 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     {
         echo "products=$PRODUCTS"
         echo "kfxconv_version=$KFXCONV_VERSION"
-        echo "kfxconv_build=true"
-        echo "kfxconv_check=true"
-        echo "asset=kfxconv-v$KFXCONV_VERSION-kindle"
     } >>"$GITHUB_OUTPUT"
 fi

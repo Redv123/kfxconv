@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -21,13 +22,22 @@ EPUB_OPTIONS = {
 }
 
 
+def this_platform():
+    """This computer, by the name build.py has for it."""
+    if os.name == 'nt':
+        return 'windows-x64'
+    if sys.platform == 'darwin':
+        return 'macos'
+    return 'linux-arm64' if platform.machine().lower() in ('aarch64', 'arm64') else 'linux-x64'
+
+
 class KFXConvOutput(OutputFormatPlugin):
     name = 'KFXConv Output'
     author = 'Redv123'
     description = 'Convert books to KFX with kfxconv'
     version = (0, 1, 0)
     minimum_calibre_version = (6, 0, 0)
-    # build.py narrows this to the system of the kfxconv it puts in.
+    # build.py narrows this to the systems of the programs it puts in.
     supported_platforms = ['linux', 'osx', 'windows']
     file_type = 'kfx'
     commit_name = 'kfxconv_output'
@@ -52,29 +62,32 @@ class KFXConvOutput(OutputFormatPlugin):
     }
 
     def bundled_kfxconv(self):
-        """Path of the kfxconv in this plugin's zip, unpacked on first use.
+        """Path of this computer's kfxconv in the plugin's zip, unpacked on first use.
 
-        `bundle-id` names the contents, so an updated plugin unpacks afresh.
+        `id` names the program's contents, so an updated plugin unpacks afresh.
         kfxconv looks for `dictionaries/` in the folders above itself, so
         `plugins/kfxconv/dictionaries/` serves every version.
         """
         from calibre.constants import config_dir
 
         root = os.path.join(config_dir, 'plugins', 'kfxconv')
+        folder = f'bundle/{this_platform()}'
+        name = 'kfxconv.exe' if os.name == 'nt' else 'kfxconv'
         with zipfile.ZipFile(self.plugin_path) as zf:
-            bundle = zf.read('bundle-id').decode('ascii').strip()
-            home = os.path.join(root, bundle)
-            program = os.path.join(home, 'kfxconv.exe' if os.name == 'nt' else 'kfxconv')
+            if f'{folder}/id' not in zf.namelist():
+                raise RuntimeError(f'{self.name}: this copy of the plugin has no kfxconv for {this_platform()}.')
+            home = os.path.join(root, zf.read(f'{folder}/id').decode('ascii').strip())
+            program = os.path.join(home, name)
             if os.path.isfile(program):
                 return program
             os.makedirs(root, exist_ok=True)
             staging = tempfile.mkdtemp(dir=root)
             try:
-                for name in zf.namelist():
-                    if name.startswith('bundle/'):
-                        zf.extract(name, staging)
-                unpacked = os.path.join(staging, 'bundle')
-                os.chmod(os.path.join(unpacked, os.path.basename(program)), 0o755)
+                unpacked = os.path.join(staging, 'unpacked')
+                os.mkdir(unpacked)
+                with zf.open(f'{folder}/{name}') as src, open(os.path.join(unpacked, name), 'wb') as dst:
+                    shutil.copyfileobj(src, dst)
+                os.chmod(os.path.join(unpacked, name), 0o755)
                 try:
                     os.rename(unpacked, home)
                 except OSError:

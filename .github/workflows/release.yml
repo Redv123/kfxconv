@@ -1,30 +1,48 @@
-# Release attaches the assets a tag names. release-check.sh parses the tag and
-# prints the grammar on a tag it rejects.
+# Release attaches these to the release of a kfxconv-vX.Y.Z tag:
+#
+#   kfxconv-<tag version>-<platform>.zip   the command line program, one per platform
+#   kfxconv-calibre.zip                    the Calibre plugin, for every platform
+#   kfxconv-dictionaries.zip               IPADIC, for Japanese word segmentation
+#
+# release-check.sh parses the tag and prints the grammar on a tag it rejects.
+# A manual run builds the same files and keeps them as artifacts. The Kindle
+# program is built by a manual run that asks for it:
+#
+#   gh workflow run release.yml -R <repo> -f kindle=true
 
 name: Release
 
 on:
     release:
         types: [published]
-    # workflow_dispatch builds kfxconv and attaches nothing.
     workflow_dispatch:
+        inputs:
+            kindle:
+                description: Also build the Kindle program
+                type: boolean
+                default: false
 
 permissions:
-    contents: write
+    contents: read
+
+env:
+    CARGO_INCREMENTAL: 0
+    # KFXCONV_BUILD reaches `kfxconv --version`. github.ref_name stands in on a
+    # manual run.
+    KFXCONV_BUILD: ${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
-    release:
+    scope:
+        name: Check the tag
         runs-on: ubuntu-latest
-
+        outputs:
+            version: ${{ steps.scope.outputs.kfxconv_version }}
         steps:
             - uses: actions/checkout@v4
               with:
                   # release-check.sh reads every tag and the history behind it.
                   fetch-depth: 0
 
-            # release-check.sh names the products the tag claims, exits nonzero
-            # on a false claim, and writes kfxconv_build and kfxconv_check for the
-            # steps below.
             - name: What this release covers
               id: scope
               env:
@@ -42,82 +60,145 @@ jobs:
                   cat "$RUNNER_TEMP/scope.txt"
                   exit $rc
 
-            # rust-toolchain.toml pins the compiler this job runs.
-            - name: Show the pinned toolchain
-              run: |
-                  rustup show active-toolchain
-                  rustc -vV
-                  cargo clippy --version
-
-            - name: Format
-              run: cargo fmt --all --check
-
+    test:
+        name: Lint and test
+        needs: scope
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@v4
             - uses: actions/cache@v4
-              if: steps.scope.outputs.kfxconv_check == 'true'
               with:
                   path: |
                       ~/.cargo/registry
                       ~/.cargo/git
                       target
-                  key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+                  key: release-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            - run: cargo fmt --all --check
+            - run: cargo clippy --profile fast -p kfxconv --all-targets -- -D warnings
+            - run: cargo test --profile fast -p kfxconv
 
-            # `--features native` is build-kindle.sh's feature set, gating the
-            # code that ships in the zip.
-            - name: Lint and test kfxconv
-              if: steps.scope.outputs.kfxconv_check == 'true'
+    build:
+        name: Build for ${{ matrix.platform }}
+        needs: scope
+        strategy:
+            matrix:
+                include:
+                    - platform: linux-x64
+                      os: ubuntu-latest
+                    - platform: linux-arm64
+                      os: ubuntu-24.04-arm
+                    - platform: macos
+                      os: macos-latest
+                    - platform: windows-x64
+                      os: windows-latest
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 90
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/.cargo/registry
+                      ~/.cargo/git
+                  key: calibre-plugin-${{ matrix.platform }}-${{ hashFiles('Cargo.lock') }}
+
+            - name: Build
+              run: python3 calibre-plugin/build.py --platform ${{ matrix.platform }} --profile release
+
+            - name: Convert a book
+              run: |
+                  cp kfxconv/tests/fixtures/*人間失格.epub book.epub
+                  target/programs/${{ matrix.platform }}/kfxconv convert book.epub book.kfx
+                  # A KFX container opens with these four bytes.
+                  test "$(head -c 4 book.kfx)" = CONT
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: program-${{ matrix.platform }}
+                  path: target/programs/${{ matrix.platform }}
+                  if-no-files-found: error
+
+    package:
+        name: Package
+        needs: [scope, test, build]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            VERSION: ${{ needs.scope.outputs.version }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: program-*
+                  path: programs
+
+            - name: Package
+              run: |
+                  set -eu
+                  mkdir -p dist target/programs
+                  for dir in programs/program-*; do
+                      platform="${dir#programs/program-}"
+                      mv "$dir" "target/programs/$platform"
+                      # An artifact does not keep the executable bit.
+                      chmod +x "target/programs/$platform"/kfxconv*
+                      stage="stage/kfxconv-$VERSION-$platform"
+                      mkdir -p "$stage"
+                      cp "target/programs/$platform"/kfxconv* kfxconv/LICENSE kfxconv/NOTICE "$stage"
+                      (cd stage && zip -qr "../dist/kfxconv-$VERSION-$platform.zip" "kfxconv-$VERSION-$platform")
+                  done
+                  python3 calibre-plugin/build.py --pack-all
+                  mv target/kfxconv-calibre.zip dist/
+                  git archive --format=zip -o dist/kfxconv-dictionaries.zip HEAD dictionaries
+                  ls -lh dist
+                  unzip -l dist/kfxconv-calibre.zip
+
+            - name: Attach to the release
+              if: github.event_name == 'release'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ github.event.release.tag_name }}
+              # `--clobber` replaces an asset of the same name.
+              run: gh release upload "$TAG" dist/*.zip --clobber
+
+            - name: Keep the files of a manual run
+              if: github.event_name != 'release'
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-files
+                  path: dist
+
+    kindle:
+        name: Kindle
+        if: inputs.kindle
+        needs: scope
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            # `--features native` is build-kindle.sh's feature set.
+            - name: Lint and test the Kindle feature set
               run: |
                   cargo clippy -p kfxconv --no-default-features --features native --all-targets -- -D warnings
                   cargo test -p kfxconv --no-default-features --features native
 
             # .cargo/config.toml names rust-lld as the cross linker, and rustup
-            # keeps it inside the toolchain. The host triple differs between
-            # runners.
+            # keeps it inside the toolchain.
             - name: Put rust-lld on PATH
-              if: steps.scope.outputs.kfxconv_build == 'true'
               run: |
                   ln -sf "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin/rust-lld" \
                       ~/.cargo/bin/rust-lld
 
-            - name: Build the install tree
-              if: steps.scope.outputs.kfxconv_build == 'true'
-              env:
-                  # KFXCONV_BUILD reaches `kfxconv --version`. github.ref_name
-                  # stands in on a dry run.
-                  KFXCONV_BUILD: ${{ github.event.release.tag_name || github.ref_name }}
-              # build-kindle.sh writes both ABIs into device/extensions/kfxconv.
+            - name: Build
               run: |
                   ./build-kindle.sh armhf
                   ./build-kindle.sh armsf
 
-            - name: Package
-              if: steps.scope.outputs.kfxconv_build == 'true'
-              env:
-                  NAME: ${{ steps.scope.outputs.asset }}
-              run: |
-                  set -eu
-                  mkdir -p dist
-                  # `cd device` puts extensions/kfxconv at the archive root.
-                  (cd device && zip -qr "../dist/$NAME.zip" extensions/kfxconv)
-                  (cd dist && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
-                  ls -lh "dist/$NAME.zip"
-                  unzip -l "dist/$NAME.zip"
-
-            - name: Attach to the release
-              if: github.event_name == 'release' && steps.scope.outputs.kfxconv_build == 'true'
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
-                  NAME: ${{ steps.scope.outputs.asset }}
-              # `--clobber` replaces an asset of the same name.
-              run: |
-                  gh release upload "$TAG" \
-                    "dist/$NAME.zip" \
-                    "dist/$NAME.zip.sha256" \
-                    --clobber
-
-            - name: Keep the tree from a manual run
-              if: github.event_name != 'release' && steps.scope.outputs.kfxconv_build == 'true'
-              uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v4
               with:
-                  name: ${{ steps.scope.outputs.asset }}
+                  name: kfxconv-kindle
                   path: device/extensions/kfxconv
