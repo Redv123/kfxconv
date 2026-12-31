@@ -254,6 +254,9 @@ fn is_safe_unquoted_font(f: &str) -> bool {
 
 fn property_value(prop: &Prop, value: &IonValue, symbols: &SymbolTable) -> Option<String> {
     let inner = value.unwrap_annotated();
+    if matches!(prop.name, "box-shadow" | "text-shadow") {
+        return format_shadows(inner, symbols);
+    }
 
     // Enum lookup for symbol and bool values only. `line_height` carries
     // `auto` on some styles and a `{value, unit}` length struct on others.
@@ -380,6 +383,46 @@ fn is_length_prop(name: &str) -> bool {
             | "right"
             | "bottom"
     )
+}
+
+/// Format one shadow struct, or a list of them, as a CSS shadow.
+fn format_shadows(value: &IonValue, symbols: &SymbolTable) -> Option<String> {
+    let layers = value.as_list().unwrap_or(std::slice::from_ref(value));
+    let layers: Option<Vec<String>> = layers
+        .iter()
+        .map(|layer| {
+            let fields = layer.unwrap_annotated().as_struct()?;
+            let field = |name: &str| {
+                let (_, v) = fields.iter().find(|(k, _)| symbols.resolve(*k) == name)?;
+                Some(v.unwrap_annotated())
+            };
+            let length = |name: &str| match field(name) {
+                Some(IonValue::Struct(length)) => format_length_struct(length, symbols),
+                // Kindle Previewer writes a list's lengths as bare px.
+                Some(IonValue::Int(n)) => Some(format!("{n}px")),
+                Some(IonValue::Float(n)) => Some(format!("{n}px")),
+                Some(IonValue::Decimal(n)) => Some(format!("{n}px")),
+                _ => None,
+            };
+            let mut parts = Vec::new();
+            if matches!(field("inset"), Some(IonValue::Bool(true))) {
+                parts.push("inset".to_string());
+            }
+            let zero = || "0".to_string();
+            parts.push(length("horizontal_offset").unwrap_or_else(zero));
+            parts.push(length("vertical_offset").unwrap_or_else(zero));
+            let spread = length("spread");
+            if let Some(blur) = length("blur").or_else(|| spread.is_some().then(zero)) {
+                parts.push(blur);
+            }
+            parts.extend(spread);
+            if let Some(IonValue::Int(color)) = field("color") {
+                parts.push(color_str_argb(*color));
+            }
+            Some(parts.join(" "))
+        })
+        .collect();
+    layers.filter(|l| !l.is_empty()).map(|l| l.join(", "))
 }
 
 /// Format a KFX length struct (`{value, unit}`) as a CSS length string.
@@ -1034,6 +1077,20 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
                 ("content_bounds", Some("content-box")),
                 ("border_bounds", Some("border-box")),
             ]),
+        },
+    ),
+    (
+        "shadows",
+        Prop {
+            name: "box-shadow",
+            values: None,
+        },
+    ),
+    (
+        "text_shadows",
+        Prop {
+            name: "text-shadow",
+            values: None,
         },
     ),
     (

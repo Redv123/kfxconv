@@ -24,7 +24,7 @@ use super::parse::keywords::{
 use super::parse::values::{
     Axis, parse_background_position, parse_background_position_axis, parse_background_repeat,
     parse_background_shorthand, parse_background_size, parse_color, parse_integer, parse_length,
-    parse_length_or_normal, parse_text_decoration, parse_url_value,
+    parse_length_or_normal, parse_shadows, parse_text_decoration, parse_url_value,
 };
 use super::properties::*;
 
@@ -70,6 +70,10 @@ pub enum Declaration {
     TextEmphasisStyle(TextEmphasisStyle),
     TextEmphasisColor(Color),
     TextEmphasisPosition(TextEmphasisPosition),
+
+    // Shadows, empty for `none`
+    TextShadow(Vec<Shadow>),
+    BoxShadow(Vec<Shadow>),
 
     // Text decoration
     TextDecoration(super::parse::TextDecorationValue),
@@ -464,6 +468,8 @@ impl Declaration {
 
             // Table properties
             "border-collapse" => parse_border_collapse(input).map(Self::BorderCollapse),
+            "text-shadow" => parse_shadows(input, false).map(Self::TextShadow),
+            "box-shadow" | "-webkit-box-shadow" => parse_shadows(input, true).map(Self::BoxShadow),
             "border-spacing" => parse_length(input).map(Self::BorderSpacing),
 
             // Unknown properties

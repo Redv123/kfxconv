@@ -319,6 +319,17 @@ impl ToCss for ComputedStyle {
             border_radius_bottom_right
         );
 
+        for (name, layers, initial) in [
+            ("box-shadow: ", &self.box_shadow, &default.box_shadow),
+            ("text-shadow: ", &self.text_shadow, &default.text_shadow),
+        ] {
+            if layers != initial {
+                buf.push_str(name);
+                layers.as_slice().to_css(buf);
+                buf.push_str("; ");
+            }
+        }
+
         // List style position
         emit_if_changed!(
             self,

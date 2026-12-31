@@ -75,6 +75,9 @@ pub struct ComputedStyle {
     pub text_emphasis_color: Option<Color>,
     pub text_emphasis_position: TextEmphasisPosition,
 
+    /// Empty for `none`. Inherited.
+    pub text_shadow: Vec<Shadow>,
+
     // List properties
     pub list_style_type: ListStyleType,
 
@@ -131,6 +134,8 @@ pub struct ComputedStyle {
     pub border_radius_top_right: Length,
     pub border_radius_bottom_left: Length,
     pub border_radius_bottom_right: Length,
+    /// Empty for `none`.
+    pub box_shadow: Vec<Shadow>,
 
     // List properties
     pub list_style_position: ListStylePosition,
@@ -199,6 +204,7 @@ impl Default for ComputedStyle {
             text_emphasis_style: Default::default(),
             text_emphasis_color: Default::default(),
             text_emphasis_position: Default::default(),
+            text_shadow: Default::default(),
             list_style_type: Default::default(),
             font_variant: Default::default(),
             letter_spacing: Default::default(),
@@ -234,6 +240,7 @@ impl Default for ComputedStyle {
             border_radius_top_right: Default::default(),
             border_radius_bottom_left: Default::default(),
             border_radius_bottom_right: Default::default(),
+            box_shadow: Default::default(),
             list_style_position: Default::default(),
             language: Default::default(),
             visibility: Default::default(),
@@ -258,7 +265,7 @@ impl ComputedStyle {
     }
 
     /// Whether an inline box of this style has an edge to draw or space: a
-    /// border, padding or a side margin.
+    /// border, a shadow, padding or a side margin.
     pub(crate) fn has_inline_edge(&self) -> bool {
         let spaced = |length: Length| match length {
             Length::Auto => false,
@@ -277,6 +284,7 @@ impl ComputedStyle {
         ]
         .iter()
         .any(|(style, width)| style.draws() && (*width == Length::Auto || spaced(*width)))
+            || !self.box_shadow.is_empty()
             || [
                 self.padding_top,
                 self.padding_right,
@@ -293,6 +301,9 @@ impl ComputedStyle {
     /// unstated from `outer`, the style of an inline box around it.
     pub(crate) fn take_inline_box(&mut self, outer: &ComputedStyle) {
         self.background_color = self.background_color.or(outer.background_color);
+        if self.box_shadow.is_empty() {
+            self.box_shadow.clone_from(&outer.box_shadow);
+        }
         macro_rules! side {
             ($($style:ident, $width:ident, $color:ident;)+) => {$(
                 if !self.$style.draws() {

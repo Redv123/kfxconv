@@ -63,6 +63,8 @@ pub enum KfxValue {
         field: KfxSymbol,
         value: i64,
     },
+    Struct(Vec<(KfxSymbol, KfxValue)>),
+    List(Vec<KfxValue>),
 }
 
 impl KfxValue {
@@ -86,6 +88,13 @@ impl KfxValue {
             KfxValue::StructField { field, value } => {
                 IonValue::Struct(vec![(*field as u64, IonValue::Int(*value))])
             }
+            KfxValue::Struct(fields) => IonValue::Struct(
+                fields
+                    .iter()
+                    .map(|(field, value)| (*field as u64, value.to_ion()))
+                    .collect(),
+            ),
+            KfxValue::List(items) => IonValue::List(items.iter().map(Self::to_ion).collect()),
         }
     }
 }
@@ -1318,7 +1327,7 @@ fn convert_to_pixels(value: f64, unit: &str, base_font_size: f64) -> f64 {
 }
 
 /// Pack `(r, g, b, a)` into one 0xAARRGGBB integer.
-fn pack_argb((r, g, b, a): (u8, u8, u8, u8)) -> i64 {
+pub(super) fn pack_argb((r, g, b, a): (u8, u8, u8, u8)) -> i64 {
     ((a as i64) << 24) | ((r as i64) << 16) | ((g as i64) << 8) | (b as i64)
 }
 

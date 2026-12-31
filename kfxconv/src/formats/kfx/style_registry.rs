@@ -111,6 +111,19 @@ fn hash_kfx_value<H: Hasher>(value: &KfxValue, hasher: &mut H) {
             (*field as u64).hash(hasher);
             value.hash(hasher);
         }
+        KfxValue::Struct(fields) => {
+            fields.len().hash(hasher);
+            for (field, value) in fields {
+                (*field as u64).hash(hasher);
+                hash_kfx_value(value, hasher);
+            }
+        }
+        KfxValue::List(items) => {
+            items.len().hash(hasher);
+            for item in items {
+                hash_kfx_value(item, hasher);
+            }
+        }
     }
 }
 

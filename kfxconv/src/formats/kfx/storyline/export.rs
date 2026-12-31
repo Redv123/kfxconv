@@ -3,11 +3,12 @@
 use super::*;
 use crate::model::Generated;
 
-/// True for a `style` whose borders or background take a `type: container`
+/// True for a `style` whose borders, background or shadow take a `type: container`
 /// around a nested `type: text`, the shape a bordered block draws its border
 /// in and Kindle Previewer paints a block's `fill_color` on.
 pub(super) fn needs_container_wrapper(style: &ComputedStyle) -> bool {
-    if style.background_color.is_some_and(|c| c.a != 0) {
+    let shadowed = |s: &crate::style::Shadow| s.color.is_none_or(|c| c.a != 0);
+    if style.background_color.is_some_and(|c| c.a != 0) || style.box_shadow.iter().any(shadowed) {
         return true;
     }
     let has_top = style.border_style_top.draws()

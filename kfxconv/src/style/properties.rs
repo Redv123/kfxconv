@@ -614,6 +614,49 @@ impl ToCss for Color {
     }
 }
 
+/// One layer of a `box-shadow` or a `text-shadow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Shadow {
+    pub x: Length,
+    pub y: Length,
+    pub blur: Length,
+    /// Always zero in a `text-shadow`.
+    pub spread: Length,
+    /// `None` is `currentcolor`, the text color of each element drawn with it.
+    pub color: Option<Color>,
+    pub inset: bool,
+}
+
+/// The layers, the topmost first.
+impl ToCss for [Shadow] {
+    fn to_css(&self, buf: &mut String) {
+        if self.is_empty() {
+            buf.push_str("none");
+        }
+        for (i, shadow) in self.iter().enumerate() {
+            if i > 0 {
+                buf.push_str(", ");
+            }
+            if shadow.inset {
+                buf.push_str("inset ");
+            }
+            shadow.x.to_css(buf);
+            for length in [shadow.y, shadow.blur] {
+                buf.push(' ');
+                length.to_css(buf);
+            }
+            if shadow.spread != Length::Px(0.0) {
+                buf.push(' ');
+                shadow.spread.to_css(buf);
+            }
+            if let Some(color) = shadow.color {
+                buf.push(' ');
+                color.to_css(buf);
+            }
+        }
+    }
+}
+
 /// Root (default) font size in CSS pixels — the browser and Kindle default.
 /// `rem` values and the cascade's computed font sizes resolve against this.
 pub const ROOT_FONT_SIZE_PX: f32 = 16.0;

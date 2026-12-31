@@ -550,7 +550,7 @@ impl<'a> Collapser<'a> {
         Some(())
     }
 
-    /// Whether the node draws a border or a background of its own.
+    /// Whether the node draws a border, a background or a shadow of its own.
     fn paints(&self, id: NodeId) -> bool {
         self.style(id).is_some_and(|s| {
             [
@@ -563,6 +563,7 @@ impl<'a> Collapser<'a> {
             .any(|b| !matches!(b, BorderStyle::Unset | BorderStyle::None))
                 || s.background_color.is_some()
                 || s.background_image.is_some()
+                || !s.box_shadow.is_empty()
         })
     }
 

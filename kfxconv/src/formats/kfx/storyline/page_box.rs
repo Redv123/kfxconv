@@ -105,7 +105,7 @@ fn is_paper(color: Color) -> bool {
     color.a == 0 || (color.r, color.g, color.b) == (255, 255, 255)
 }
 
-/// Whether `style` draws a border or a background.
+/// Whether `style` draws a border, a background or a shadow.
 fn paints(style: &ComputedStyle) -> bool {
     if style.background_color.is_some_and(is_paper) {
         let mut style = style.clone();
@@ -264,7 +264,7 @@ fn wrap_children(page: &mut Chapter, style: ComputedStyle) {
     page.append_child(root, wrapper);
 }
 
-/// `style` with no margin, padding, border, background or size of its own.
+/// `style` with no margin, padding, border, background, shadow or size of its own.
 fn without_box(style: &ComputedStyle) -> ComputedStyle {
     let none = ComputedStyle::default();
     ComputedStyle {
@@ -282,6 +282,7 @@ fn without_box(style: &ComputedStyle) -> ComputedStyle {
         border_style_left: none.border_style_left,
         background_color: none.background_color,
         background_image: none.background_image,
+        box_shadow: none.box_shadow,
         width: none.width,
         max_width: none.max_width,
         height: none.height,

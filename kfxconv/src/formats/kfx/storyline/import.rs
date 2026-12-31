@@ -1695,6 +1695,14 @@ fn kfx_style_to_ir(
     {
         style.background_image = Some(name.to_string());
     }
+    let shadows: Vec<(u64, IonValue)> = props
+        .iter()
+        .filter(|(symbol, _)| [sym!(Shadows), sym!(TextShadows)].contains(symbol))
+        .cloned()
+        .collect();
+    for (name, value) in convert_yj_properties(&shadows, symbols).items {
+        crate::style::apply_inline_style(&mut style, &format!("{name}: {value}"), parent);
+    }
     style
 }
 

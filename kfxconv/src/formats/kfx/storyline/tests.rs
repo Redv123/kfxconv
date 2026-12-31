@@ -1082,6 +1082,72 @@ fn text_emphasis_sets_the_marks_and_their_color() {
     assert_eq!(run.get(S::TextEmphasisColor), Some(&blue));
 }
 
+/// Shadows are written as Kindle Previewer writes them, and read back as the
+/// same CSS. A layer without a color takes the text's.
+#[test]
+fn shadows_reach_kfx_and_come_back() {
+    use KfxSymbol as S;
+    let read = |css: &str, kind: S, symbol: S| {
+        let (out, _) = export_html_with("<p>a</p>", &format!("p {{ {css} }}"), S::HorizontalTb);
+        let value = out
+            .iter()
+            .find(|e| e.kind == kind as u64)
+            .and_then(|e| e.style.get(symbol))?;
+        let symbols = SymbolTable::from_fragment(None);
+        let mut items = convert_yj_properties(&[(symbol as u64, value.to_ion())], &symbols).items;
+        items.pop().map(|(_, css)| css)
+    };
+    for (css, expected) in [
+        (
+            "0 2px 8px rgba(0,0,0,.2)",
+            Some("0px 2px 8px rgba(0, 0, 0, 0.200)"),
+        ),
+        ("red 2px 3px", Some("2px 3px red")),
+        (
+            "inset 1em 2px 0 4px blue !important",
+            Some("inset 1em 2px 0 4px blue"),
+        ),
+        ("1px 1px", Some("1px 1px lime")),
+        ("1px 1px red, 2px 2px blue", Some("1px 1px red")),
+        (
+            "1px 1px red; box-shadow: 1px 1px -1px blue",
+            Some("1px 1px red"),
+        ),
+        ("1px 1px red; box-shadow: none", None),
+        ("1px 1px transparent", None),
+        ("1px red", None),
+        ("5% 5% red", None),
+        ("1px 1px red bogus", None),
+    ] {
+        let style = format!("color: #0f0; box-shadow: {css}");
+        let boxed = read(&style, S::Container, S::Shadows);
+        assert_eq!(boxed.as_deref(), expected, "{css}");
+    }
+    for (css, expected) in [
+        ("1px 2px 3px red", Some("1px 2px 3px red")),
+        (
+            "1px 1px red, 2px 2px 3px blue",
+            Some("1px 1px red, 2px 2px 3px blue"),
+        ),
+        ("1px 2px 3px 4px red", None),
+        ("inset 1px 2px red", None),
+    ] {
+        let text = read(&format!("text-shadow: {css}"), S::Text, S::TextShadows);
+        assert_eq!(text.as_deref(), expected, "{css}");
+    }
+
+    // Text inherits its shadow, a box does not; `none` within one undoes it.
+    let css = "div { text-shadow: 1px 1px red; box-shadow: 1px 1px red } .n { text-shadow: none }";
+    let out = export_html("<div><p>a</p><p class='n'>b</p></div>", css);
+    let stated = |s: S| {
+        out.iter()
+            .map(|e| e.style.get(s).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(stated(S::Shadows), [true, false, false]);
+    assert_eq!(stated(S::TextShadows), [true, false, true]);
+}
+
 /// CSS does not inherit a background or an edge, but text nested in an inline
 /// that has one stands on it: a background goes on each run, and an edge
 /// around several runs is one event over them, or each would be boxed.

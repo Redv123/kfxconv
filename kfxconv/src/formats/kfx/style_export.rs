@@ -9,9 +9,9 @@
 
 use super::collapse::MarginAdjust;
 use super::context::ExportContext;
-use super::style_schema::KfxValue;
+use super::style_schema::{KfxValue, ValueTransform, pack_argb};
 use super::symbols::KfxSymbol;
-use crate::style::StyleId;
+use crate::style::{Color, Length, Shadow, StyleId, ToCss};
 
 /// The `font_family` value naming no typeface of its own; any other value pins one.
 const READER_DEFAULT_FONT: &str = "default";
@@ -65,6 +65,79 @@ const TABLE_BORDERS: [KfxSymbol; 3] = [
     KfxSymbol::BorderSpacingVertical,
     KfxSymbol::BorderSpacingHorizontal,
 ];
+
+/// State the shadows of `style`, as Kindle Previewer writes them: one layer as a
+/// struct, several under text as a list.
+///
+/// Previewer drops a box's shadow of several layers, and KFX is only known to
+/// take one there, so the topmost stands for them.
+fn apply_shadows(
+    kfx_style: &mut super::style_registry::ComputedStyle,
+    style: &crate::style::ComputedStyle,
+    parent: &crate::style::ComputedStyle,
+) {
+    let draw = |layers: &[Shadow], style: &crate::style::ComputedStyle| -> Vec<KfxValue> {
+        layers
+            .iter()
+            .filter_map(|s| shadow_value(s, s.color.or(style.color).unwrap_or(Color::BLACK)))
+            .collect()
+    };
+    if let Some(top) = draw(&style.box_shadow, style).into_iter().next() {
+        kfx_style.set(KfxSymbol::Shadows, top);
+    }
+    let mut text = draw(&style.text_shadow, style);
+    let inherited = draw(&parent.text_shadow, parent);
+    if text != inherited {
+        let value = match text.len() {
+            // KFX has no known `none`: a shadow that cannot be seen undoes the
+            // inherited one.
+            0 => shadow_struct(&NO_SHADOW, Color::TRANSPARENT),
+            1 => text.remove(0),
+            _ => KfxValue::List(text),
+        };
+        kfx_style.set(KfxSymbol::TextShadows, value);
+    }
+}
+
+const NO_SHADOW: Shadow = Shadow {
+    x: Length::Px(0.0),
+    y: Length::Px(0.0),
+    blur: Length::Px(0.0),
+    spread: Length::Px(0.0),
+    color: None,
+    inset: false,
+};
+
+/// `shadow` in `color`, or `None` where that is transparent.
+fn shadow_value(shadow: &Shadow, color: Color) -> Option<KfxValue> {
+    (color.a != 0).then(|| shadow_struct(shadow, color))
+}
+
+fn shadow_struct(shadow: &Shadow, color: Color) -> KfxValue {
+    let length = |l: Length| {
+        ValueTransform::PreserveUnit
+            .apply(&l.to_css_string())
+            .unwrap_or(KfxValue::Integer(0))
+    };
+    let mut fields = vec![
+        (KfxSymbol::HorizontalOffset, length(shadow.x)),
+        (KfxSymbol::VerticalOffset, length(shadow.y)),
+    ];
+    for (field, value) in [
+        (KfxSymbol::Blur, shadow.blur),
+        (KfxSymbol::Spread, shadow.spread),
+    ] {
+        if value != Length::Px(0.0) {
+            fields.push((field, length(value)));
+        }
+    }
+    let argb = pack_argb((color.r, color.g, color.b, color.a));
+    fields.push((KfxSymbol::Color, KfxValue::Integer(argb)));
+    if shadow.inset {
+        fields.push((KfxSymbol::Inset, KfxValue::Bool(true)));
+    }
+    KfxValue::Struct(fields)
+}
 
 /// What a block's `$157 style` is made from.
 #[derive(Debug, Clone, Default)]
@@ -298,6 +371,7 @@ impl ExportContext {
         finalize_tatechuyoko(&mut kfx_style);
         resolve_logical_alignment(&mut kfx_style, self.survey.document_direction);
         self.apply_background_image(&ir_style, &mut kfx_style);
+        apply_shadows(&mut kfx_style, &ir_style, parent_ref);
         kfx_style
     }
 

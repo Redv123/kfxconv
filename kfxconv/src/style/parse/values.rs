@@ -4,7 +4,9 @@
 
 use cssparser::{ParseError, Parser, Token};
 
-use crate::style::properties::{BackgroundRepeat, BackgroundSize, Color, Length, ViewportUnit};
+use crate::style::properties::{
+    BackgroundRepeat, BackgroundSize, Color, Length, Shadow, ViewportUnit,
+};
 
 /// Text decoration value (can combine underline and line-through).
 #[derive(Debug, Clone, Copy, Default)]
@@ -340,6 +342,92 @@ fn parse_position_component(input: &mut Parser<'_, '_>) -> Option<PositionCompon
         Ok(other) => Some(PositionComponent::Length(other)),
         Err(_) => None,
     }
+}
+
+/// Parse the layers of a `text-shadow`, or of a `box-shadow` (`boxed`), which
+/// takes a spread and `inset` too. One bad layer makes the whole value invalid.
+pub(crate) fn parse_shadows(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Vec<Shadow>> {
+    let mut layers = Vec::new();
+    if input
+        .try_parse(|i| i.expect_ident_matching("none"))
+        .is_err()
+    {
+        loop {
+            layers.push(parse_shadow(input, boxed)?);
+            if input.try_parse(|i| i.expect_comma()).is_err() {
+                break;
+            }
+        }
+    }
+    // The caller reads the `!important` that may follow.
+    let state = input.state();
+    let ended = matches!(input.next(), Err(_) | Ok(Token::Delim('!')));
+    input.reset(&state);
+    ended.then_some(layers)
+}
+
+/// One layer: two to four lengths in a row, with the color and `inset` at
+/// either end.
+fn parse_shadow(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Shadow> {
+    let mut lengths: Vec<Length> = Vec::new();
+    let mut color = None;
+    let mut inset = false;
+    loop {
+        if boxed
+            && !inset
+            && input
+                .try_parse(|i| i.expect_ident_matching("inset"))
+                .is_ok()
+        {
+            inset = true;
+        } else if color.is_none()
+            && input
+                .try_parse(|i| i.expect_ident_matching("currentcolor"))
+                .is_ok()
+        {
+            color = Some(None);
+        } else if color.is_none()
+            && let Ok(c) =
+                input.try_parse(|i| parse_color(i).ok_or(i.new_custom_error::<_, ()>(())))
+        {
+            color = Some(Some(c));
+        } else if lengths.is_empty() {
+            let most = if boxed { 4 } else { 3 };
+            while lengths.len() < most
+                && let Ok(length) = input.try_parse(|i| match parse_length(i) {
+                    Some(Length::Auto | Length::Percent(_)) | None => {
+                        Err(i.new_custom_error::<_, ()>(()))
+                    }
+                    Some(length) => Ok(length),
+                })
+            {
+                lengths.push(length);
+            }
+            if lengths.len() < 2 {
+                return None;
+            }
+        } else {
+            break;
+        }
+    }
+    let at = |i: usize| lengths.get(i).copied().unwrap_or(Length::Px(0.0));
+    let negative = match at(2) {
+        Length::Px(v)
+        | Length::Pt(v)
+        | Length::Em(v)
+        | Length::Rem(v)
+        | Length::Percent(v)
+        | Length::Viewport(v, _) => v < 0.0,
+        Length::Auto => false,
+    };
+    (lengths.len() >= 2 && !negative).then(|| Shadow {
+        x: at(0),
+        y: at(1),
+        blur: at(2),
+        spread: at(3),
+        color: color.flatten(),
+        inset,
+    })
 }
 
 fn parse_hex_color(hex: &str) -> Option<Color> {
