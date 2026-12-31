@@ -214,13 +214,13 @@ class KFXConvOutput(OutputFormatPlugin):
     }
 
     def initialize(self):
-        """Let Calibre add and convert KFX books, unless jhowell's KFX Input is installed: it supports more kinds of them.
+        """Let Calibre add and convert KFX books, unless jhowell's KFX Input does: it supports more kinds of them.
 
         Calibre loads one plugin from a zip, so this one registers the others.
         """
         from calibre.customize import PluginInstallationType, ui
 
-        if 'KFX Input' in ui.config['plugins']:
+        if 'KFX Input' in ui.config['plugins'] and not ui.is_disabled('KFX Input'):
             return
         from calibre_plugins.kfxconv_output.read_kfx import KFXConvGather, KFXConvInput, KFXConvMetadataReader
 
@@ -230,6 +230,10 @@ class KFXConvOutput(OutputFormatPlugin):
             plugin.installation_type = PluginInstallationType.BUILTIN
             plugin.initialize()
             ui._initialized_plugins.append(plugin)
+        # Calibre refuses to add the KFX books of a Kindle that connects as a USB drive.
+        from calibre.devices.kindle.driver import KINDLE
+
+        KINDLE.VIRTUAL_BOOK_EXTENSIONS = KINDLE.VIRTUAL_BOOK_EXTENSIONS - {'kfx'}
 
     def gui_configuration_widget(self, parent, get_option_by_name, get_option_help, db, book_id=None):
         from calibre_plugins.kfxconv_output.config import PluginWidget

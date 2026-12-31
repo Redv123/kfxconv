@@ -125,6 +125,8 @@ class KFXConvInput(EPUBInput):
     supported_platforms = KFXConvOutput.supported_platforms
     file_types = FILE_TYPES
     commit_name = 'kfxconv_input'
+    # Calibre converts with the first plugin for a format, even a disabled one: come before KFX Input's 1.
+    priority = 2
 
     def gui_configuration_widget(self, *args, **kwargs):
         return None

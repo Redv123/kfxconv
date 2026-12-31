@@ -35,7 +35,7 @@ To change the defaults, select KFXConv Output in Preferences → Plugins and cli
 
 You can also add KFX books to Calibre and convert them to EPUB or another format. A KFX book with DRM cannot be converted. If you add it from a connected Kindle, Calibre still shows its title, authors and cover.
 
-If the KFX Input plugin is installed, Calibre uses it for KFX books instead, because it supports more kinds of them. This plugin then only converts books to KFX.
+If the KFX Input plugin is installed and enabled, Calibre uses it for KFX books instead, because it supports more kinds of them. This plugin then only converts books to KFX.
 
 ### Japanese dictionary
 
