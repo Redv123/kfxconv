@@ -1,6 +1,6 @@
 # kfxconv
 
-Converts ebooks to Kindle's KFX format, and back. It reads EPUB, KFX, AZW3, MOBI and PDF, and writes KFX, EPUB, AZW3 and Markdown. A PDF converts to KFX only.
+Converts ebooks to Kindle's KFX format, and back. It reads EPUB, KFX, AZW3 and MOBI, and writes KFX, EPUB, AZW3 and Markdown.
 
 kfxconv is based on boko and sidle. It fixes a number of problems with Chinese and Japanese typesetting, and adds Japanese word segmentation, so that selecting text on a Kindle picks out whole words to look up. It also adds a Calibre plugin.
 

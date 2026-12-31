@@ -6,7 +6,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use kfxconv::convert::{Output, Route};
+use kfxconv::convert::Route;
 use kfxconv::io::{ByteSource, FileSource, MemorySource};
 use kfxconv::model::{Coordinate, Point};
 use kfxconv::{Book, Chapter, ChapterId, Format, NodeId, Role, ToCss, TocEntry};
@@ -40,13 +40,6 @@ enum Command {
     /// KFX to KFX copies the file unless `--grayscale`, `--image-size` or `--image-quality` asks
     /// for a rebuild. KFX and AZW3 output keeps the ASIN of a Kindle store book, and compresses the pictures for a
     /// Kindle Paperwhite's screen.
-    ///
-    /// A KFX that wraps a PDF gives the PDF back when the output ends in `.pdf`.
-    #[cfg_attr(
-        feature = "pdf",
-        doc = "",
-        doc = "A PDF converts to KFX only, wrapped page for page."
-    )]
     Convert {
         /// Input file (use - for stdin, with --from)
         input: String,
@@ -58,7 +51,7 @@ enum Command {
         #[arg(short = 'f', long = "from")]
         from_format: Option<String>,
 
-        /// Output format (epub, kfx, azw3, md, txt, pdf). Inferred from output extension if not specified.
+        /// Output format (epub, kfx, azw3, md, txt). Inferred from output extension if not specified.
         #[arg(short = 't', long = "to")]
         to_format: Option<String>,
 
@@ -70,12 +63,6 @@ enum Command {
         /// bodies through verbatim; `mechanical` re-serializes every fragment.
         #[arg(long = "mode", default_value = "fast")]
         merge_mode: String,
-
-        /// Page progression direction for PDF → KFX: `rtl` (Japanese/manga, right-to-left) or
-        /// `ltr`, the default; a PDF states none of its own.
-        #[cfg(feature = "pdf")]
-        #[arg(long = "ppd")]
-        ppd: Option<String>,
 
         /// Turn color pictures black-and-white in KFX output, the cover included, for a
         /// smaller book on a grayscale Kindle.
@@ -736,8 +723,6 @@ fn main() -> ExitCode {
             to_format,
             quiet,
             merge_mode,
-            #[cfg(feature = "pdf")]
-            ppd,
             grayscale,
             image_size,
             image_quality,
@@ -761,10 +746,6 @@ fn main() -> ExitCode {
                     }
                     #[cfg(not(feature = "ja-segment"))]
                     let () = d;
-                    #[cfg(feature = "pdf")]
-                    let ppd = ppd.as_deref();
-                    #[cfg(not(feature = "pdf"))]
-                    let ppd: Option<&str> = None;
                     #[cfg(feature = "validate")]
                     let validate_epub = !no_validate;
                     #[cfg(not(feature = "validate"))]
@@ -776,7 +757,6 @@ fn main() -> ExitCode {
                         to_format.as_deref(),
                         quiet,
                         &merge_mode,
-                        ppd,
                         grayscale,
                         image_size,
                         image_quality,
@@ -2055,36 +2035,23 @@ fn read_all(source: &dyn ByteSource) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Failed to read input: {e}"))
 }
 
-/// The output `-t` names, else the one `output`'s extension does.
-fn parse_output(output: &str, to_format: Option<&str>) -> Result<Output, String> {
-    let is_pdf = |name: &str| name.eq_ignore_ascii_case("pdf");
+/// The format `-t` names, else the one `output`'s extension does.
+fn parse_output(output: &str, to_format: Option<&str>) -> Result<Format, String> {
     if let Some(name) = to_format {
-        return if is_pdf(name) {
-            Ok(Output::Pdf)
-        } else {
-            parse_format(name).map(Output::Book)
-        };
+        return parse_format(name);
     }
     if output == "-" {
         return Err(NO_OUTPUT.to_string());
     }
-    if std::path::Path::new(output)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(is_pdf)
-    {
-        return Ok(Output::Pdf);
-    }
-    Format::from_path(output).map(Output::Book).ok_or_else(|| {
-        format!("Unknown output format: {output}. Supported: .epub, .kfx, .azw3, .txt, .md, .pdf")
+    Format::from_path(output).ok_or_else(|| {
+        format!("Unknown output format: {output}. Supported: .epub, .kfx, .azw3, .txt, .md")
     })
 }
 
-const NO_OUTPUT: &str = "Output path required: a .epub, .kfx, .azw3, .txt, .md or .pdf file, \
+const NO_OUTPUT: &str = "Output path required: a .epub, .kfx, .azw3, .txt or .md file, \
                          or - for stdout with -t";
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
 fn convert(
     input: &str,
     output: Option<&str>,
@@ -2092,7 +2059,6 @@ fn convert(
     to_format: Option<&str>,
     quiet: bool,
     merge_mode: &str,
-    ppd: Option<&str>,
     grayscale: bool,
     image_size: Option<kfxconv::ImageLimit>,
     image_quality: Option<u8>,
@@ -2195,22 +2161,6 @@ fn convert(
                 .map_err(|e| format!("Conversion failed: {e}"))?;
             write_bytes(output, &bytes)?;
         }
-        Route::ExtractPdf => {
-            let pdf = kfxconv::formats::kfx::pdf_container::kfx_extract_pdf(&read_all(&*source)?)
-                .map_err(|e| format!("PDF extraction failed: {e}"))?;
-            write_bytes(output, &pdf)?;
-            if !quiet_progress {
-                eprintln!("Extracted embedded PDF: {} bytes", pdf.len());
-            }
-        }
-        #[cfg(feature = "pdf")]
-        Route::WrapPdf => {
-            let kfx = wrap_pdf(read_all(&*source)?, input, quiet_progress, ppd)?;
-            write_bytes(output, &kfx)?;
-        }
-        // `plan` picks no route this build leaves out.
-        #[cfg(not(feature = "pdf"))]
-        _ => return Err("this build does not support the conversion".into()),
     }
 
     if !quiet_progress {
@@ -2566,133 +2516,6 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
         }
     }
     out
-}
-
-// =========================================================================
-// PDF → KFX (`Route::WrapPdf`)
-// =========================================================================
-
-#[cfg(feature = "pdf")]
-fn wrap_pdf(
-    bytes: Vec<u8>,
-    input: &str,
-    quiet: bool,
-    ppd: Option<&str>,
-) -> Result<Vec<u8>, String> {
-    // The page progression direction is normalized and validated up front:
-    // `--ppd RTL` lowercases, `--ppd r2l` errors.
-    let ppd = match ppd.map(|s| s.trim().to_ascii_lowercase()) {
-        None => None,
-        Some(s) if s == "rtl" || s == "ltr" => Some(s),
-        Some(other) => {
-            return Err(format!("--ppd must be 'rtl' or 'ltr', got '{other}'"));
-        }
-    };
-
-    let doc = kfxconv::import::probe_pdf(bytes).map_err(|e| format!("PDF parse failed: {e}"))?;
-
-    // Title: PDF /Info, title-cased if ALL CAPS, else the file stem. Author: PDF /Info.
-    let title = doc
-        .title
-        .clone()
-        .map(|t| title_case_if_shouting(&t))
-        .unwrap_or_else(|| pdf_file_stem(input));
-    let author = doc.author.clone();
-
-    let meta = kfxconv::export::PdfKfxMeta {
-        title: title.clone(),
-        author: author.clone(),
-        language: "en".to_string(),
-        date: None,
-        publisher: None,
-        page_progression_direction: ppd.clone(),
-    };
-
-    if !quiet {
-        eprintln!(
-            "PDF: {} pages → fixed-layout PDOC KFX\n  title:  {title}\n  author: {}\n  ppd:    {}",
-            doc.pages.len(),
-            author.as_deref().unwrap_or("(none)"),
-            ppd.as_deref().unwrap_or("(default: ltr)"),
-        );
-    }
-
-    // Render page 1 as the cover (PDOC library tile / sleep-screen art) via the
-    // PDF engine (PDFKit). Optional — if it's unavailable, log and ship a
-    // cover-less KFX.
-    let cover = kfxconv::formats::pdf::render::render_pdf_page_jpeg(
-        &doc.bytes,
-        0,
-        kfxconv::formats::pdf::render::COVER_TARGET_WIDTH_PX,
-        kfxconv::formats::pdf::render::COVER_JPEG_QUALITY,
-    );
-    let cover_jpeg = match &cover {
-        Ok(jpeg) => {
-            if !quiet {
-                eprintln!("  cover:  page 1 rendered ({} bytes)", jpeg.len());
-            }
-            Some(jpeg.as_slice())
-        }
-        Err(e) => {
-            if !quiet {
-                eprintln!("  cover:  skipped ({e})");
-            }
-            None
-        }
-    };
-
-    // Extract the selectable text layer (PDFKit). Optional, like the cover: a
-    // failure (or a non-macOS build) leaves a visual-only KFX.
-    let text = kfxconv::formats::pdf::render::extract_pdf_text(&doc.bytes);
-    let text_pages = match &text {
-        Ok(pages) => {
-            if !quiet {
-                let runs: usize = pages.iter().map(|p| p.runs.len()).sum();
-                eprintln!("  text:   {runs} runs across {} pages", pages.len());
-            }
-            Some(pages.as_slice())
-        }
-        Err(e) => {
-            if !quiet {
-                eprintln!("  text:   skipped ({e})");
-            }
-            None
-        }
-    };
-
-    kfxconv::export::pdf_to_kfx(&doc, &meta, cover_jpeg, text_pages)
-        .map_err(|e| format!("write KFX: {e}"))
-}
-
-/// Title-case a string only if it is "shouting": letters and no lowercase.
-#[cfg(feature = "pdf")]
-fn title_case_if_shouting(s: &str) -> String {
-    let has_lower = s.chars().any(|c| c.is_lowercase());
-    let has_alpha = s.chars().any(|c| c.is_alphabetic());
-    if has_lower || !has_alpha {
-        return s.to_string();
-    }
-    s.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => {
-                    first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
-                }
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-#[cfg(feature = "pdf")]
-fn pdf_file_stem(path: &str) -> String {
-    std::path::Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Untitled")
-        .to_string()
 }
 
 /// `kfxconv kfx …` — read and compare KFX containers at the entity level.

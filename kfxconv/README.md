@@ -1,8 +1,7 @@
 # kfxconv
 
 `kfxconv` converts ebooks to and from Kindle's KFX format. It reads EPUB, KFX,
-AZW3, MOBI and PDF, and writes KFX, EPUB, AZW3 and Markdown. A PDF converts to
-KFX only.
+AZW3 and MOBI, and writes KFX, EPUB, AZW3 and Markdown.
 
 It is a diverged fork of [boko](https://github.com/zacharydenton/boko) [^1], and
 was called `bokai` before.
@@ -24,7 +23,7 @@ boundaries. The data folder is:
 - Windows: `%APPDATA%\kfxconv`
 
 A library consumer wants `--no-default-features` plus the formats it needs
-(`pdf`, `validate`, `nbk`); `kfx` and `epub` are always present. The default
+(`svg`, `validate`, `nbk`); `kfx` and `epub` are always present. The default
 features build the complete CLI.
 
 ## Build
@@ -33,7 +32,7 @@ features build the complete CLI.
 cargo build --release
 cargo test --profile fast   # no LTO: the suite builds in seconds
 
-# Kindle: KFX<->EPUB and the subcommands over it, without pdf, validate.
+# Kindle: KFX<->EPUB and the subcommands over it, without validate.
 # Needs rust-lld on PATH: see .cargo/config.toml.
 rustup target add armv7-unknown-linux-musleabihf
 cargo build --release \

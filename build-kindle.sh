@@ -52,7 +52,7 @@ rm -f "$EXT/config.xml.bak"
 BUILD="${KFXCONV_BUILD:-dev}"
 
 echo "==> building kfxconv $VERSION (build $BUILD) for $TARGET"
-# `--features native` is KFX<->EPUB without pdf and validate; `--profile
+# `--features native` is KFX<->EPUB without validate; `--profile
 # device` is release plus fat LTO and panic = "abort".
 KFXCONV_BUILD="$BUILD" cargo build \
     --profile device \

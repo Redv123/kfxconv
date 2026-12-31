@@ -1077,7 +1077,7 @@ mod tests {
     }
 
     /// The cover of a book whose manifest names an SVG frame is the picture
-    /// inside it: KFX and PDF carry no vector resource format, and the frame
+    /// inside it: KFX carries no vector resource format, and the frame
     /// reaches a device as a resource that draws nothing.
     #[test]
     fn a_cover_svg_resolves_to_the_picture_it_frames() {

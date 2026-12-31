@@ -76,14 +76,6 @@ impl InputKind {
     }
 }
 
-/// What a conversion writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Output {
-    Book(Format),
-    /// The PDF inside a PDF-backed KFX.
-    Pdf,
-}
-
 /// How an input becomes an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -93,10 +85,6 @@ pub enum Route {
     Copy,
     /// Merge a KFX bundle's containers without the IR.
     MergeKfxZip,
-    /// Wrap a PDF in a fixed-layout KFX.
-    WrapPdf,
-    /// Take the PDF back out of a PDF-backed KFX.
-    ExtractPdf,
 }
 
 /// Say what `source` is. `stated` is the format the user named and must agree
@@ -134,10 +122,10 @@ pub fn open(
     source: Arc<dyn ByteSource>,
     stated: Option<Format>,
     path: Option<&Path>,
-    output: Output,
+    output: Format,
 ) -> Result<(Arc<dyn ByteSource>, InputKind), String> {
     let kind = detect(&source, stated, path)?;
-    if kind != InputKind::KfxZip || output == Output::Book(Format::Kfx) {
+    if kind != InputKind::KfxZip || output == Format::Kfx {
         return Ok((source, kind));
     }
     let merged = merge_kfx_zip_source(source, MergeMode::default(), false)
@@ -152,50 +140,39 @@ pub fn open(
 /// compressed to a size or quality the user named under `compress`.
 pub fn plan(
     kind: InputKind,
-    output: Output,
+    output: Format,
     grayscale: bool,
     compress: bool,
 ) -> Result<Route, String> {
     use InputKind as In;
 
     let route = match (kind, output) {
-        (_, Output::Book(Format::Mobi)) => {
+        (_, Format::Mobi) => {
             return Err(
                 "Mobi cannot be used as output format. Supported: epub, kfx, azw3, md/txt".into(),
             );
         }
-        (In::PdfBackedKfx, Output::Pdf) => Route::ExtractPdf,
-        (_, Output::Pdf) => {
-            return Err(format!(
-                "PDF output takes a PDF-backed KFX, and the input is {}",
-                kind.describe()
-            ));
-        }
-        (In::PdfBackedKfx, Output::Book(Format::Kfx)) if !grayscale && !compress => Route::Copy,
+        (In::PdfBackedKfx, Format::Kfx) if !grayscale && !compress => Route::Copy,
         (In::PdfBackedKfx, _) => {
             return Err(
-                "this KFX is a PDF-backed container, with no book text to convert; extract \
-                 its PDF with a .pdf output (e.g. `kfxconv convert in.kfx out.pdf`)"
-                    .into(),
+                "this KFX is a PDF inside a KFX container, with no book text to convert".into(),
             );
         }
-        (In::Pdf, Output::Book(Format::Kfx)) if cfg!(feature = "pdf") => Route::WrapPdf,
-        (In::Pdf, _) if cfg!(feature = "pdf") => return Err("a PDF converts to .kfx only".into()),
-        (In::Pdf, _) => return Err("this build does not read PDF".into()),
+        (In::Pdf, _) => return Err("kfxconv does not read PDF".into()),
         (In::Zip, _) => return Err("the .zip holds no EPUB or KFX".into()),
-        (In::KfxZip, Output::Book(Format::Kfx)) => Route::MergeKfxZip,
-        (In::Kfx, Output::Book(Format::Kfx)) if !grayscale && !compress => Route::Copy,
+        (In::KfxZip, Format::Kfx) => Route::MergeKfxZip,
+        (In::Kfx, Format::Kfx) if !grayscale && !compress => Route::Copy,
         // An export rebuilds the package from the IR, which holds less than it does.
-        (In::Epub, Output::Book(Format::Epub)) => {
+        (In::Epub, Format::Epub) => {
             return Err(
                 "the input is an EPUB already; `kfxconv upgrade` turns an EPUB 2 into an EPUB 3"
                     .into(),
             );
         }
-        (_, Output::Book(format)) => Route::Export(format),
+        (_, format) => Route::Export(format),
     };
 
-    // A merge and a wrapped PDF carry their pictures over as they are.
+    // A merge carries its pictures over as they are.
     if grayscale && route != Route::Export(Format::Kfx) {
         return Err(
             "--grayscale applies to KFX output from an ebook (epub, azw3, mobi, kfx)".into(),
@@ -280,13 +257,12 @@ mod tests {
     #[test]
     fn plan_routes_each_kind_or_refuses_it() {
         use InputKind as In;
-        const EPUB: Output = Output::Book(Format::Epub);
-        const KFX: Output = Output::Book(Format::Kfx);
-        const AZW3: Output = Output::Book(Format::Azw3);
-        const MD: Output = Output::Book(Format::Markdown);
+        const EPUB: Format = Format::Epub;
+        const KFX: Format = Format::Kfx;
+        const AZW3: Format = Format::Azw3;
+        const MD: Format = Format::Markdown;
         const NONE: bool = false;
         const GRAY: bool = true;
-        let pdf = cfg!(feature = "pdf").then_some(Route::WrapPdf);
         let to = |format| Some(Route::Export(format));
 
         for (kind, output, grayscale, want) in [
@@ -295,13 +271,10 @@ mod tests {
             (In::Epub, EPUB, NONE, None),
             (In::Azw3, EPUB, NONE, to(Format::Epub)),
             (In::Epub, AZW3, GRAY, None),
-            (In::Mobi, Output::Book(Format::Mobi), NONE, None),
-            (In::Epub, Output::Pdf, NONE, None),
+            (In::Mobi, Format::Mobi, NONE, None),
             (In::Kfx, KFX, NONE, Some(Route::Copy)),
             (In::Kfx, KFX, GRAY, to(Format::Kfx)),
             (In::Kfx, EPUB, NONE, to(Format::Epub)),
-            (In::Kfx, Output::Pdf, NONE, None),
-            (In::PdfBackedKfx, Output::Pdf, NONE, Some(Route::ExtractPdf)),
             (In::PdfBackedKfx, KFX, NONE, Some(Route::Copy)),
             (In::PdfBackedKfx, KFX, GRAY, None),
             (In::PdfBackedKfx, EPUB, NONE, None),
@@ -309,8 +282,7 @@ mod tests {
             (In::PdfBackedKfx, MD, NONE, None),
             (In::KfxZip, KFX, NONE, Some(Route::MergeKfxZip)),
             (In::KfxZip, KFX, GRAY, None),
-            (In::Pdf, KFX, NONE, pdf),
-            (In::Pdf, KFX, GRAY, None),
+            (In::Pdf, KFX, NONE, None),
             (In::Pdf, EPUB, NONE, None),
             (In::Zip, EPUB, NONE, None),
             (In::Zip, KFX, NONE, None),

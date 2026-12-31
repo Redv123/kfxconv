@@ -15,13 +15,10 @@
 //! - `positions`: position, position-id and location maps.
 //! - `tests`: the reflowable route's tests.
 //!
-//! Two fixed-layout routes are kfxconv's own, absent upstream:
+//! One fixed-layout route is kfxconv's own, absent upstream:
 //!
 //! - `manga_fxl`: image-only fixed-layout books (manga, picture books), which
 //!   `build_kfx_container` hands to `image_fxl_to_kfx`; its tests sit beside it.
-//! - `pdf` (feature `pdf`): `pdf_to_kfx`, a PDF-backed PDOC, called directly
-//!   rather than through `KfxExporter`. The FXL helpers the two routes share
-//!   live in `manga_fxl`, so a build without `pdf` keeps them.
 //!
 //! This file keeps the exporter, the container orchestration, and the
 //! container-level fragments (symbol table, format capabilities, entity map).
@@ -60,8 +57,6 @@ mod content;
 mod manga_fxl;
 mod metadata_frags;
 mod navigation;
-#[cfg(feature = "pdf")]
-mod pdf;
 mod positions;
 mod resources;
 mod survey;
@@ -72,8 +67,6 @@ use content::*;
 use manga_fxl::*;
 use metadata_frags::*;
 use navigation::*;
-#[cfg(feature = "pdf")]
-pub use pdf::{PdfKfxMeta, pdf_to_kfx};
 use positions::*;
 use resources::*;
 use survey::*;

@@ -17,9 +17,7 @@ artifacts/
 device/extensions/kfxconv/bin/kfxconv
 device/extensions/kfxconv/bin/kfxconv-armsf
 
-# Per-machine vendored 3rd-party binaries (not source). Previously the
-# bblanchon libpdfium cache; the PDF engine is now macOS PDFKit (no bundled
-# dylib), so this is only kept ignored for any stale cache from older builds.
+# Per-machine vendored 3rd-party binaries (not source).
 vendor/
 # CI packaging output (the release zip + its checksum). Made by the release
 # workflow from device/extensions/kfxconv; never committed.

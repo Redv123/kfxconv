@@ -6,15 +6,11 @@ mod azw3;
 mod epub;
 mod kfx;
 mod mobi;
-#[cfg(feature = "pdf")]
-pub(crate) mod pdf;
 
 pub use azw3::Azw3Importer;
 pub use epub::EpubImporter;
 pub use kfx::KfxImporter;
 pub use mobi::MobiImporter;
-#[cfg(feature = "pdf")]
-pub use pdf::{PdfDoc, PdfOutlineItem, PdfPage, probe_pdf};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

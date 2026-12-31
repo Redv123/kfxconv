@@ -21,8 +21,6 @@ pub use epub::{
     normalize_book_with,
 };
 pub use kfx::KfxExporter;
-#[cfg(feature = "pdf")]
-pub use kfx::{PdfKfxMeta, pdf_to_kfx};
 pub use markdown::{MarkdownConfig, MarkdownExporter};
 
 pub use epub::{nav, opf};

@@ -25,8 +25,6 @@ mod kfx_font_extraction;
 mod kfx_horizontal_text_styles;
 mod kfx_location_map;
 mod kfx_page_boxes;
-#[cfg(feature = "pdf")]
-mod kfx_pdf_pages;
 mod kfx_reading_positions;
 mod kfx_round_trip_fidelity;
 mod kfx_source_elements;

@@ -21,8 +21,7 @@ pub mod merge;
 pub(crate) mod metadata;
 pub(crate) mod navigation;
 pub mod package;
-pub mod pdf_container;
-pub mod pdf_pages;
+pub(crate) mod pdf_container;
 pub mod position;
 #[cfg(feature = "ja-segment")]
 pub mod resegment;

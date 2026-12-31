@@ -224,7 +224,7 @@ enum TocMode {
     /// Inlined in the `book_navigation` ($389) fragment (reflowable path).
     Inline,
     /// A separate `nav_container` ($391) entity of this resolved name (the
-    /// fixed-layout / PDOC path the device requires for manga/PDF).
+    /// fixed-layout path the device requires for manga).
     Referenced(String),
 }
 
@@ -279,8 +279,7 @@ fn nav_type_of<'a>(container: &'a IonValue, book: &'a BookData) -> Option<&'a st
 }
 
 /// Build one `nav_unit` — `nav_unit::{representation:{label},
-/// target_position:{id, offset:0}}` plus nested `entries` — matching kfxconv's
-/// `pdf_to_kfx` toc export exactly.
+/// target_position:{id, offset:0}}` plus nested `entries`.
 fn build_nav_unit(entry: &TocEntry) -> IonValue {
     let mut fields = vec![
         (

@@ -127,7 +127,7 @@ impl PeriodicalKind {
 #[derive(Debug, Clone, Default)]
 pub struct Metadata {
     pub title: String,
-    /// Primary credits in order: EPUB `<dc:creator>`, KFX `author`, EXTH 100, PDF `/Author`.
+    /// Primary credits in order: EPUB `<dc:creator>`, KFX `author`, EXTH 100.
     pub creators: Vec<Contributor>,
     pub language: String,
     pub identifier: String,
