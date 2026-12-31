@@ -31,7 +31,7 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let epub = |css: &str| {
-            let opf = r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>t</dc:title><dc:identifier id="i">x</dc:identifier><dc:language>ja</dc:language></metadata><manifest><item id="c" href="t/c.xhtml" media-type="application/xhtml+xml"/><item id="s" href="s/a.css" media-type="text/css"/><item id="b" href="s/b.css" media-type="text/css"/><item id="p" href="p.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>"#;
+            let opf = r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>t</dc:title><dc:identifier id="i">x</dc:identifier><dc:language>ja</dc:language><dc:creator id="a">N</dc:creator><meta refines="#a" property="file-as">N</meta></metadata><manifest><item id="c" href="t/c.xhtml" media-type="application/xhtml+xml"/><item id="s" href="s/a.css" media-type="text/css"/><item id="b" href="s/b.css" media-type="text/css"/><item id="p" href="p.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>"##;
             let chapter = r##"<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" type="text/css" href="../s/a.css"/></head>
 <body><h2 class="x">QQ</h2><h2>Shown</h2><p>text <a href="#v">in</a><br/><span id="v">end</span></p>
@@ -85,5 +85,16 @@ mod tests {
             "{:?}",
             clean(&showing)
         );
+
+        // An author sorted by the name itself is no loss on the way back.
+        let mut back = Cursor::new(Vec::new());
+        Book::from_bytes(&kfx, Format::Kfx)
+            .unwrap()
+            .export(Format::Epub, &mut back)
+            .unwrap();
+        let pair = &BookPair::open(back.into_inner(), &kfx).unwrap();
+        let report = metadata::validate(pair, Direction::KfxToEpub);
+        assert_eq!(report.kfx_author_pronunciations, ["N"]);
+        assert!(report.is_clean(), "{:?}", report.diffs);
     }
 }

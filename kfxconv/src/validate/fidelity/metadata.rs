@@ -225,7 +225,13 @@ pub fn validate(pair: &BookPair, dir: super::Direction) -> Report {
         // declared keys (flag only against the output side); both
         // non-empty = positional list compare.
         let flag = if epub.author_file_as.is_empty() {
+            // The fallback set may also be what the KFX declares.
+            let joined = ws_normalized(&kfx.authors.join(" & "));
             !dir.epub_is_source()
+                && kfx
+                    .author_pronunciations
+                    .iter()
+                    .any(|s| ws_normalized(s) != joined)
         } else if kfx.author_pronunciations.is_empty() {
             dir.epub_is_source()
         } else {
