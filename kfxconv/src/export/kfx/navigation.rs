@@ -1,6 +1,7 @@
 //! book_navigation: TOC, landmarks, headings and page lists, and the landmarks the IR resolves.
 
 use super::*;
+use crate::kfx_metrics::{CJK_POSITIONS_PER_PAGE, POSITIONS_PER_PAGE};
 
 /// Build the book navigation fragment, taking fid:off positions from
 /// ctx.position_map. Order matches reference KFX: headings, toc, landmarks.
@@ -527,24 +528,12 @@ fn build_page_list_entries(
         .collect()
 }
 
-/// Positions per virtual page in a Latin-script book, the cadence Kindle
-/// Previewer gives one with no page-list of its own (upstream boko measured it
-/// against Previewer output on English books).
-pub(super) const KFX_POSITIONS_PER_PAGE: i64 = 1850;
-
-/// Positions per virtual page in a CJK book. A position is one character, and
-/// a CJK character carries several Latin ones' worth of text: Japanese store
-/// books carrying their print edition's page-list average ~450 positions a
-/// page (394–498 across four light novels). An estimate, not yet checked
-/// against Kindle Previewer.
-pub(super) const KFX_CJK_POSITIONS_PER_PAGE: i64 = 450;
-
 /// The virtual page size for a book in `language`.
 pub(super) fn positions_per_page(language: &str) -> i64 {
     if crate::formats::kfx::metadata::classify_cjk_language(language).is_some() {
-        KFX_CJK_POSITIONS_PER_PAGE
+        CJK_POSITIONS_PER_PAGE
     } else {
-        KFX_POSITIONS_PER_PAGE
+        POSITIONS_PER_PAGE
     }
 }
 

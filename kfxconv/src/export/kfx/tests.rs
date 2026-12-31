@@ -1,4 +1,5 @@
 use super::*;
+use crate::kfx_metrics::{CJK_POSITIONS_PER_PAGE, POSITIONS_PER_PAGE};
 
 fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookData {
     kfx_from_epub(identifiers, "", "<p>Text.</p>")
@@ -295,7 +296,7 @@ fn approximate_pages_fall_every_1850_positions_along_the_pid_axis() {
             eids: vec![(20, 1), (21, 2000)],
         },
     ];
-    let entries = build_approximate_page_list_entries(&secs, KFX_POSITIONS_PER_PAGE);
+    let entries = build_approximate_page_list_entries(&secs, POSITIONS_PER_PAGE);
     let pages: Vec<(String, i64, i64)> = entries
         .iter()
         .map(|e| {
@@ -339,15 +340,15 @@ fn image_only_reflowable_books_omit_approximate_page_list() {
             eids: vec![(20, 1), (21, 1)],
         },
     ];
-    assert!(build_approximate_page_list_entries(&secs, KFX_POSITIONS_PER_PAGE).is_empty());
+    assert!(build_approximate_page_list_entries(&secs, POSITIONS_PER_PAGE).is_empty());
 }
 
 #[test]
 fn cjk_books_take_smaller_virtual_pages() {
-    assert_eq!(positions_per_page("ja"), KFX_CJK_POSITIONS_PER_PAGE);
-    assert_eq!(positions_per_page("zh-TW"), KFX_CJK_POSITIONS_PER_PAGE);
-    assert_eq!(positions_per_page("en"), KFX_POSITIONS_PER_PAGE);
-    assert_eq!(positions_per_page(""), KFX_POSITIONS_PER_PAGE);
+    assert_eq!(positions_per_page("ja"), CJK_POSITIONS_PER_PAGE);
+    assert_eq!(positions_per_page("zh-TW"), CJK_POSITIONS_PER_PAGE);
+    assert_eq!(positions_per_page("en"), POSITIONS_PER_PAGE);
+    assert_eq!(positions_per_page(""), POSITIONS_PER_PAGE);
 }
 
 #[test]

@@ -6,7 +6,11 @@ use super::*;
 /// storyline element carries a style reference.
 pub(super) fn build_style_fragments(ctx: &mut ExportContext) -> Vec<KfxFragment> {
     // The body's line height becomes 1lh, the reader's own spacing.
-    let floor = if ctx.survey.html_source { 0.6 } else { 0.0 };
+    let floor = if ctx.survey.html_source {
+        crate::kfx_metrics::MIN_LINE_LH
+    } else {
+        0.0
+    };
     ctx.style_registry
         .normalize_line_heights_to_lh(ctx.survey.body_line_height_lh, floor);
 
@@ -560,9 +564,7 @@ pub(super) fn build_document_data_fragment(ctx: &ExportContext) -> KfxFragment {
             IonValue::Struct(vec![
                 (
                     KfxSymbol::Value as u64,
-                    IonValue::Decimal(
-                        crate::formats::kfx::style_schema::DOCUMENT_LINE_HEIGHT_EM.to_string(),
-                    ),
+                    IonValue::Decimal(crate::kfx_metrics::LH_EM.to_string()),
                 ),
                 (
                     KfxSymbol::Unit as u64,

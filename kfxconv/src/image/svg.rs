@@ -157,11 +157,6 @@ pub(crate) fn looks_like_svg(data: &[u8]) -> bool {
     memchr::memmem::find(head, b"<svg").is_some()
 }
 
-/// The box Kindle Previewer fills with an SVG picture whose size is a percentage:
-/// its 512px page less the 8px margins of an unstyled HTML body.
-#[cfg(feature = "svg")]
-const PERCENT_BASE: f32 = 496.0;
-
 /// The size in px an SVG picture takes where nothing else sizes it, as Kindle
 /// Previewer reads it: the size the root states, or that of its `viewBox` where
 /// either side is missing.
@@ -193,7 +188,7 @@ pub(crate) fn natural_size(data: &[u8]) -> Option<(u32, u32)> {
     let (w, h) = match (root.attribute("width"), root.attribute("height"), view_box) {
         (Some(width), Some(_), Some((w, h))) if width.trim_end().ends_with('%') => {
             let share: f32 = width.trim().trim_end_matches('%').parse().ok()?;
-            let width = PERCENT_BASE * share / 100.0;
+            let width = crate::kfx_metrics::SVG_PERCENT_PX * share / 100.0;
             (width, width * h / w)
         }
         (Some(_), Some(_), _) | (_, _, None) => stated,

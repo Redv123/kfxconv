@@ -13,6 +13,7 @@ pub(crate) mod html;
 pub(crate) mod image;
 pub mod import;
 pub mod io;
+pub(crate) mod kfx_metrics;
 pub(crate) mod math;
 pub mod model;
 pub mod style;

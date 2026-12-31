@@ -2,15 +2,13 @@
 //! list element, with an item stating a marker only where it departs from its
 //! list's, and the list's start padding as each item's `list_indent`.
 
-use super::collapse::{InlineBox, font_size_abs_em, inline_length_root_em};
+use super::collapse::{InlineBox, font_size_abs_em};
 use super::*;
 use crate::formats::kfx::style_export::KfxProperty;
 use crate::formats::kfx::style_schema::{KfxValue, list_marker_symbol};
 use crate::formats::kfx::tokens::ListFormat;
+use crate::kfx_metrics::{LIST_INDENT_PER_PADDING, PAGE_PERCENT_EM, inline_length_root_em};
 use crate::style::{ListStylePosition, ListStyleType, WritingMode};
-
-/// How much of a list's start padding Previewer turns into `list_indent`.
-const INDENT_PER_PADDING: f32 = 0.8;
 
 fn is_list(role: Role) -> bool {
     matches!(role, Role::OrderedList | Role::UnorderedList)
@@ -58,12 +56,12 @@ pub(super) fn list_format(chapter: &Chapter, id: NodeId, wm: WritingMode) -> Opt
     let (ordered, list) = list?;
     let own = marker(style, ordered);
     let indent = match (wm, list.padding_left) {
-        (WritingMode::HorizontalTb, Length::Percent(p)) => p * 0.32,
+        (WritingMode::HorizontalTb, Length::Percent(p)) => p * PAGE_PERCENT_EM,
         (WritingMode::HorizontalTb, padding) => {
             inline_length_root_em(padding, font_size_abs_em(list)).unwrap_or(0.0)
         }
         _ => 0.0,
-    } * INDENT_PER_PADDING;
+    } * LIST_INDENT_PER_PADDING;
     Some(ListFormat {
         marker: (own != marker(list, ordered)).then_some(own),
         position: (style.list_style_position != list.list_style_position).then(|| position(style)),

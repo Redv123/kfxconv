@@ -11,7 +11,8 @@
 use super::export::is_inline_like_role;
 use super::*;
 use crate::formats::kfx::collapse::{InlineBox, css_collapsible_blank, font_size_abs_em};
-use crate::formats::kfx::style_schema::{KFX_PT_PER_CSS_PX, KfxValue};
+use crate::formats::kfx::style_schema::KfxValue;
+use crate::kfx_metrics::{PAGE_EM, PT_PER_CSS_PX, PT_PER_EM};
 use crate::style::{Display, Float, WritingMode};
 
 /// How an image exports: the properties its size takes, and those it drops
@@ -92,8 +93,8 @@ fn page_px(len: Length, pt_px: f64) -> Option<f64> {
 /// A block image in horizontal text: a width in percent of the
 /// `available_px` its container leaves of the page.
 fn block_width(style: &ComputedStyle, w: f64, h: f64, available_px: f64) -> ImageSize {
-    // KFX counts 1px as 0.45pt, and Previewer reads an authored point so.
-    let px = |len| page_px(len, 1.0 / KFX_PT_PER_CSS_PX);
+    // Previewer reads an authored point as KFX counts one.
+    let px = |len| page_px(len, 1.0 / PT_PER_CSS_PX);
     let mut drop = Vec::new();
     let width_px = match (style.width, style.height) {
         // A percentage stays as authored, the height beside it dropped.
@@ -208,14 +209,13 @@ fn cell_size(style: &ComputedStyle, vertical: bool) -> ImageSize {
 /// distort the picture.
 fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool, page_em: f64) -> ImageSize {
     /// The widest an image in a line goes: a screen is no wider in a vertical book.
-    const MAX_EM: f64 = 32.0;
+    const MAX_EM: f64 = PAGE_EM as f64;
     let own = font_size_abs_em(style) as f64;
     let ems = |len: Length| match len {
         Length::Em(v) => Some(v as f64),
         Length::Rem(v) => Some(v as f64 / own),
-        // An authored px is 0.45pt, and 12pt an em.
-        Length::Px(v) => Some(v as f64 * KFX_PT_PER_CSS_PX / 12.0 / own),
-        Length::Pt(v) => Some(v as f64 / 12.0 / own),
+        Length::Px(v) => Some(v as f64 * PT_PER_CSS_PX / PT_PER_EM / own),
+        Length::Pt(v) => Some(v as f64 / PT_PER_EM / own),
         Length::Percent(p) if !vertical => Some(p as f64 / 100.0 * page_em / own),
         Length::Auto | Length::Percent(_) | Length::Viewport(..) => None,
     };

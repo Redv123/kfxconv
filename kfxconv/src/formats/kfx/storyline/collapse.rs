@@ -19,11 +19,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX;
+use crate::kfx_metrics::{inline_length_root_em, page_line_em, px_root_em};
 use crate::model::{Chapter, NodeId, Role};
 use crate::style::{
-    BorderStyle, BoxSizing, BreakValue, ComputedStyle, Display, Float, Length, ViewportUnit,
-    WritingMode,
+    BorderStyle, BoxSizing, BreakValue, ComputedStyle, Display, Float, Length, WritingMode,
 };
 
 /// Margin override for one node along its block-progression axis, in absolute
@@ -84,13 +83,6 @@ fn spacer_line_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
     px_root_em((px + 1e-3).floor())
 }
 
-/// CSS px in root-em, as Kindle Previewer counts them: 0.45pt each, 12pt to
-/// the em. CSS has 16px to the em, so an em that Previewer resolves to px
-/// first, as it does a spacer's, comes to 0.6 of one it keeps in em.
-fn px_root_em(px: f32) -> f32 {
-    px * KFX_PT_PER_CSS_PX as f32 / 12.0
-}
-
 /// Whether `s` is only whitespace CSS collapses away: an ideographic space
 /// or a no-break space renders, so a paragraph of them has a line.
 pub(super) fn css_collapsible_blank(s: &str) -> bool {
@@ -149,32 +141,6 @@ pub fn compute_margin_collapse(
     c.map
 }
 
-/// A side margin or padding in root-em, as Kindle Previewer counts it toward
-/// a percentage of the page: px as [`px_root_em`], 12pt to the em; `None` for a
-/// percentage or `auto`. A share of the screen is estimated, for a page 32em
-/// wide and a third higher.
-pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
-    match len {
-        Length::Em(x) => Some(x * abs_font),
-        Length::Rem(x) => Some(x),
-        Length::Pt(x) => Some(x / 12.0),
-        Length::Px(x) => Some(px_root_em(x)),
-        Length::Viewport(x, ViewportUnit::Vw | ViewportUnit::Vmin) => Some(x * 0.32),
-        Length::Viewport(x, ViewportUnit::Vh | ViewportUnit::Vmax) => Some(x * 0.32 * 4.0 / 3.0),
-        Length::Auto | Length::Percent(_) => None,
-    }
-}
-
-/// The length in root-em that Kindle Previewer's percentages of the page are
-/// of, on both axes: 32em in a horizontal book, 40em in a vertical one. The
-/// book decides, not the text: a horizontal page of a vertical book counts 40em.
-pub(crate) fn page_line_em(doc_wm: WritingMode) -> f32 {
-    match doc_wm {
-        WritingMode::HorizontalTb => 32.0,
-        WritingMode::VerticalRl | WritingMode::VerticalLr => 40.0,
-    }
-}
-
 /// A block-axis margin or padding in root-em, in a book written along
 /// `doc_wm`; `None` for `auto`.
 fn block_length_root_em(len: Length, abs_font: f32, doc_wm: WritingMode) -> Option<f32> {
@@ -209,12 +175,6 @@ pub(crate) fn font_size_abs_em(style: &ComputedStyle) -> f32 {
         _ => 1.0,
     }
 }
-
-/// CSS `line-height: normal` in em, as browsers lay it.
-pub(crate) const NORMAL_LINE_EM: f32 = 1.2;
-
-/// `line-height: normal` in em in a Japanese book, as Kindle Previewer lays it.
-pub(crate) const JAPANESE_NORMAL_LINE_EM: f32 = 1.75;
 
 /// Whether `style` has a line height other than `normal`.
 fn states_line_height(style: &ComputedStyle) -> bool {
@@ -1002,6 +962,7 @@ mod tests {
     use crate::formats::kfx::storyline::build_storyline_ion;
     use crate::formats::kfx::style_schema::KfxValue;
     use crate::formats::kfx::symbols::KfxSymbol;
+    use crate::kfx_metrics::NORMAL_LINE_EM;
     use crate::model::Node;
 
     fn add_para(chapter: &mut Chapter, parent: NodeId, style: ComputedStyle, text: &str) -> NodeId {

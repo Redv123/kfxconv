@@ -98,7 +98,7 @@ const MINIMUM_LINE_HEIGHT: f64 = 1.0;
 /// `line-height: 1lh` becomes `normal`; any other multiple becomes the
 /// unitless number, and every other property takes the multiple in `em`.
 fn resolve_line_height_units(decl: &mut CssDecl) {
-    let scale = crate::formats::kfx::style_schema::DOCUMENT_LINE_HEIGHT_EM as f64;
+    let scale = crate::kfx_metrics::LH_EM;
     for (name, value) in decl.items.iter_mut() {
         let Some(multiple) = value.strip_suffix("lh").and_then(|n| n.parse::<f64>().ok()) else {
             continue;
@@ -450,11 +450,11 @@ fn format_length_struct(fields: &[(u64, IonValue)], symbols: &SymbolTable) -> Op
         }
     }
     match (value, unit) {
-        // pt divides by KFX_PT_PER_CSS_PX into px.
+        // pt divides by PT_PER_CSS_PX into px.
         (Some(v), Some("pt")) => Some(match v.parse::<f64>() {
             Ok(pt) => format!(
                 "{}px",
-                ((pt / crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX) * 1e5).round() / 1e5
+                ((pt / crate::kfx_metrics::PT_PER_CSS_PX) * 1e5).round() / 1e5
             ),
             Err(_) => format!("{}pt", v),
         }),

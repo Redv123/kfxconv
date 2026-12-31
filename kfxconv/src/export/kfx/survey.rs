@@ -1,7 +1,7 @@
 //! Whole-book surveys ahead of the build: link targets, writing mode, body font and dominant font size.
 
 use super::*;
-use crate::formats::kfx::collapse::{JAPANESE_NORMAL_LINE_EM, NORMAL_LINE_EM};
+use crate::kfx_metrics::{JAPANESE_NORMAL_LINE_EM, NORMAL_LINE_EM};
 
 // Pass 1: Survey Functions (NO ION GENERATION)
 

@@ -14,9 +14,10 @@
 
 use std::borrow::Cow;
 
-use super::collapse::{font_size_abs_em, inline_length_root_em};
+use super::collapse::font_size_abs_em;
 use super::export::{is_inline_like_role, needs_container_wrapper};
 use crate::formats::kfx::context::ExportContext;
+use crate::kfx_metrics::inline_length_root_em;
 use crate::model::{Chapter, Node, NodeId, Role};
 use crate::style::{Color, ComputedStyle, Length, WritingMode};
 

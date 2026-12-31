@@ -11,6 +11,7 @@ use super::collapse::MarginAdjust;
 use super::context::ExportContext;
 use super::style_schema::{KfxValue, ValueTransform, pack_argb};
 use super::symbols::KfxSymbol;
+use crate::kfx_metrics::{LH_EM, PT_PER_EM};
 use crate::style::{Color, Direction, Length, Shadow, StyleId, ToCss};
 
 /// The `font_family` value naming no typeface of its own; any other value pins one.
@@ -201,7 +202,7 @@ impl ExportContext {
 
     /// The length in root-em a percentage of the page is of in this document.
     pub(crate) fn page_em(&self) -> f32 {
-        crate::formats::kfx::collapse::page_line_em(self.ir_document_writing_mode())
+        crate::kfx_metrics::page_line_em(self.ir_document_writing_mode())
     }
 
     /// Whether the document writing mode is `vertical-rl` or `vertical-lr`.
@@ -932,7 +933,7 @@ fn strip_for_role(
 /// in `lh` of 1.2em, to the precision KFX states it in.
 pub(crate) fn line_height_lh(style: &crate::style::ComputedStyle, normal_em: f32) -> f64 {
     let own = crate::formats::kfx::collapse::own_line_height_em(style, normal_em);
-    (own as f64 / 1.2 * 1e5).round() / 1e5
+    (own as f64 / LH_EM * 1e5).round() / 1e5
 }
 
 /// Write a stated `line_height` as Kindle Previewer does: in `lh`, where 1lh
@@ -992,7 +993,7 @@ fn block_axis_box_to_lh(
         let em = match unit {
             KfxSymbol::Em => value,
             KfxSymbol::Rem => value / abs,
-            KfxSymbol::Pt => value / 12.0 / abs,
+            KfxSymbol::Pt => value / PT_PER_EM / abs,
             KfxSymbol::Px => value / 16.0 / abs,
             KfxSymbol::Percent => value / 100.0 * page_em as f64 / abs,
             _ => continue,
@@ -1038,7 +1039,7 @@ fn inline_axis_box_to_percent(
     let root_em = |value: f64, unit: KfxSymbol, percent_of_container: bool| match unit {
         KfxSymbol::Em => Some(value * abs),
         KfxSymbol::Rem => Some(value),
-        KfxSymbol::Pt => Some(value / 12.0),
+        KfxSymbol::Pt => Some(value / PT_PER_EM),
         KfxSymbol::Px => Some(value / 16.0),
         KfxSymbol::Percent if percent_of_container => Some(value / 100.0 * page_em * width),
         _ => None,

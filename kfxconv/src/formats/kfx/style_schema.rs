@@ -5,14 +5,12 @@ use std::collections::BTreeMap;
 
 use crate::formats::kfx::ion::IonValue;
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::kfx_metrics::{LH_EM, PT_PER_CSS_PX};
 use crate::style::{self as ir_style, ToCss};
 
 /// Default base font size in pixels, converting CSS `em`, `rem` and `%` to
 /// absolute values.
 pub const DEFAULT_BASE_FONT_SIZE: f64 = ir_style::ROOT_FONT_SIZE_PX as f64;
-
-/// KFX points per CSS pixel: `72 / 160`, both directions.
-pub const KFX_PT_PER_CSS_PX: f64 = 72.0 / 160.0;
 
 /// Defines how a raw value from IR is converted into a KFX-native Ion Value.
 #[derive(Debug, Clone)]
@@ -1277,10 +1275,10 @@ impl ValueTransform {
                     "lh" => (num, KfxSymbol::Lh),
                     // Points stay as authored, as Kindle Previewer keeps them.
                     "pt" => (num, KfxSymbol::Pt),
-                    // px, in, cm and mm convert through KFX_PT_PER_CSS_PX.
+                    // px, in, cm and mm convert through PT_PER_CSS_PX.
                     "px" | "in" | "cm" | "mm" => {
                         let pixels = convert_to_pixels(num, &css_unit, DEFAULT_BASE_FONT_SIZE);
-                        let pt = pixels * KFX_PT_PER_CSS_PX;
+                        let pt = pixels * PT_PER_CSS_PX;
                         ((pt * 1e5).round() / 1e5, KfxSymbol::Pt)
                     }
                     other => (num, VIEWPORT_UNITS.iter().find(|(_, css)| *css == other)?.0),
@@ -1481,10 +1479,6 @@ fn parse_color_component(s: &str) -> Option<u8> {
         s.parse().ok()
     }
 }
-
-/// The em-multiple `document_data` states as its `line_height`, and the
-/// baseline a per-paragraph `lh` value multiplies.
-pub const DOCUMENT_LINE_HEIGHT_EM: f32 = 1.2;
 
 /// True for a box-model length equal to `default` or `Px(0.0)`.
 fn is_default_length(value: ir_style::Length, default: ir_style::Length) -> bool {
@@ -2227,18 +2221,18 @@ impl ValueTransform {
                 let unit_sym = get_field_by_symbol(fields, KfxSymbol::Unit)?.as_symbol()? as u32;
 
                 // Unit symbol back to a CSS unit; Pt divides by
-                // KFX_PT_PER_CSS_PX into px.
+                // PT_PER_CSS_PX into px.
                 let (num, unit_str) = match unit_sym {
                     id if id == KfxSymbol::Em as u32 => (num, "em"),
                     id if id == KfxSymbol::Rem as u32 => (num, "rem"),
                     id if id == KfxSymbol::Percent as u32 => (num, "%"),
                     id if id == KfxSymbol::Px as u32 => (num, "px"),
                     id if id == KfxSymbol::Pt as u32 => {
-                        (((num / KFX_PT_PER_CSS_PX) * 1e5).round() / 1e5, "px")
+                        (((num / PT_PER_CSS_PX) * 1e5).round() / 1e5, "px")
                     }
-                    // `lh` counts line heights of `DOCUMENT_LINE_HEIGHT_EM` em each.
+                    // `lh` counts line heights of `LH_EM` em each.
                     id if id == KfxSymbol::Lh as u32 => {
-                        let em = num * DOCUMENT_LINE_HEIGHT_EM as f64;
+                        let em = num * LH_EM;
                         ((em * 1e5).round() / 1e5, "em")
                     }
                     id => match VIEWPORT_UNITS.iter().find(|(sym, _)| *sym as u32 == id) {

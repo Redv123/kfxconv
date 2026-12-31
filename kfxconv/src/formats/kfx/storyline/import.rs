@@ -1700,8 +1700,9 @@ fn kfx_style_to_ir(
     symbols: &SymbolTable,
     parent: &ComputedStyle,
 ) -> ComputedStyle {
-    use super::collapse::{NORMAL_LINE_EM, font_size_abs_em, own_line_height_em};
+    use super::collapse::{font_size_abs_em, own_line_height_em};
     use crate::formats::kfx::style_schema::{StyleSchema, import_kfx_style};
+    use crate::kfx_metrics::NORMAL_LINE_EM;
     use crate::style::Length;
 
     let schema = StyleSchema::standard();

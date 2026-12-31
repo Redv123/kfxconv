@@ -3,11 +3,7 @@
 
 use cssparser::{CowRcStr, ParseError, Parser, Token};
 
-/// The page a query measures, in CSS pixels. Previewer applies
-/// `(min-width:100px)` and `(max-width:600px)` but not `(min-width:480px)`,
-/// and `(min-height:480px)` but not `(max-height:600px)`.
-const PAGE_WIDTH: f32 = 479.0;
-const PAGE_HEIGHT: f32 = 638.0;
+use crate::kfx_metrics::{MEDIA_HEIGHT_PX, MEDIA_WIDTH_PX};
 
 /// Whether the media query list `text` applies; an empty one does.
 pub(crate) fn media_applies(text: &str) -> bool {
@@ -96,9 +92,9 @@ fn feature_value_applies(name: &CowRcStr<'_>, value: &mut Parser<'_>) -> bool {
         _ => (None, name.as_str()),
     };
     let (page, wanted) = match feature.strip_prefix("device-").unwrap_or(feature) {
-        "width" => (PAGE_WIDTH, length_px(value)),
-        "height" => (PAGE_HEIGHT, length_px(value)),
-        "aspect-ratio" => (PAGE_WIDTH / PAGE_HEIGHT, ratio(value)),
+        "width" => (MEDIA_WIDTH_PX, length_px(value)),
+        "height" => (MEDIA_HEIGHT_PX, length_px(value)),
+        "aspect-ratio" => (MEDIA_WIDTH_PX / MEDIA_HEIGHT_PX, ratio(value)),
         _ => return false,
     };
     wanted.is_some_and(|wanted| match bound {

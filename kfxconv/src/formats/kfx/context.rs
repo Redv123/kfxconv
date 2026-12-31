@@ -600,7 +600,7 @@ impl Default for BookSurvey {
             has_vertical_styles: false,
             font_scale: 1.0,
             body_line_height_lh: 1.0,
-            normal_line_em: crate::formats::kfx::collapse::NORMAL_LINE_EM,
+            normal_line_em: crate::kfx_metrics::NORMAL_LINE_EM,
             reader_font_family: None,
             publisher_default_font: None,
             content_language: String::new(),

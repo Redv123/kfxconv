@@ -864,7 +864,8 @@ fn table_rows(chapter: &Chapter, table_id: NodeId) -> Vec<NodeId> {
 /// table those lengths make, spacing, padding and borders included (100px
 /// beside 5em is 52.632% and 42.105%), as Kindle Previewer writes them.
 fn cell_column_widths(chapter: &Chapter, table_id: NodeId) -> Option<Vec<Option<f64>>> {
-    use crate::formats::kfx::collapse::{font_size_abs_em, inline_length_root_em};
+    use crate::formats::kfx::collapse::font_size_abs_em;
+    use crate::kfx_metrics::{PAGE_PX, inline_length_root_em};
     // CSS px, for a length that states its own size.
     let px = |len: Length, style: &ComputedStyle| match len {
         Length::Px(v) => Some(v),
@@ -957,8 +958,8 @@ fn cell_column_widths(chapter: &Chapter, table_id: NodeId) -> Option<Vec<Option<
                 let style = c?;
                 match style.width {
                     Length::Percent(p) => Some(p as f64),
-                    // Beside a percentage or an open column: of a 512px page.
-                    len => px(len, style).map(|v| (v as f64 / 5.12).min(100.0)),
+                    // Beside a percentage or an open column: of the page.
+                    len => px(len, style).map(|v| (v as f64 / (PAGE_PX as f64 / 100.0)).min(100.0)),
                 }
             })
             .collect(),
@@ -1199,9 +1200,6 @@ fn drop_cap_span_metrics(chapter: &Chapter, node_id: NodeId) -> Option<(i64, f32
 }
 
 /// `(dropcap_chars, dropcap_lines)` for a block opening with a drop-cap span.
-/// The lines follow Kindle Previewer's choices for a letter `ratio` times the
-/// body size, whatever its line height: `ceil(ratio × 13/24) + 1`, so 2em to
-/// 3.6em take 3 lines, 4em and 5em 4, 6em 5.
 pub(super) fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i64)> {
     let first = chapter.children(block_id).find(|c| {
         chapter
@@ -1209,8 +1207,7 @@ pub(super) fn drop_cap_of(chapter: &Chapter, block_id: NodeId) -> Option<(i64, i
             .is_some_and(|n| n.role != Role::Text || !chapter.text(n.text).trim().is_empty())
     })?;
     let (chars, ratio) = drop_cap_span_metrics(chapter, first)?;
-    let lines = (ratio * 13.0 / 24.0 - 1e-4).ceil() as i64 + 1;
-    Some((chars, lines.max(2)))
+    Some((chars, crate::kfx_metrics::drop_cap_lines(ratio)))
 }
 
 /// The text a `Text` node exports: a stylesheet's own stands between two
