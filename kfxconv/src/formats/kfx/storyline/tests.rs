@@ -1991,7 +1991,7 @@ fn an_id_on_a_tate_chu_yoko_run_anchors_where_the_run_starts() {
 /// The CSS an element's own fields come to. A `render: inline` container is a
 /// box in the line, where a tate-chu-yoko run stays part of it. `fit_width`
 /// holds a picture to the page in its own shape: of the two sides KFX states,
-/// the one along the line stays.
+/// the one along the line stays. A picture without a size is held to it too.
 #[test]
 fn an_element_states_css_of_its_own() {
     use crate::style::WritingMode::{HorizontalTb, VerticalRl};
@@ -2028,6 +2028,12 @@ fn an_element_states_css_of_its_own() {
             HorizontalTb,
             Some("width: 80em; max-width: 100%; max-height: 95vh; object-fit: contain"),
         ),
+        (
+            KfxSymbol::Image,
+            &vec![],
+            HorizontalTb,
+            Some("max-width: 100%; max-height: 95vh"),
+        ),
     ] {
         let mut element = vec![(sym!(Type), IonValue::Symbol(kind as u64))];
         element.extend(fields.iter().cloned());
@@ -2039,6 +2045,7 @@ fn an_element_states_css_of_its_own() {
         let styles = Styles {
             by_name: None,
             writing_mode,
+            ..Default::default()
         };
         let chapter = build_ir_from_tokens(&stream, &symbols, styles, |_, _| None);
         let stated = chapter
@@ -2046,11 +2053,28 @@ fn an_element_states_css_of_its_own() {
             .find_map(|id| chapter.semantics.style(id));
         assert_eq!(stated, css, "{kind:?} {writing_mode:?}");
 
-        // A picture held to its page is written back as one.
+        // `fit_width` is written back where it was stated.
         let mut ctx = ExportContext::new();
         let written = format!("{:?}", build_storyline_ion(&chapter, &mut ctx));
         let field = format!("({}, Bool(true))", sym!(FitWidth));
-        assert_eq!(written.contains(&field), kind == KfxSymbol::Image);
+        assert_eq!(
+            written.contains(&field),
+            fields.iter().any(|(name, _)| *name == sym!(FitWidth))
+        );
+
+        // A fixed page sizes a picture without `fit_width` itself.
+        let fixed = Styles {
+            fixed_layout: true,
+            ..styles
+        };
+        let chapter = build_ir_from_tokens(&stream, &symbols, fixed, |_, _| None);
+        let image = chapter
+            .iter_dfs()
+            .find(|id| chapter.node(*id).unwrap().role == Role::Image);
+        if let Some(image) = image {
+            let stated = chapter.semantics.style(image);
+            assert_eq!(stated.is_some(), !fields.is_empty());
+        }
     }
 }
 
@@ -3076,6 +3100,7 @@ fn an_element_takes_what_its_style_leaves_out_from_its_container() {
     let styles = Styles {
         by_name: Some(&by_name),
         writing_mode: WritingMode::VerticalRl,
+        ..Default::default()
     };
     let chapter = build_ir_from_tokens(&stream, &shared_symbols(), styles, |_, _| None);
 

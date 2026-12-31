@@ -1483,6 +1483,7 @@ impl KfxImporter {
             Styles {
                 by_name: Some(styles.as_ref()),
                 writing_mode,
+                fixed_layout: self.metadata.fixed_layout,
             },
             Some(ruby_index.as_ref()),
             Some(anchor_table.as_ref()),
@@ -1507,6 +1508,7 @@ impl KfxImporter {
             Styles {
                 by_name: Some(styles.as_ref()),
                 writing_mode,
+                fixed_layout: self.metadata.fixed_layout,
             },
             Some(anchor_table.as_ref()),
         );
@@ -1621,6 +1623,7 @@ impl KfxImporter {
             Styles {
                 by_name: Some(styles.as_ref()),
                 writing_mode,
+                fixed_layout: self.metadata.fixed_layout,
             },
             Some(ruby_index.as_ref()),
             Some(anchor_table.as_ref()),
@@ -1638,6 +1641,7 @@ impl KfxImporter {
             Styles {
                 by_name: Some(styles.as_ref()),
                 writing_mode,
+                fixed_layout: self.metadata.fixed_layout,
             },
             Some(anchor_table.as_ref()),
         );

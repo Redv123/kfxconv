@@ -14,11 +14,13 @@ struct TokenizeContext<'a> {
 }
 
 /// The styles a storyline names, and the axis `document_data` states — which
-/// a style that declares no `writing_mode` of its own inherits.
+/// a style that declares no `writing_mode` of its own inherits. The pages of a
+/// `fixed_layout` book size their own pictures.
 #[derive(Clone, Copy, Default)]
 pub struct Styles<'a> {
     pub by_name: Option<&'a HashMap<String, Vec<(u64, IonValue)>>>,
     pub writing_mode: crate::style::WritingMode,
+    pub fixed_layout: bool,
 }
 
 impl Styles<'_> {
@@ -785,6 +787,7 @@ where
                 // `elem.inline_style`, split by `partition_image_style` into a
                 // wrapper `<div>`'s half and the image's.
                 let mut wrap: Option<(CssDecl, CssDecl)> = None;
+                let mut fits_page = false;
                 if elem.is_image && !elem.render_inline {
                     let mut merged = CssDecl::new();
                     if let Some(style_name) = &elem.style_name
@@ -797,9 +800,17 @@ where
                     for (k, v) in &elem.inline_style {
                         merged.set(k.clone(), v.clone());
                     }
+                    // A Kindle holds a picture that states no size to the page too.
+                    fits_page = !styles.fixed_layout
+                        && !["width", "height", "max-width", "max-height"]
+                            .iter()
+                            .any(|side| merged.get(side).is_some());
+                    if fits_page || elem.fit_width {
+                        fit_to_page(&mut merged, styles.writing_mode);
+                    }
                     if elem.fit_width {
                         chapter.semantics.set_fit_width(node_id);
-                        fit_to_page(&mut merged, styles.writing_mode);
+                        merged.set("object-fit", "contain");
                         // Its class would state both sides again.
                         wrap = partition_image_style(merged.clone())
                             .or(Some((CssDecl::new(), merged)));
@@ -835,11 +846,14 @@ where
                     if let Some(style_name) = &elem.style_name {
                         chapter.semantics.set_class(node_id, style_name);
                     }
-                    if !elem.inline_style.is_empty() {
-                        let mut decl = CssDecl::new();
-                        for (k, v) in &elem.inline_style {
-                            decl.set(k.clone(), v.clone());
-                        }
+                    let mut decl = CssDecl::new();
+                    for (k, v) in &elem.inline_style {
+                        decl.set(k.clone(), v.clone());
+                    }
+                    if fits_page {
+                        fit_to_page(&mut decl, styles.writing_mode);
+                    }
+                    if !decl.is_empty() {
                         chapter.semantics.set_style(node_id, &decl.to_inline());
                     }
                     anchor_node = node_id;

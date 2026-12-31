@@ -1607,7 +1607,6 @@ pub fn fit_to_page(decl: &mut CssDecl, writing_mode: crate::style::WritingMode) 
     }
     decl.set(format!("max-{along}"), "100%");
     decl.set(format!("max-{across}"), page);
-    decl.set("object-fit", "contain");
 }
 
 /// Partition a block-flow image's merged style into `(wrapper, img)` halves,
