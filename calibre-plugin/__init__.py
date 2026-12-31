@@ -3,6 +3,7 @@
 or a fixed-layout book's own file, to kfxconv."""
 
 import errno
+import html
 import os
 import platform
 import shutil
@@ -24,6 +25,82 @@ EPUB_OPTIONS = {
 # Inputs that state a fixed layout and that kfxconv reads itself.
 MOBI_FORMATS = ('azw3', 'azw', 'mobi', 'prc')
 DIRECT_FORMATS = MOBI_FORMATS + ('epub', 'kepub')
+
+
+# Calibre shows its messages as HTML.
+DOWNLOAD = (
+    '<li>Download <b>kfxconv-japanese-dictionary.zip</b> from '
+    '<a href="https://github.com/Redv123/kfxconv/releases">the download page</a> and unzip it.</li>')
+SET_UP_DICTIONARY = (
+    f'<p>To set it up:</p><ol>{DOWNLOAD}'
+    '<li>On the KFX output page, set <b>Japanese dictionaries folder</b> to the unzipped folder named '
+    '<b>dictionaries</b>. The dictionary is in the <b>japanese</b> folder inside it.</li></ol>'
+    '<p>If you have your own Kindle Japanese dictionary, put it in the <b>japanese</b> folder too.</p>')
+LEAVE_EMPTY = '<p>To convert without a dictionary, leave that setting empty.</p>'
+
+
+def japanese_dictionaries(folder):
+    """The folder of Japanese dictionaries `folder` is or holds, and the IPADIC in it or None.
+
+    `folder` may be the one of every language, with a `japanese` folder in it,
+    the Japanese one under any name, or IPADIC itself.
+    """
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if is_ipadic(folder):
+        return os.path.dirname(folder), folder
+    names = list_folder(folder)
+    for name in names:
+        if name.lower() == 'japanese' and os.path.isdir(os.path.join(folder, name)):
+            folder = os.path.join(folder, name)
+            names = list_folder(folder)
+            break
+    return folder, next((path for name in names if is_ipadic(path := os.path.join(folder, name))), None)
+
+
+def list_folder(folder):
+    try:
+        return sorted(os.listdir(folder))
+    except OSError:
+        return []
+
+
+def is_ipadic(folder):
+    return all(os.path.isfile(os.path.join(folder, name)) for name in ('dict.trie', 'matrix.mtx'))
+
+
+def is_kindle_dictionary(path):
+    """Whether `path` is a Kindle dictionary for looking up Japanese words, by the language in its header."""
+    if not path.lower().endswith(('.azw', '.azw3', '.mobi', '.prc')):
+        return False
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(82)
+            f.seek(int.from_bytes(head[78:82], 'big') + 96)
+            language = f.read(4)
+    except OSError:
+        return False
+    # A Windows language id, whose last byte is the language without its region; 0 in a book.
+    return head[60:68] == b'BOOKMOBI' and language[3:] == b'\x11'
+
+
+def dictionary_problem(folder):
+    """The title and text to show for a folder that Japanese text cannot be segmented with, or None."""
+    japanese, ipadic = japanese_dictionaries(folder)
+    if ipadic:
+        return None
+    if any(is_kindle_dictionary(os.path.join(japanese, name)) for name in list_folder(japanese)):
+        return 'One more dictionary needed', (
+            f'<p>Your Kindle dictionary was found in:<br><b>{html.escape(japanese)}</b></p>'
+            '<p>One more dictionary is needed, to tell where each Japanese word starts and ends:</p>'
+            f'<ol>{DOWNLOAD}<li>Open the unzipped folder <b>dictionaries</b>, then <b>japanese</b>, and copy the '
+            f'<b>ipadic</b> folder in it next to your Kindle dictionary.</li></ol>{LEAVE_EMPTY}')
+    return 'Japanese dictionary not found', (
+        f'<p>There is no Japanese dictionary in the folder you chose:<br><b>{html.escape(folder)}</b></p>'
+        f'{SET_UP_DICTIONARY}{LEAVE_EMPTY}')
+
+
+def is_japanese(languages):
+    return any(str(lang).lower().replace('_', '-').partition('-')[0] in ('ja', 'jpn') for lang in languages)
 
 
 def same_picture(a, b):
@@ -74,8 +151,7 @@ class KFXConvOutput(OutputFormatPlugin):
         OptionRecommendation(
             name='kfx_dictionaries', recommended_value=None,
             help='Folder of dictionaries for Japanese word segmentation: IPADIC in japanese/ipadic, '
-                 'and any Kindle dictionaries beside it. Only Japanese books use it. When empty, '
-                 'plugins/kfxconv/dictionaries in the calibre configuration folder is used, if there is one.'),
+                 'and any Kindle dictionaries in japanese. Only Japanese books use it.'),
     }
 
     def bundled_kfxconv(self):
@@ -159,6 +235,7 @@ class KFXConvOutput(OutputFormatPlugin):
     def convert(self, oeb_book, output, input_plugin, opts, log):
         from calibre.customize.ui import plugin_for_output_format
 
+        self.check_dictionaries(oeb_book, opts)
         kfxconv = self.bundled_kfxconv()
         if not opts.kfx_reflow_fixed_layout and self.convert_fixed_layout(kfxconv, oeb_book, output, opts, log):
             return
@@ -173,6 +250,16 @@ class KFXConvOutput(OutputFormatPlugin):
                 epub_output.convert(oeb_book, epub, input_plugin, opts, log)
             self.report_progress(0.5, 'Running kfxconv...')
             self.run_kfxconv(kfxconv, epub, os.path.abspath(output), opts, log)
+
+    def check_dictionaries(self, oeb_book, opts):
+        """Stop a Japanese book whose dictionaries folder lacks IPADIC, and tell the user how to set it up."""
+        if not opts.kfx_dictionaries or not is_japanese(oeb_book.metadata.language):
+            return
+        problem = dictionary_problem(opts.kfx_dictionaries)
+        if problem:
+            from calibre.ebooks.conversion import ConversionUserFeedBack
+
+            raise ConversionUserFeedBack(*problem, level='error')
 
     def convert_fixed_layout(self, kfxconv, oeb_book, output, opts, log):
         """Convert a fixed-layout book from its own file. False leaves the book to the EPUB route."""
@@ -279,13 +366,12 @@ class KFXConvOutput(OutputFormatPlugin):
             cmd += ['--image-size', opts.kfx_image_size, '--image-quality', str(int(opts.kfx_image_quality))]
         env = os.environ.copy()
         if opts.kfx_dictionaries:
-            folder = os.path.expanduser(opts.kfx_dictionaries)
-            if not os.path.isdir(folder):
-                raise ValueError(f'{self.name}: no dictionaries folder at {folder}')
-            env['KFXCONV_JA_LOOKUP_DICT'] = folder
-            ipadic = os.path.join(folder, 'japanese', 'ipadic')
-            if os.path.isdir(ipadic):
+            japanese, ipadic = japanese_dictionaries(opts.kfx_dictionaries)
+            if ipadic:
+                env['KFXCONV_JA_LOOKUP_DICT'] = japanese
                 env['KFXCONV_IPADIC'] = ipadic
+            else:
+                log.warning(f'No IPADIC in {japanese}')
         log.info('Running:', ' '.join(cmd))
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         try:

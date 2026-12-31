@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The KFX output page of Calibre's conversion dialog."""
 
-from calibre.gui2 import choose_dir
+from calibre.gui2 import choose_dir, error_dialog, gprefs
 from calibre.gui2.convert import Widget
+from calibre.gui2.dialogs.message_box import MessageBox
+from calibre_plugins.kfxconv_output import SET_UP_DICTIONARY, dictionary_problem, is_japanese
 from qt.core import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget
 
+# Calibre's list of questions not to ask again, which its preferences can clear, and the name of ours in it.
+SKIPPED_QUESTIONS = 'questions_to_auto_skip'
+CONVERT_WITHOUT_DICTIONARY = 'kfxconv_convert_without_japanese_dictionary'
 CUSTOM = 'custom'
 ORIGINAL = 'original'
 SIZES = (
@@ -121,5 +126,44 @@ class PluginWidget(Widget):
 
     def browse(self):
         folder = choose_dir(self, 'kfxconv kfx dictionaries', 'Choose the dictionaries folder')
-        if folder:
+        if folder and self.check_folder(folder):
             self.opt_kfx_dictionaries.setText(folder)
+
+    def check_folder(self, folder):
+        problem = dictionary_problem(folder)
+        if problem:
+            error_dialog(self, *problem, show=True)
+        return not problem
+
+    def pre_commit_check(self):
+        """Calibre asks this when OK is clicked; False keeps the dialog open."""
+        # None in the preferences and for several books at once: there is no one book to ask about.
+        japanese = None
+        if self.db is not None and self.book_id is not None:
+            japanese = is_japanese(self.db.new_api.field_for('languages', self.book_id) or ())
+        folder = self.opt_kfx_dictionaries.text().strip()
+        if folder:
+            return japanese is False or self.check_folder(folder)
+        return not japanese or self.convert_without_dictionary()
+
+    # The same check for Preferences > Plugins > Customize plugin.
+    validate = pre_commit_check
+
+    def convert_without_dictionary(self):
+        skipped = gprefs.get(SKIPPED_QUESTIONS) or ()
+        if CONVERT_WITHOUT_DICTIONARY in skipped:
+            return True
+        question = MessageBox(
+            MessageBox.QUESTION, 'Convert without a Japanese dictionary?',
+            '<p>This is a Japanese book, but no Japanese dictionary is set up. You can still convert it, but selecting '
+            'text on the Kindle will not pick out whole words to look up.</p>' + SET_UP_DICTIONARY,
+            parent=self, show_copy_button=False, default_yes=False, yes_text='Convert anyway', no_text='Go back')
+        question.toggle_checkbox.setText("Don't show this again")
+        question.toggle_checkbox.setChecked(False)
+        question.toggle_checkbox.setVisible(True)
+        question.resize_needed.emit()
+        if question.exec() != MessageBox.DialogCode.Accepted:
+            return False
+        if question.toggle_checkbox.isChecked():
+            gprefs[SKIPPED_QUESTIONS] = [*skipped, CONVERT_WITHOUT_DICTIONARY]
+        return True
