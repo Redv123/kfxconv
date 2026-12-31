@@ -3,7 +3,7 @@
 #   kfxconv-<version>-<platform>.zip   for linux-x64, linux-arm64, macos and
 #                                      windows: the command line program, which
 #                                      Calibre also loads as a plugin
-#   kfxconv-dictionaries.zip           IPADIC, for Japanese word segmentation
+#   kfxconv-japanese-dictionary.zip    IPADIC, for Japanese word segmentation
 #
 # release-check.sh parses the tag and prints the grammar on a tag it rejects.
 #
@@ -211,7 +211,7 @@ jobs:
 
             - name: Add the dictionary
               run: |
-                  git archive --format=zip -o dist/kfxconv-dictionaries.zip HEAD dictionaries
+                  git archive --format=zip -o dist/kfxconv-japanese-dictionary.zip HEAD dictionaries
                   ls -lh dist
 
             - name: Attach to the release
