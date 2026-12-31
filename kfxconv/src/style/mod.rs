@@ -22,15 +22,15 @@ pub trait ToCss {
     }
 }
 
-pub(crate) use cascade::{apply_inline_style, dimension_attr, inherit_from_parent};
+pub(crate) use cascade::{apply_inline_style, dimension_attr, font_size_attr, inherit_from_parent};
 pub(crate) use font_family::{compact_font_stack, preferred_font_face};
 
 // Re-export property types
 pub use properties::ROOT_FONT_SIZE_PX;
 pub use properties::{
     BackgroundRepeat, BackgroundSize, BorderCollapse, BorderStyle, BoxAlign, BoxSizing, BreakValue,
-    Clear, Color, DecorationStyle, Display, Float, FontStyle, FontVariant, FontWeight, Hyphens,
-    Length, LineBreak, ListStylePosition, ListStyleType, OverflowWrap, Shadow, TextAlign,
+    Clear, Color, DecorationStyle, Direction, Display, Float, FontStyle, FontVariant, FontWeight,
+    Hyphens, Length, LineBreak, ListStylePosition, ListStyleType, OverflowWrap, Shadow, TextAlign,
     TextAlignLast, TextCombineUpright, TextEmphasisOver, TextEmphasisPosition, TextEmphasisRight,
     TextEmphasisStyle, TextOrientation, TextTransform, VerticalAlign, ViewportUnit, Visibility,
     WhiteSpace, WordBreak, WritingMode,

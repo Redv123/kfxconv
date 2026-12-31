@@ -3,11 +3,11 @@
 use cssparser::Parser;
 
 use crate::style::properties::{
-    BorderCollapse, BorderStyle, BoxSizing, BreakValue, Clear, DecorationStyle, Display, Float,
-    FontStyle, FontVariant, Hyphens, LineBreak, ListStylePosition, ListStyleType, OverflowWrap,
-    TextAlign, TextAlignLast, TextCombineUpright, TextEmphasisOver, TextEmphasisPosition,
-    TextEmphasisRight, TextEmphasisStyle, TextOrientation, TextTransform, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak, WritingMode,
+    BorderCollapse, BorderStyle, BoxSizing, BreakValue, Clear, DecorationStyle, Direction, Display,
+    Float, FontStyle, FontVariant, Hyphens, LineBreak, ListStylePosition, ListStyleType,
+    OverflowWrap, TextAlign, TextAlignLast, TextCombineUpright, TextEmphasisOver,
+    TextEmphasisPosition, TextEmphasisRight, TextEmphasisStyle, TextOrientation, TextTransform,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak, WritingMode,
 };
 
 use crate::style::Declaration;
@@ -78,6 +78,7 @@ pub(crate) fn parse_vertical_align(input: &mut Parser<'_>) -> Option<VerticalAli
     VerticalAlign::from_css(token.as_ref())
 }
 keyword_parser!(parse_writing_mode, WritingMode);
+keyword_parser!(parse_direction, Direction);
 keyword_parser!(parse_text_orientation, TextOrientation);
 keyword_parser!(parse_line_break, LineBreak);
 /// Parse `text-combine-upright` (and legacy `text-combine`). Accepts the
@@ -120,8 +121,25 @@ pub(crate) fn parse_text_emphasis_position(input: &mut Parser<'_>) -> Option<Tex
 
 /// Parse `text-emphasis-style`: one or two idents (fill and shape) in either
 /// order, or `none`. Unknown idents are ignored; a bare shape means `filled`.
+/// KFX has no mark of the author's own, so a quoted one reads only where it is
+/// the mark a keyword draws.
 pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_>) -> Option<TextEmphasisStyle> {
     use TextEmphasisStyle as T;
+    if let Ok(mark) = input.try_parse(|i| i.expect_string_cloned()) {
+        return match mark.as_ref() {
+            "•" => Some(T::FilledDot),
+            "◦" => Some(T::OpenDot),
+            "●" => Some(T::FilledCircle),
+            "○" => Some(T::OpenCircle),
+            "◉" => Some(T::FilledDoubleCircle),
+            "◎" => Some(T::OpenDoubleCircle),
+            "▲" => Some(T::FilledTriangle),
+            "△" => Some(T::OpenTriangle),
+            "﹅" => Some(T::FilledSesame),
+            "﹆" => Some(T::OpenSesame),
+            _ => None,
+        };
+    }
     let first = input.expect_ident_cloned().ok()?;
     if first.as_ref() == "none" {
         return Some(T::None);

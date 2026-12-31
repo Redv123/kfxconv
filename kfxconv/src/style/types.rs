@@ -63,6 +63,10 @@ pub struct ComputedStyle {
 
     // Writing mode (block-flow direction). Inherited per CSS spec.
     pub writing_mode: WritingMode,
+    // Base direction of the text. Inherited.
+    pub direction: Direction,
+    /// Whether a `dir` attribute sets the element apart from the text around it.
+    pub bidi_isolate: bool,
     // Glyph orientation within a vertical line. Inherited.
     pub text_orientation: TextOrientation,
     // Japanese kinsoku line-breaking strictness. Inherited.
@@ -108,7 +112,7 @@ pub struct ComputedStyle {
     pub max_width: Length,
     pub min_height: Length,
     pub float: Float,
-    /// Where the box places a picture it holds.
+    /// Where the box, or a picture it holds, is placed.
     pub box_align: BoxAlign,
 
     // Page break properties
@@ -198,6 +202,8 @@ impl Default for ComputedStyle {
             padding_right: Default::default(),
             vertical_align: Default::default(),
             writing_mode: Default::default(),
+            direction: Default::default(),
+            bidi_isolate: Default::default(),
             text_orientation: Default::default(),
             line_break: Default::default(),
             text_combine_upright: Default::default(),

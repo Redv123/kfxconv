@@ -168,6 +168,24 @@ pub(crate) fn parse_border_shorthand(input: &mut Parser<'_>) -> Vec<Declaration>
     decls
 }
 
+/// Parse `border-radius`: 1-4 corners, clockwise from the top left. Elliptical
+/// radii (`/`) are not modelled; such a value rounds every corner by its first.
+pub(crate) fn parse_border_radius(input: &mut Parser<'_>) -> Vec<Declaration> {
+    let corners = input.try_parse(|i| parse_four_sides(i, parse_length).ok_or(()));
+    match corners {
+        Ok((top_left, top_right, bottom_right, bottom_left)) => vec![
+            Declaration::BorderTopLeftRadius(top_left),
+            Declaration::BorderTopRightRadius(top_right),
+            Declaration::BorderBottomRightRadius(bottom_right),
+            Declaration::BorderBottomLeftRadius(bottom_left),
+        ],
+        Err(()) => parse_length(input)
+            .map(Declaration::BorderRadius)
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// Parse border-style shorthand with 1-4 values.
 /// Returns (top, right, bottom, left) following CSS box model rules.
 pub(crate) fn parse_border_style_shorthand_values(

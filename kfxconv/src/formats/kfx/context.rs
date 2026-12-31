@@ -733,6 +733,9 @@ pub struct ExportContext {
     /// `start`, a block that resets to `start` must still say so.
     pub chapter_root_text_align: crate::style::TextAlign,
 
+    /// The current chapter's `body` direction, for the same reason.
+    pub chapter_root_direction: crate::style::Direction,
+
     /// The axis the page being walked states, which its top-level blocks
     /// inherit in place of the document's.
     pub page_writing_mode: Option<crate::style::WritingMode>,
@@ -874,6 +877,7 @@ impl ExportContext {
             section_resource_deps: BTreeMap::new(),
             ruby_registry: RubyContentRegistry::new(),
             chapter_root_text_align: crate::style::TextAlign::Start,
+            chapter_root_direction: crate::style::Direction::Ltr,
             page_writing_mode: None,
             note_roles: HashMap::new(),
             note_citations: Default::default(),

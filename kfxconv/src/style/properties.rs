@@ -253,7 +253,7 @@ enum_property! {
 }
 
 enum_property! {
-    /// Where a box places a picture it holds, KFX `box_align`. Text keeps
+    /// Where a box, or a picture it holds, is placed, KFX `box_align`. Text keeps
     /// `text_align`.
     pub enum BoxAlign {
         /// The edge the box's own direction starts at.
@@ -261,6 +261,10 @@ enum_property! {
         Start => "start",
         /// The middle of the box, along both axes.
         Center => "center",
+        /// The left edge, where an `<hr align="left">` stands.
+        Left => "left",
+        /// The right edge.
+        Right => "right",
     }
 }
 
@@ -336,6 +340,16 @@ enum_property! {
         HorizontalTb => "horizontal-tb",
         VerticalRl => "vertical-rl",
         VerticalLr => "vertical-lr",
+    }
+}
+
+enum_property! {
+    /// CSS `direction`: the side a line starts at and the base direction of
+    /// its text. Inherited.
+    pub enum Direction {
+        #[default]
+        Ltr => "ltr",
+        Rtl => "rtl",
     }
 }
 

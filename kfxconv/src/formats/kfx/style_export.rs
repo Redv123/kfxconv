@@ -11,7 +11,7 @@ use super::collapse::MarginAdjust;
 use super::context::ExportContext;
 use super::style_schema::{KfxValue, ValueTransform, pack_argb};
 use super::symbols::KfxSymbol;
-use crate::style::{Color, Length, Shadow, StyleId, ToCss};
+use crate::style::{Color, Direction, Length, Shadow, StyleId, ToCss};
 
 /// The `font_family` value naming no typeface of its own; any other value pins one.
 const READER_DEFAULT_FONT: &str = "default";
@@ -332,6 +332,13 @@ impl ExportContext {
         {
             kfx_style.set(KfxSymbol::TextAlignment, KfxValue::Symbol(KfxSymbol::Start));
         }
+        if parent.is_none()
+            && !is_link
+            && ir_style.direction == Direction::Ltr
+            && self.chapter_root_direction == Direction::Rtl
+        {
+            kfx_style.set(KfxSymbol::BidiDirection, KfxValue::Symbol(KfxSymbol::Ltr));
+        }
         if is_link {
             move_link_colour_into_states(&mut kfx_style, &ir_style, parent_ref);
         }
@@ -369,7 +376,11 @@ impl ExportContext {
             kfx_style.unset(KfxSymbol::TextCombine);
         }
         finalize_tatechuyoko(&mut kfx_style);
-        resolve_logical_alignment(&mut kfx_style, self.survey.document_direction);
+        // The book's direction stands in where the page states none of its own.
+        let rtl = ir_style.direction == Direction::Rtl
+            || (self.chapter_root_direction == Direction::Ltr
+                && self.survey.document_direction == KfxSymbol::Rtl);
+        resolve_logical_alignment(&mut kfx_style, rtl);
         self.apply_background_image(&ir_style, &mut kfx_style);
         apply_shadows(&mut kfx_style, &ir_style, parent_ref);
         kfx_style
@@ -594,6 +605,9 @@ impl ExportContext {
         self.state_foreign_language(&mut style, body, style_pool);
         let default = crate::style::ComputedStyle::default();
         let ir_style = style_pool.get(body).unwrap_or(&default);
+        if ir_style.direction == Direction::Rtl {
+            style.set(KfxSymbol::BidiDirection, KfxValue::Symbol(KfxSymbol::Rtl));
+        }
         if self.survey.html_source
             && line_height_lh(ir_style, self.survey.normal_line_em)
                 != self.survey.body_line_height_lh
@@ -745,9 +759,10 @@ impl ExportContext {
             Default::default(),
         )?;
         if delta.is_empty()
-            || delta
-                .iter()
-                .any(|(_, v)| matches!(v, KfxValue::Dimensioned { .. }))
+            || delta.iter().any(|(symbol, v)| {
+                // The block's direction is where its lines start too.
+                *symbol == KfxSymbol::BidiDirection || matches!(v, KfxValue::Dimensioned { .. })
+            })
         {
             return None;
         }
@@ -1128,15 +1143,14 @@ fn move_link_colour_into_states(
 }
 
 /// Resolve a logical `text_alignment` (`start`, `end`) to the physical side
-/// the document's inline direction puts it on, as Kindle's own conversions
-/// write it: `end` is `right` in an ltr book, `left` in an rtl one. In a
+/// the inline direction puts it on, as Kindle's own conversions write it:
+/// `end` is `right` in ltr text, `left` in rtl (`rtl`). In a
 /// vertical line `left`/`right` name the inline start/end. `text_alignment_last`
 /// keeps its logical value, as theirs does, and drops at the start side.
 fn resolve_logical_alignment(
     kfx_style: &mut crate::formats::kfx::style_registry::ComputedStyle,
-    direction: KfxSymbol,
+    rtl: bool,
 ) {
-    let rtl = direction == KfxSymbol::Rtl;
     // A last line set to the start side is how a justified line ends anyway;
     // Kindle's own conversions drop it, keeping only a last line that moves.
     let start_side = if rtl {

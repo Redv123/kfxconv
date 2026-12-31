@@ -1066,6 +1066,11 @@ fn text_emphasis_sets_the_marks_and_their_color() {
             dot,
             Some(&red),
         ),
+        // A quoted mark is the keyword that draws it.
+        ("text-emphasis: '●' red", Some(S::FilledCircle), Some(&red)),
+        ("text-emphasis: '\\25E6'", Some(S::OpenDot), None),
+        ("text-emphasis-style: '﹆'", Some(S::OpenSesame), None),
+        ("text-emphasis: dot; text-emphasis: 'x' red", dot, None),
     ] {
         let out = export_html("<p>a</p>", &format!("p {{ {css} }}"));
         let style = &out[0].style;
@@ -1727,7 +1732,7 @@ fn ornament_hr_exports_its_background_and_suppressed_rule() {
 }
 
 /// A border wraps a text block in a container laid out along the block axis;
-/// a picture and a rule carry their own.
+/// a picture and a rule carry their own. Each corner takes its own radius.
 #[test]
 fn a_border_wraps_text_but_not_a_picture_or_a_rule() {
     use KfxSymbol as S;
@@ -1749,6 +1754,25 @@ fn a_border_wraps_text_but_not_a_picture_or_a_rule() {
         let out = export_html("<p>囲み</p>", &css);
         let stated = out[0].field(S::Layout).and_then(|l| l.as_symbol());
         assert_eq!(stated, Some(layout as u64), "{mode}");
+    }
+
+    let corners = [
+        S::BorderRadiusTopLeft,
+        S::BorderRadiusTopRight,
+        S::BorderRadiusBottomRight,
+        S::BorderRadiusBottomLeft,
+    ];
+    for (radius, expected) in [
+        ("10px", [4.5; 4]),
+        ("10px 20px", [4.5, 9.0, 4.5, 9.0]),
+        ("10px 20px 30px", [4.5, 9.0, 13.5, 9.0]),
+        ("10px 20px 30px 40px !important", [4.5, 9.0, 13.5, 18.0]),
+        ("10px / 20px", [4.5; 4]),
+    ] {
+        let css = format!("p {{ border: 1px solid; border-radius: {radius} }}");
+        let out = export_html("<p>a</p>", &css);
+        let expected = expected.map(|pt| Some((pt, S::Pt)));
+        assert_eq!(corners.map(|c| out[0].dim(c)), expected, "{radius}");
     }
 }
 
@@ -2298,6 +2322,41 @@ fn an_element_states_only_what_its_parent_does_not() {
             .any(|e| e.sym(S::FontWeight) == Some(S::UltraBold))
     );
 
+    // So does a direction, and `start` and `end` are the sides it puts them on.
+    // Only a `dir` attribute sets the element apart.
+    let (rtl, ltr) = (Some(S::Rtl), Some(S::Ltr));
+    let (left, right) = (Some(S::Left), Some(S::Right));
+    for (page, p, css, direction, isolate, align) in [
+        ("", "dir='rtl'", "", rtl, true, None),
+        ("", "dir='RTL'", "text-align: end", rtl, true, left),
+        ("", "", "direction: rtl; text-align: end", rtl, false, left),
+        ("", "dir='rtl'", "direction: ltr", None, false, None),
+        ("", "dir='ltr'", "text-align: end", None, false, right),
+        ("dir='rtl'", "", "text-align: end", rtl, false, left),
+        ("dir='rtl'", "dir='ltr'", "", ltr, true, None),
+        (
+            "dir='rtl'",
+            "dir='ltr'",
+            "text-align: end",
+            ltr,
+            true,
+            right,
+        ),
+    ] {
+        let html = format!("<html><body {page}><p {p}>a</p></body></html>");
+        let (out, _) = export_document(&html, &format!("p {{ {css} }}"), ExportContext::new());
+        let [out] = &out[..] else {
+            panic!("one paragraph");
+        };
+        let case = format!("{page} {p} {css}");
+        assert_eq!(out.sym(S::BidiDirection), direction, "{case}");
+        assert_eq!(out.sym(S::BidiUnicode).is_some(), isolate, "{case}");
+        assert_eq!(out.sym(S::TextAlignment), align, "{case}");
+    }
+    let out = export_html("<div dir='rtl'><p>a</p><p dir='ltr'>b</p></div>", "");
+    let directions: Vec<_> = out.iter().map(|e| e.sym(S::BidiDirection)).collect();
+    assert_eq!(directions, [rtl, None, ltr]);
+
     // A block states its axis where its page, which may differ from the book,
     // does not have it.
     let [across, down] = ["horizontal-tb", "vertical-rl"];
@@ -2482,9 +2541,40 @@ fn a_vertical_book_turns_default_margins_and_measures_percent_by_height() {
             "p { margin: 0 5% 0 0 }",
             [lh(1.667), None, None, None],
         ),
+        // A margin stated by flow turns with them, and replaces, or gives way
+        // to, the side it falls on.
+        (
+            "<p>a</p>",
+            "p { margin-block: 1.2em 2.4em; margin-inline-start: 2em }",
+            [lh(1.0), lh(2.0), Some((2.0, S::Em)), None],
+        ),
+        (
+            "<p>a</p>",
+            "p { margin-inline: 1em 2em; margin-block: 0; direction: rtl }",
+            [None, None, Some((2.0, S::Em)), Some((1.0, S::Em))],
+        ),
+        (
+            "<p>a</p>",
+            "p { margin-right: 0; margin-block-start: 1.2em; margin-block-end: 1.2em;
+                 margin-left: 0 }",
+            [lh(1.0), None, None, None],
+        ),
     ] {
         let out = export(body, css);
         assert_eq!(sides.map(|side| out[0].dim(side)), expected, "{body} {css}");
+    }
+
+    // In horizontal text the inline sides are left and right, as it reads.
+    for (dir, (start, end)) in [
+        ("ltr", (S::PaddingLeft, S::PaddingRight)),
+        ("rtl", (S::PaddingRight, S::PaddingLeft)),
+    ] {
+        let css = "p { padding-inline-start: 5%; padding-block: 1.2em }";
+        let out = export_html(&format!("<p dir='{dir}'>a</p>"), css);
+        assert_eq!(out[0].dim(start), Some((5.0, S::Percent)), "{dir}");
+        assert_eq!(out[0].dim(end), None, "{dir}");
+        assert_eq!(out[0].dim(S::PaddingTop), lh(1.0), "{dir}");
+        assert_eq!(out[0].dim(S::PaddingBottom), lh(1.0), "{dir}");
     }
 
     // A horizontal page of the same book measures by that height too.
@@ -2613,8 +2703,13 @@ fn export_html_over(
 }
 
 /// [`export_html`] into `ctx`, whose survey the caller filled in.
-fn export_html_into(
-    body: &str,
+fn export_html_into(body: &str, css: &str, ctx: ExportContext) -> (Vec<Exported>, ExportContext) {
+    export_document(&format!("<html><body>{body}</body></html>"), css, ctx)
+}
+
+/// [`export_html_into`] of a whole document.
+fn export_document(
+    html: &str,
     css: &str,
     mut ctx: ExportContext,
 ) -> (Vec<Exported>, ExportContext) {
@@ -2647,7 +2742,7 @@ fn export_html_into(
         crate::style::Stylesheet::parse(css),
         crate::style::Origin::Author,
     )];
-    let chapter = crate::html::compile_html(&format!("<html><body>{body}</body></html>"), &sheets);
+    let chapter = crate::html::compile_html(html, &sheets);
     ctx.survey.html_source = true;
     for (href, size) in [("l.png", (400, 300)), ("h.png", (1600, 1200))] {
         ctx.survey.image_dimensions.insert(href.to_string(), size);
@@ -2664,10 +2759,80 @@ fn of_kind(elements: &[Exported], kind: KfxSymbol) -> Vec<&Exported> {
 
 const CELLS: &str = "<tr><td>a</td><td>b</td></tr>";
 
-/// `border="1"` draws the table `outset` and each cell `inset`.
+/// `border="1"` draws the table `outset` and each cell `inset`; the other old
+/// attributes style the one element they stand on, under any author rule.
 #[test]
-fn a_table_border_attribute_draws_the_table_and_its_cells() {
+fn presentational_attributes_draw_as_they_say() {
+    use crate::formats::kfx::style_schema::KfxValue;
     use KfxSymbol as S;
+    let integer = |e: &Exported, symbol| match e.style.get(symbol) {
+        Some(KfxValue::Integer(v)) => Some(*v),
+        _ => None,
+    };
+    let html =
+        "<table bgcolor='#ffff00'><tr bgcolor='red'><td bgcolor='0000ff'>a</td></tr></table>";
+    let fills = |css: &str| {
+        let out = export_html(html, css);
+        [S::Table, S::TableRow, S::Container].map(|k| integer(of_kind(&out, k)[0], S::FillColor))
+    };
+    let [yellow, red, blue] = [0xffff_ff00, 0xffff_0000, 0xff00_00ff].map(Some);
+    assert_eq!(fills(""), [yellow, red, blue]);
+    assert_eq!(fills("td { background: red }"), [yellow, red, red]);
+
+    let font = |attrs: &str, css: &str| {
+        let html = format!("<p>a<font {attrs}>b</font></p>");
+        let (out, ctx) = export_html_with(&html, css, S::HorizontalTb);
+        let events = out[0].field(S::StyleEvents).and_then(|e| e.as_list());
+        let run = Exported {
+            kind: 0,
+            fields: Vec::new(),
+            style: events
+                .and_then(|events| struct_field(&events[0], S::Style)?.as_symbol())
+                .and_then(|s| ctx.style_registry.style_by_symbol(s))
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let face = run.style.get(S::FontFamily).cloned();
+        (integer(&run, S::TextColor), run.dim(S::FontSize), face)
+    };
+    let rem = |v| Some((v, S::Rem));
+    let face = Some(KfxValue::String("Courier New,monospace".into()));
+    let all = "color='#ff0000' size='5' face='Courier New, monospace'";
+    assert_eq!(font(all, ""), (red, rem(1.5), face));
+    let css = "font { color: blue; font-size: 2em }";
+    assert_eq!(font("color='red' size='+1'", css), (blue, rem(2.0), None));
+    assert_eq!(
+        font("color='red;' size='big' face='a;b'", ""),
+        (None, None, None)
+    );
+
+    let rule = |attrs: &str, css: &str| {
+        let out = export_html(&format!("<p>a</p><hr {attrs}/>"), css);
+        let rule = of_kind(&out, S::HorizontalRule)[0];
+        (rule.dim(S::Width), rule.sym(S::BoxAlign))
+    };
+    let half = Some((50.0, S::Percent));
+    for (attrs, css, expected) in [
+        ("width='50%' align='left'", "", (half, Some(S::Left))),
+        ("width='50%' align='right'", "", (half, Some(S::Right))),
+        ("width='50%'", "", (half, Some(S::Center))),
+        ("align='left'", "", (None, None)),
+        ("align='left'", "hr { width: 50% }", (half, Some(S::Left))),
+        (
+            "width='9%' align='left'",
+            "hr { width: 50%; margin: auto }",
+            (half, Some(S::Center)),
+        ),
+        ("", "hr { width: 50% }", (half, None)),
+    ] {
+        assert_eq!(rule(attrs, css), expected, "{attrs} {css}");
+        // Down a vertical page its width would be its thickness.
+        if css.is_empty() {
+            let vertical = rule(attrs, "body { writing-mode: vertical-rl }");
+            assert_eq!(vertical, (None, None), "{attrs}");
+        }
+    }
+
     let out = export_html(&format!("<table border='2'>{CELLS}</table>"), "");
     let table = of_kind(&out, S::Table)[0];
     assert_eq!(table.sym(S::BorderStyle), Some(S::Outset));

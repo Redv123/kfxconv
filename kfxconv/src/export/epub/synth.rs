@@ -241,6 +241,9 @@ fn walk_node(id: NodeId, ctx: &mut SynthesisContext<'_>) {
         escape_xml_into(&mut attrs, lang);
         attrs.push('"');
     }
+    if let Some(dir) = ctx.ir.stated_direction(id) {
+        write!(attrs, " dir=\"{dir}\"").unwrap();
+    }
     // The element's own structural semantics — what makes a note a note to a
     // reader, and what a landmark entry points at.
     if let Some(epub_type) = ctx.ir.semantics.epub_type(id) {

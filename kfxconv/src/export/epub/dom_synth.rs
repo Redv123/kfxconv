@@ -265,6 +265,7 @@ impl Builder<'_, '_> {
     /// the pending class map; an unpromoted inline declaration goes to the
     /// pending style map. Applied by `finalize_attrs` after consolidation.
     fn attach_block_style(&mut self, id: IrNodeId, el: dom::NodeId) {
+        self.stamp_direction(id, el);
         if let Some(class) = self.named_class(id) {
             self.classes.entry(el).or_default().push(class);
         }
@@ -287,6 +288,14 @@ impl Builder<'_, '_> {
     fn attach_inline_class(&mut self, id: IrNodeId, el: dom::NodeId) {
         if let Some(class) = self.named_class(id) {
             self.dom.get_mut(el).set("class", class);
+        }
+        self.stamp_direction(id, el);
+    }
+
+    /// EPUB 3 takes a direction from the `dir` attribute, never from CSS.
+    fn stamp_direction(&mut self, id: IrNodeId, el: dom::NodeId) {
+        if let Some(dir) = self.ir.stated_direction(id) {
+            self.dom.get_mut(el).set("dir", dir);
         }
     }
 
@@ -941,6 +950,31 @@ mod tests {
             available_assets: None,
         };
         emit_chapter(chapter, &opts, &mut HashSet::new())
+    }
+
+    /// A `dir` attribute stands where the direction turns, and not on what
+    /// inherits it.
+    #[test]
+    fn a_direction_is_an_attribute_where_it_turns() {
+        let mut chapter = Chapter::new();
+        let mut parent = IrNodeId::ROOT;
+        for direction in ["rtl", "rtl", "ltr"] {
+            let mut block = Node::new(Role::Container);
+            block.style = chapter.styles.intern(crate::style::ComputedStyle {
+                direction: crate::style::Direction::from_css(direction).unwrap(),
+                ..Default::default()
+            });
+            let block = chapter.alloc_node(block);
+            chapter.append_child(parent, block);
+            let text = chapter.append_text(direction);
+            let text = chapter.alloc_node(Node::text(text));
+            chapter.append_child(block, text);
+            parent = block;
+        }
+        let doc = emit(&chapter);
+        assert_eq!(doc.matches("dir=").count(), 2, "{doc}");
+        let (rtl, ltr) = (doc.find("dir=\"rtl\""), doc.find("dir=\"ltr\""));
+        assert!(rtl.is_some() && rtl < ltr, "{doc}");
     }
 
     /// A block whose spaces HTML would collapse keeps them, and no other

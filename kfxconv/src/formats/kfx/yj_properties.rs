@@ -1330,8 +1330,9 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
             ]),
         },
     ),
-    // `direction` and `unicode-bidi` map to no CSS declaration; the spine's
-    // `page-progression-direction` and `writing-mode` carry the axis.
+    // `direction` and `unicode-bidi` map to no CSS declaration, which EPUB 3
+    // forbids: a `dir` attribute carries the one, and the spine's
+    // `page-progression-direction` and `writing-mode` the axis.
     // ---- visibility ----
     (
         "visibility",

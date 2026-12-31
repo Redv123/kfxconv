@@ -190,6 +190,8 @@ pub enum IrField {
     TextEmphasisColor,
     TextCombineUpright,
     TextOrientation,
+    Direction,
+    BidiIsolate,
     TextAlignLast,
 }
 
@@ -653,6 +655,27 @@ impl StyleSchema {
             ]),
         });
 
+        // direction → KFX bidi_direction. Kindle Previewer adds `isolate` for a
+        // `dir` attribute, none for the CSS property.
+        schema.register(StylePropertyRule {
+            ir_key: "direction",
+            ir_field: Some(IrField::Direction),
+            kfx_symbol: KfxSymbol::BidiDirection,
+            transform: ValueTransform::Map(vec![
+                ("ltr".into(), KfxValue::Symbol(KfxSymbol::Ltr)),
+                ("rtl".into(), KfxValue::Symbol(KfxSymbol::Rtl)),
+            ]),
+        });
+        schema.register(StylePropertyRule {
+            ir_key: "unicode-bidi",
+            ir_field: Some(IrField::BidiIsolate),
+            kfx_symbol: KfxSymbol::BidiUnicode,
+            transform: ValueTransform::Map(vec![(
+                "isolate".into(),
+                KfxValue::Symbol(KfxSymbol::Isolate),
+            )]),
+        });
+
         // text-align-last → KFX text_alignment_last. Kindle's own conversions
         // keep its logical `start`/`end`, unlike `text_alignment`.
         schema.register(StylePropertyRule {
@@ -804,15 +827,17 @@ impl StyleSchema {
             ]),
         });
 
-        // box_align: derived from margin-left: auto + margin-right: auto
+        // box_align: derived from margin-left: auto + margin-right: auto, or
+        // the side an `<hr align>` names
         schema.register(StylePropertyRule {
             ir_key: "box-align",
             ir_field: Some(IrField::BoxAlign),
             kfx_symbol: KfxSymbol::BoxAlign,
-            transform: ValueTransform::Map(vec![(
-                "center".into(),
-                KfxValue::Symbol(KfxSymbol::Center),
-            )]),
+            transform: ValueTransform::Map(vec![
+                ("center".into(), KfxValue::Symbol(KfxSymbol::Center)),
+                ("left".into(), KfxValue::Symbol(KfxSymbol::Left)),
+                ("right".into(), KfxValue::Symbol(KfxSymbol::Right)),
+            ]),
         });
 
         schema.register(StylePropertyRule {
@@ -2000,16 +2025,20 @@ pub fn extract_ir_field_with_parent(
                 None
             }
         }
-        // `center` needs both margins `Auto` and a `width` or `max_width`.
+        // A box is placed only beside a `width` or `max_width`; `center` needs
+        // both margins `Auto`.
         IrField::BoxAlign => {
             let both_margins_auto = ir_style.margin_left == ir_style::Length::Auto
                 && ir_style.margin_right == ir_style::Length::Auto;
             let has_definite_width = ir_style.width != ir_style::Length::Auto
                 || ir_style.max_width != ir_style::Length::Auto;
-            if both_margins_auto && has_definite_width {
-                Some("center".to_string())
-            } else {
-                None
+            match ir_style.box_align {
+                _ if !has_definite_width => None,
+                _ if both_margins_auto => Some("center".to_string()),
+                side @ (ir_style::BoxAlign::Left | ir_style::BoxAlign::Right) => {
+                    Some(side.to_css_string())
+                }
+                _ => None,
             }
         }
         // SizingBounds: `border-box` as stated, else `content-box` beside a width or height.
@@ -2109,6 +2138,10 @@ pub fn extract_ir_field_with_parent(
                 None
             }
         }
+        IrField::Direction => {
+            (ir_style.direction != parent.direction).then(|| ir_style.direction.to_css_string())
+        }
+        IrField::BidiIsolate => ir_style.bidi_isolate.then(|| "isolate".to_string()),
         // `auto` has no KFX value: the line's last row follows `text_alignment`.
         IrField::TextAlignLast => {
             if ir_style.text_align_last != parent.text_align_last
@@ -2700,6 +2733,10 @@ pub fn apply_ir_field(ir_style: &mut ir_style::ComputedStyle, field: IrField, cs
                 _ => ir_style::TextOrientation::Mixed,
             };
         }
+        IrField::Direction => {
+            ir_style.direction = ir_style::Direction::from_css(css_value).unwrap_or_default();
+        }
+        IrField::BidiIsolate => ir_style.bidi_isolate = css_value == "isolate",
         IrField::TextAlignLast => {
             ir_style.text_align_last = match css_value {
                 "start" => ir_style::TextAlignLast::Start,
@@ -2848,6 +2885,8 @@ mod tests {
             ("border-spacing", "5px"),
             ("color", "#ff0000"),
             ("writing-mode", "vertical-rl vertical-lr"),
+            ("direction", "rtl"),
+            ("unicode-bidi", "isolate"),
         ] {
             let rule = StyleSchema::standard().get_first(key).expect(key);
             let field = rule.ir_field.expect(key);

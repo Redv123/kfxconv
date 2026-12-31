@@ -99,6 +99,18 @@ impl Chapter {
         }
     }
 
+    /// The value a `dir` attribute on node `id` takes: its direction, where that
+    /// is not the one of the element around it.
+    pub fn stated_direction(&self, id: NodeId) -> Option<&'static str> {
+        let direction = |id: NodeId| {
+            let style = self.styles.get(self.node(id)?.style)?;
+            Some(style.direction)
+        };
+        let own = direction(id)?;
+        let around = self.node(id)?.parent.and_then(direction);
+        (own != around.unwrap_or_default()).then(|| own.as_str())
+    }
+
     /// Append text to the global buffer and return the range.
     pub fn append_text(&mut self, text: &str) -> TextRange {
         let start = self.text.len() as u32;

@@ -3,18 +3,20 @@
 use cssparser::{ParseError, Parser};
 
 use super::parse::border::{
-    BorderSide, parse_border_shorthand, parse_border_side_shorthand,
+    BorderSide, parse_border_radius, parse_border_shorthand, parse_border_side_shorthand,
     parse_border_style_shorthand_values, parse_border_width_value, parse_color_shorthand_values,
 };
-use super::parse::box_model::{parse_box_shorthand_values, parse_box_shorthand_with};
+use super::parse::box_model::{
+    at_declaration_end, parse_box_shorthand_values, parse_box_shorthand_with,
+};
 use super::parse::content::{Content, parse_content, parse_counters};
 use super::parse::font::{
     parse_font_family, parse_font_shorthand, parse_font_size, parse_font_weight, parse_line_height,
 };
 use super::parse::keywords::{
     parse_border_collapse, parse_border_style_value, parse_box_sizing, parse_break_inside,
-    parse_break_value, parse_clear, parse_decoration_style, parse_display, parse_float,
-    parse_font_style, parse_font_variant, parse_hyphens, parse_line_break,
+    parse_break_value, parse_clear, parse_decoration_style, parse_direction, parse_display,
+    parse_float, parse_font_style, parse_font_variant, parse_hyphens, parse_line_break,
     parse_list_style_position, parse_list_style_shorthand, parse_list_style_type,
     parse_overflow_wrap, parse_text_align, parse_text_align_last, parse_text_combine_upright,
     parse_text_emphasis_position, parse_text_emphasis_shorthand, parse_text_emphasis_style,
@@ -64,6 +66,7 @@ pub enum Declaration {
     WhiteSpace(WhiteSpace),
     VerticalAlign(VerticalAlign),
     WritingMode(WritingMode),
+    Direction(Direction),
     TextOrientation(TextOrientation),
     LineBreak(LineBreak),
     TextCombineUpright(TextCombineUpright),
@@ -93,6 +96,11 @@ pub enum Declaration {
     PaddingRight(Length),
     PaddingBottom(Length),
     PaddingLeft(Length),
+
+    /// A margin or padding stated by flow (`margin-inline-start`), as the side
+    /// it is in horizontal left-to-right text. The cascade turns it to the
+    /// element's own writing mode and direction.
+    Flow(Box<Declaration>),
 
     // Dimensions
     Width(Length),
@@ -229,6 +237,10 @@ impl Declaration {
                     Self::PaddingLeft(l),
                 ]
             }),
+            "margin-block" => Self::parse_flow_pair(input, Self::MarginTop, Self::MarginBottom),
+            "margin-inline" => Self::parse_flow_pair(input, Self::MarginLeft, Self::MarginRight),
+            "padding-block" => Self::parse_flow_pair(input, Self::PaddingTop, Self::PaddingBottom),
+            "padding-inline" => Self::parse_flow_pair(input, Self::PaddingLeft, Self::PaddingRight),
             "border-width" => parse_box_shorthand_with(input, parse_border_width_value)
                 .map(|(t, r, b, l)| {
                     vec![
@@ -260,6 +272,7 @@ impl Declaration {
                 })
                 .unwrap_or_default(),
             "border" => parse_border_shorthand(input),
+            "border-radius" => parse_border_radius(input),
             "background" => {
                 let bg = parse_background_shorthand(input);
                 let mut decls = Vec::with_capacity(4);
@@ -317,6 +330,29 @@ impl Declaration {
             .unwrap_or_default()
     }
 
+    /// Parse the one or two values of a flow-relative shorthand: `start` and
+    /// `end`, the same where there is one. A value that does not read voids both.
+    fn parse_flow_pair(
+        input: &mut Parser<'_>,
+        start: fn(Length) -> Self,
+        end: fn(Length) -> Self,
+    ) -> Vec<Self> {
+        let Some(first) = parse_length(input) else {
+            return Vec::new();
+        };
+        let second = if at_declaration_end(input) {
+            first
+        } else {
+            match parse_length(input) {
+                Some(second) if at_declaration_end(input) => second,
+                _ => return Vec::new(),
+            }
+        };
+        [start(first), end(second)]
+            .map(|side| Self::Flow(Box::new(side)))
+            .into()
+    }
+
     /// Parse single-value properties.
     fn parse_single(name: &str, input: &mut Parser<'_>) -> Option<Self> {
         match name {
@@ -359,6 +395,7 @@ impl Declaration {
             "writing-mode" | "-webkit-writing-mode" | "-epub-writing-mode" => {
                 parse_writing_mode(input).map(Self::WritingMode)
             }
+            "direction" => parse_direction(input).map(Self::Direction),
             "text-orientation" | "-webkit-text-orientation" | "-epub-text-orientation" => {
                 parse_text_orientation(input).map(Self::TextOrientation)
             }
@@ -404,6 +441,16 @@ impl Declaration {
             "padding-right" => parse_length(input).map(Self::PaddingRight),
             "padding-bottom" => parse_length(input).map(Self::PaddingBottom),
             "padding-left" => parse_length(input).map(Self::PaddingLeft),
+
+            // Margins and padding stated by flow
+            "margin-block-start" => parse_flow_side(input, Self::MarginTop),
+            "margin-block-end" => parse_flow_side(input, Self::MarginBottom),
+            "margin-inline-start" => parse_flow_side(input, Self::MarginLeft),
+            "margin-inline-end" => parse_flow_side(input, Self::MarginRight),
+            "padding-block-start" => parse_flow_side(input, Self::PaddingTop),
+            "padding-block-end" => parse_flow_side(input, Self::PaddingBottom),
+            "padding-inline-start" => parse_flow_side(input, Self::PaddingLeft),
+            "padding-inline-end" => parse_flow_side(input, Self::PaddingRight),
 
             // Dimensions
             "width" => parse_length(input).map(Self::Width),
@@ -461,7 +508,6 @@ impl Declaration {
             "border-left-color" => parse_color(input).map(Self::BorderLeftColor),
 
             // Border radius
-            "border-radius" => parse_length(input).map(Self::BorderRadius),
             "border-top-left-radius" => parse_length(input).map(Self::BorderTopLeftRadius),
             "border-top-right-radius" => parse_length(input).map(Self::BorderTopRightRadius),
             "border-bottom-left-radius" => parse_length(input).map(Self::BorderBottomLeftRadius),
@@ -484,6 +530,11 @@ impl Declaration {
             }
         }
     }
+}
+
+/// One flow-relative margin or padding, `side` in horizontal left-to-right text.
+fn parse_flow_side(input: &mut Parser<'_>, side: fn(Length) -> Declaration) -> Option<Declaration> {
+    parse_length(input).map(|l| Declaration::Flow(Box::new(side(l))))
 }
 
 /// A small CSS rule body: ordered property/value pairs. Used when emitting
@@ -591,6 +642,8 @@ mod tests {
         for (name, value) in [
             ("margin", "0 0 bogus 0"),
             ("padding", "1em bogus"),
+            ("margin-inline", "1em bogus"),
+            ("padding-block", "0 0 0"),
             ("margin", "0 0 0 0 0"),
             ("border-width", "1px bogus"),
             ("border-style", "solid bogus"),

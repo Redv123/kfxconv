@@ -11,7 +11,8 @@ use super::declaration::{Declaration, UniversalKeyword};
 use super::parse::content::ContentItem;
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
 use super::properties::{
-    Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility, WritingMode,
+    BoxAlign, Direction, Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility,
+    WritingMode,
 };
 use super::style_pool::StylePool;
 use super::types::ComputedStyle;
@@ -85,11 +86,13 @@ fn table_border_px(value: &str) -> u32 {
 /// CSS synthesized from `elem`'s legacy presentational attributes: `align=`
 /// on blocks and table parts, `valign=` on table cells and rows, `width=` on
 /// images, tables, columns and cells, `height=` on an image without one, and a table's `border=`, `cellspacing=` and
-/// `cellpadding=`, the first and last of which also style its cells, and a
-/// list's `type=`. Older
+/// `cellpadding=`, the first and last of which also style its cells, a list's
+/// `type=`, `bgcolor=` on a table, its rows and its cells, `color=`, `size=`
+/// and `face=` on a `<font>`, and an `<hr>`'s `width=` and `align=`. Older
 /// EPUB/MOBI-derived books lay out with these, and Kindle Previewer honours
-/// them as CSS presentational hints.
-fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
+/// them as CSS presentational hints. In `vertical` text an `<hr>` runs down the
+/// page, where its width is its thickness, and takes none.
+fn presentational_hint_css(elem: ElementRef<'_>, vertical: bool) -> Option<String> {
     use std::fmt::Write;
     let name = elem.dom.element_name(elem.id)?.as_ref();
     let aligned = matches!(
@@ -113,9 +116,10 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
     );
     let cell = matches!(name, "td" | "th");
     let cellish = cell || matches!(name, "tr" | "tbody" | "thead" | "tfoot");
-    let sized = cell || matches!(name, "table" | "col" | "img");
+    let rule = name == "hr" && !vertical;
+    let sized = cell || rule || matches!(name, "table" | "col" | "img");
     let listed = matches!(name, "ol" | "ul" | "li");
-    if !aligned && !cellish && !sized && !listed {
+    if !aligned && !cellish && !sized && !listed && name != "font" {
         return None;
     }
     let mut css = String::new();
@@ -167,7 +171,74 @@ fn presentational_hint_css(elem: ElementRef<'_>) -> Option<String> {
             let _ = write!(css, "padding: {px}px;");
         }
     }
+    if (cell || matches!(name, "table" | "tr"))
+        && let Some(color) = elem.dom.get_attr(elem.id, "bgcolor").and_then(color_attr)
+    {
+        let _ = write!(css, "background-color: {color};");
+    }
+    if name == "font" {
+        if let Some(color) = elem.dom.get_attr(elem.id, "color").and_then(color_attr) {
+            let _ = write!(css, "color: {color};");
+        }
+        if let Some(size) = elem.dom.get_attr(elem.id, "size").and_then(font_size_attr) {
+            let _ = write!(css, "font-size: {size};");
+        }
+        if let Some(face) = elem.dom.get_attr(elem.id, "face")
+            && !face.contains([';', '{', '}', '\\'])
+        {
+            let _ = write!(css, "font-family: {face};");
+        }
+    }
+    if rule && (!css.is_empty() || elem.dom.get_attr(elem.id, "align").is_some()) {
+        // A rule narrower than its line stands in the middle of it.
+        css.push_str(match rule_align(elem) {
+            BoxAlign::Left => "margin-left: 0; margin-right: auto;",
+            BoxAlign::Right => "margin-left: auto; margin-right: 0;",
+            _ => "margin-left: auto; margin-right: auto;",
+        });
+    }
     (!css.is_empty()).then_some(css)
+}
+
+/// The side an `<hr>`'s `align=` puts it on.
+fn rule_align(rule: ElementRef<'_>) -> BoxAlign {
+    match rule.dom.get_attr(rule.id, "align").map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("left") => BoxAlign::Left,
+        Some(v) if v.eq_ignore_ascii_case("right") => BoxAlign::Right,
+        _ => BoxAlign::Center,
+    }
+}
+
+/// An HTML color attribute as CSS: a name, or `#rrggbb` with or without its `#`.
+fn color_attr(value: &str) -> Option<String> {
+    let value = value.trim();
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(format!("#{hex}"));
+    }
+    (!value.is_empty() && value.bytes().all(|b| b.is_ascii_alphabetic())).then(|| value.to_string())
+}
+
+/// The CSS `font-size` an HTML4 `<font size>` names.
+pub fn font_size_attr(raw: &str) -> Option<&'static str> {
+    const SIZES: [&str; 7] = [
+        "x-small",
+        "small",
+        "medium",
+        "large",
+        "x-large",
+        "xx-large",
+        "xxx-large",
+    ];
+    let s = raw.trim();
+    let size = if let Some(rest) = s.strip_prefix('+') {
+        rest.trim().parse::<i32>().ok()?.saturating_add(3)
+    } else if let Some(rest) = s.strip_prefix('-') {
+        3 - rest.trim().parse::<u16>().ok()? as i32
+    } else {
+        s.parse::<i32>().ok()?
+    };
+    Some(SIZES[size.clamp(1, 7) as usize - 1])
 }
 
 /// An HTML dimension attribute (`200`, `200px`, `40%`, a MOBI's `1em`);
@@ -252,6 +323,7 @@ pub fn inherit_from_parent(parent: &ComputedStyle) -> ComputedStyle {
         visibility: parent.visibility,
         language: parent.language.clone(),
         writing_mode: parent.writing_mode,
+        direction: parent.direction,
         text_orientation: parent.text_orientation,
         line_break: parent.line_break,
         text_combine_upright: parent.text_combine_upright,
@@ -431,7 +503,8 @@ pub fn compute_styles_indexed(
     let mut order = matched.len();
 
     // Presentational hints, bucketed between the UA sheet and author rules.
-    let hint_decls = presentational_hint_css(elem)
+    let vertical = parent_style.is_some_and(|p| p.writing_mode != WritingMode::HorizontalTb);
+    let hint_decls = presentational_hint_css(elem, vertical)
         .map(|css| parse_declaration_list(&css).0)
         .unwrap_or_default();
     for decl in &hint_decls {
@@ -484,6 +557,25 @@ pub fn compute_styles_indexed(
     apply_matched(&mut style, &matched, parent_style);
     if style.display != Display::None {
         count(&matched, &mut scratch.counters);
+    }
+
+    // Text runs the other way inside the element, or around it.
+    let parent_direction = parent_style.map_or(Direction::Ltr, |p| p.direction);
+    style.bidi_isolate = (style.direction, parent_direction) != (Direction::Ltr, Direction::Ltr)
+        && elem
+            .dom
+            .get_attr(elem.id, "dir")
+            .is_some_and(|dir| Direction::from_css(&dir.trim().to_ascii_lowercase()).is_some());
+    // The side `align=` names, unless the author placed the rule elsewhere.
+    if elem.dom.element_name(elem.id).is_some_and(|n| &**n == "hr")
+        && style.writing_mode == WritingMode::HorizontalTb
+        && elem.dom.get_attr(elem.id, "align").is_some()
+    {
+        style.box_align = match (rule_align(elem), style.margin_left, style.margin_right) {
+            (BoxAlign::Left, left, Length::Auto) if left != Length::Auto => BoxAlign::Left,
+            (BoxAlign::Right, Length::Auto, right) if right != Length::Auto => BoxAlign::Right,
+            _ => BoxAlign::Start,
+        };
     }
     style
 }
@@ -673,20 +765,30 @@ fn apply_matched(
             _ => None,
         })
         .unwrap_or(style.writing_mode);
+    let direction = matched
+        .iter()
+        .rev()
+        .find_map(|rule| match rule.declaration {
+            Declaration::Direction(d) => Some(*d),
+            _ => None,
+        })
+        .unwrap_or(style.direction);
     let user_agent = reverts.then(|| {
         let mut ua = style.clone();
         for rule in matched.iter().take_while(|rule| cascade_bucket(rule) == 0) {
-            apply_declaration(&mut ua, &along(rule.declaration, axis), parent_font_px);
+            let turned = along(rule.declaration, axis, direction);
+            apply_declaration(&mut ua, &turned, parent_font_px);
         }
         ua
     });
     for rule in matched {
         let Declaration::UniversalKeyword { property, keyword } = rule.declaration else {
-            if cascade_bucket(rule) == 0 {
-                apply_declaration(style, &along(rule.declaration, axis), parent_font_px);
-            } else {
-                apply_declaration(style, rule.declaration, parent_font_px);
-            }
+            let turned = match rule.declaration {
+                Declaration::Flow(side) => along(side, axis, direction),
+                stated if cascade_bucket(rule) == 0 => along(stated, axis, direction),
+                stated => Cow::Borrowed(stated),
+            };
+            apply_declaration(style, &turned, parent_font_px);
             continue;
         };
         let inherited = |parent: &ComputedStyle| ComputedStyle {
@@ -722,24 +824,53 @@ fn apply_matched(
     }
 }
 
-/// A user-agent declaration in a box written along `axis`. The sheet states
-/// margins for horizontal text and means them by flow, as `margin-block` and
-/// `margin-inline`: the space between paragraphs is beside a vertical one.
-fn along(decl: &Declaration, axis: WritingMode) -> Cow<'_, Declaration> {
-    let vertical_rl = match axis {
-        WritingMode::HorizontalTb => return Cow::Borrowed(decl),
-        WritingMode::VerticalRl => true,
-        WritingMode::VerticalLr => false,
-    };
-    Cow::Owned(match decl {
-        Declaration::MarginTop(l) if vertical_rl => Declaration::MarginRight(*l),
-        Declaration::MarginTop(l) => Declaration::MarginLeft(*l),
-        Declaration::MarginBottom(l) if vertical_rl => Declaration::MarginLeft(*l),
-        Declaration::MarginBottom(l) => Declaration::MarginRight(*l),
-        Declaration::MarginLeft(l) => Declaration::MarginTop(*l),
-        Declaration::MarginRight(l) => Declaration::MarginBottom(*l),
+/// `decl`, a margin or padding meant by flow and stated as the side it is in
+/// horizontal left-to-right text, in a box written along `axis` and
+/// `direction`. The user-agent sheet states its margins so: the space between
+/// paragraphs is beside a vertical one.
+fn along(decl: &Declaration, axis: WritingMode, direction: Direction) -> Cow<'_, Declaration> {
+    use Declaration as D;
+    if (axis, direction) == (WritingMode::HorizontalTb, Direction::Ltr) {
+        return Cow::Borrowed(decl);
+    }
+    type Sides = [fn(Length) -> Declaration; 4];
+    const MARGIN: Sides = [D::MarginTop, D::MarginRight, D::MarginBottom, D::MarginLeft];
+    const PADDING: Sides = [
+        D::PaddingTop,
+        D::PaddingRight,
+        D::PaddingBottom,
+        D::PaddingLeft,
+    ];
+    const TOP: usize = 0;
+    const RIGHT: usize = 1;
+    const BOTTOM: usize = 2;
+    const LEFT: usize = 3;
+    let (sides, side, length) = match decl {
+        D::MarginTop(l) => (MARGIN, TOP, l),
+        D::MarginRight(l) => (MARGIN, RIGHT, l),
+        D::MarginBottom(l) => (MARGIN, BOTTOM, l),
+        D::MarginLeft(l) => (MARGIN, LEFT, l),
+        D::PaddingTop(l) => (PADDING, TOP, l),
+        D::PaddingRight(l) => (PADDING, RIGHT, l),
+        D::PaddingBottom(l) => (PADDING, BOTTOM, l),
+        D::PaddingLeft(l) => (PADDING, LEFT, l),
         _ => return Cow::Borrowed(decl),
-    })
+    };
+    let side = match (direction, side) {
+        (Direction::Rtl, LEFT) => RIGHT,
+        (Direction::Rtl, RIGHT) => LEFT,
+        _ => side,
+    };
+    let side = match (axis, side) {
+        (WritingMode::HorizontalTb, side) => side,
+        (_, LEFT) => TOP,
+        (_, RIGHT) => BOTTOM,
+        (WritingMode::VerticalRl, TOP) => RIGHT,
+        (WritingMode::VerticalRl, _) => LEFT,
+        (WritingMode::VerticalLr, TOP) => LEFT,
+        (WritingMode::VerticalLr, _) => RIGHT,
+    };
+    Cow::Owned(sides[side](*length))
 }
 
 /// Set the fields CSS `property` covers, a shorthand's all of them, to `from`'s.
@@ -794,6 +925,7 @@ fn copy_property(style: &mut ComputedStyle, from: ComputedStyle, property: &str)
         "white-space" => copy!(white_space),
         "vertical-align" => copy!(vertical_align),
         "writing-mode" => copy!(writing_mode),
+        "direction" => copy!(direction),
         "text-orientation" => copy!(text_orientation),
         "text-combine-upright" | "text-combine" => copy!(text_combine_upright),
         "line-break" => copy!(line_break),
@@ -1014,6 +1146,7 @@ fn apply_declaration(style: &mut ComputedStyle, decl: &Declaration, parent_font_
         // Resolved by `apply_matched`, which knows where each keyword reads from.
         Declaration::UniversalKeyword { .. } => {}
         Declaration::WritingMode(w) => style.writing_mode = *w,
+        Declaration::Direction(d) => style.direction = *d,
         Declaration::TextOrientation(o) => style.text_orientation = *o,
         Declaration::LineBreak(l) => style.line_break = *l,
         Declaration::TextCombineUpright(t) => style.text_combine_upright = *t,
@@ -1052,6 +1185,11 @@ fn apply_declaration(style: &mut ComputedStyle, decl: &Declaration, parent_font_
         Declaration::PaddingRight(l) => style.padding_right = *l,
         Declaration::PaddingBottom(l) => style.padding_bottom = *l,
         Declaration::PaddingLeft(l) => style.padding_left = *l,
+
+        Declaration::Flow(side) => {
+            let side = along(side, style.writing_mode, style.direction);
+            apply_declaration(style, &side, parent_font_px);
+        }
 
         Declaration::Width(l) => style.width = *l,
         Declaration::Height(l) => style.height = *l,

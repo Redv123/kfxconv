@@ -347,10 +347,10 @@ pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let mut stream = TokenStream::new();
     let chapter = &*super::page_box::settle_page_box(chapter, ctx);
 
-    ctx.chapter_root_text_align = chapter
+    (ctx.chapter_root_text_align, ctx.chapter_root_direction) = chapter
         .node(chapter.root())
         .and_then(|root| chapter.styles.get(root.style))
-        .map(|s| s.text_align)
+        .map(|s| (s.text_align, s.direction))
         .unwrap_or_default();
     ctx.page_writing_mode = page_writing_mode(chapter, ctx);
 

@@ -988,7 +988,7 @@ fn rewrite_obsolete_tag(tag: &[u8]) -> Option<Vec<u8>> {
                 if let Some(v) = extract_attr_value(&attrs[s..e], attr) {
                     let v = String::from_utf8_lossy(v).trim().to_string();
                     let css = if attr == b"size" {
-                        font_size_keyword(&v).map(str::to_string)
+                        crate::style::font_size_attr(&v).map(str::to_string)
                     } else {
                         (!v.is_empty()).then_some(v)
                     };
@@ -1007,28 +1007,6 @@ fn rewrite_obsolete_tag(tag: &[u8]) -> Option<Vec<u8>> {
         &mut drop_spans,
         self_closing,
     ))
-}
-
-/// The CSS `font-size` an HTML4 `<font size>` names.
-fn font_size_keyword(raw: &str) -> Option<&'static str> {
-    const SIZES: [&str; 7] = [
-        "x-small",
-        "small",
-        "medium",
-        "large",
-        "x-large",
-        "xx-large",
-        "xxx-large",
-    ];
-    let s = raw.trim();
-    let size = if let Some(rest) = s.strip_prefix('+') {
-        3 + rest.trim().parse::<i32>().ok()?
-    } else if let Some(rest) = s.strip_prefix('-') {
-        3 - rest.trim().parse::<i32>().ok()?
-    } else {
-        s.parse::<i32>().ok()?
-    };
-    Some(SIZES[size.clamp(1, 7) as usize - 1])
 }
 
 /// Find `attr="value"` (or `attr='value'`) inside an attribute byte slice and
@@ -1481,6 +1459,7 @@ fn ensure_img_alt(tag: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::font_size_attr;
 
     #[test]
     fn test_parse_base32() {
@@ -1791,18 +1770,18 @@ srcset=\"../images/logo-2x.png 2x, ../images/logo.png 1x\" alt=\"Logo\"/>";
 
     #[test]
     fn font_size_maps_absolute_and_relative_values() {
-        assert_eq!(font_size_keyword("1"), Some("x-small"));
-        assert_eq!(font_size_keyword("3"), Some("medium"));
-        assert_eq!(font_size_keyword("7"), Some("xxx-large"));
+        assert_eq!(font_size_attr("1"), Some("x-small"));
+        assert_eq!(font_size_attr("3"), Some("medium"));
+        assert_eq!(font_size_attr("7"), Some("xxx-large"));
         // Relative to the default size 3.
-        assert_eq!(font_size_keyword("-1"), Some("small"));
-        assert_eq!(font_size_keyword("+1"), Some("large"));
-        assert_eq!(font_size_keyword("+2"), Some("x-large"));
+        assert_eq!(font_size_attr("-1"), Some("small"));
+        assert_eq!(font_size_attr("+1"), Some("large"));
+        assert_eq!(font_size_attr("+2"), Some("x-large"));
         // Out of range clamps rather than dropping the intent.
-        assert_eq!(font_size_keyword("-9"), Some("x-small"));
-        assert_eq!(font_size_keyword("+9"), Some("xxx-large"));
-        assert_eq!(font_size_keyword("large"), None);
-        assert_eq!(font_size_keyword(""), None);
+        assert_eq!(font_size_attr("-9"), Some("x-small"));
+        assert_eq!(font_size_attr("+9"), Some("xxx-large"));
+        assert_eq!(font_size_attr("large"), None);
+        assert_eq!(font_size_attr(""), None);
     }
 
     #[test]
