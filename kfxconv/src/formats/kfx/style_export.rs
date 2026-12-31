@@ -9,6 +9,7 @@
 
 use super::collapse::MarginAdjust;
 use super::context::ExportContext;
+use super::storyline::inline_box::InlineBox;
 use super::style_schema::{KfxValue, ValueTransform, pack_argb};
 use super::symbols::KfxSymbol;
 use crate::kfx_metrics::{LH_EM, PT_PER_EM};
@@ -313,7 +314,7 @@ impl ExportContext {
         ir_style: &crate::style::ComputedStyle,
         parent: Option<&crate::style::ComputedStyle>,
         is_link: bool,
-        inline: crate::formats::kfx::collapse::InlineBox,
+        inline: InlineBox,
     ) -> crate::formats::kfx::style_registry::ComputedStyle {
         let schema = crate::formats::kfx::style_schema::StyleSchema::standard();
         let mut builder = crate::formats::kfx::style_registry::StyleBuilder::new(schema);
@@ -472,7 +473,7 @@ impl ExportContext {
         style_pool: &crate::style::StylePool,
         class_hint: Option<&str>,
         is_link: bool,
-        inline: crate::formats::kfx::collapse::InlineBox,
+        inline: InlineBox,
     ) -> Option<crate::formats::kfx::style_registry::ComputedStyle> {
         // An unstyled block still states its size when the book's dominant
         // size is not the reader's 1rem (see `scale_font_size`), and its line
@@ -1026,7 +1027,7 @@ fn inline_axis_box_to_percent(
     ir_style: &crate::style::ComputedStyle,
     wm: crate::style::WritingMode,
     page_em: f32,
-    inline: crate::formats::kfx::collapse::InlineBox,
+    inline: InlineBox,
 ) {
     if wm != crate::style::WritingMode::HorizontalTb {
         return;

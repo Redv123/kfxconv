@@ -2,7 +2,8 @@
 //! list element, with an item stating a marker only where it departs from its
 //! list's, and the list's start padding as each item's `list_indent`.
 
-use super::collapse::{InlineBox, font_size_abs_em};
+use super::collapse::font_size_abs_em;
+use super::inline_box::InlineBox;
 use super::*;
 use crate::formats::kfx::style_export::KfxProperty;
 use crate::formats::kfx::style_schema::{KfxValue, list_marker_symbol};

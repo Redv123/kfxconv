@@ -49,6 +49,7 @@ pub(crate) mod collapse;
 mod export;
 mod image_size;
 mod import;
+pub(crate) mod inline_box;
 mod ion_synth;
 mod list_format;
 mod math;

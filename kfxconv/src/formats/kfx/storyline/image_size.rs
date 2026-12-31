@@ -9,8 +9,9 @@
 //! Previewer writes, so the picture keeps its aspect.
 
 use super::export::is_inline_like_role;
+use super::inline_box::InlineBox;
 use super::*;
-use crate::formats::kfx::collapse::{InlineBox, css_collapsible_blank, font_size_abs_em};
+use crate::formats::kfx::collapse::{css_collapsible_blank, font_size_abs_em};
 use crate::formats::kfx::style_schema::KfxValue;
 use crate::kfx_metrics::{PAGE_EM, PT_PER_CSS_PX, PT_PER_EM};
 use crate::style::{Display, Float, WritingMode};
