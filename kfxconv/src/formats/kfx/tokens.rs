@@ -250,6 +250,8 @@ pub struct SpanStart {
     /// (import only): `(sub_offset, sub_length, annotation)` relative to the
     /// event's own offset.
     pub ruby_pairs: Vec<(usize, usize, String)>,
+    /// CSS of the span's own beside its style (import only).
+    pub inline_style: Option<String>,
 }
 
 impl SpanStart {
@@ -265,6 +267,7 @@ impl SpanStart {
             kfx_attrs: Vec::new(),
             ruby_annotation: None,
             ruby_pairs: Vec::new(),
+            inline_style: None,
         }
     }
 
@@ -335,6 +338,7 @@ impl TokenStream {
             kfx_attrs: Vec::new(),
             ruby_annotation: None,
             ruby_pairs: Vec::new(),
+            inline_style: None,
         }));
     }
 

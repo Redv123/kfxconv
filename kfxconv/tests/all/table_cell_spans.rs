@@ -1,4 +1,4 @@
-//! A table cell's `colspan` / `rowspan` survives EPUB → KFX → EPUB.
+//! What a table and a drop cap state survives EPUB → KFX → EPUB.
 
 use std::io::{Cursor, Write};
 
@@ -73,8 +73,9 @@ const CHAPTER: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
     </colgroup>
     <tr><td colspan="3">Quarterly totals</td></tr>
     <tr><td rowspan="2">Region</td><td>Q1</td><td>Q2</td></tr>
-    <tr><td>101</td><td>202</td></tr>
+    <tr><td style="background-color: #cccccc">101</td><td>202</td></tr>
   </table>
+  <p><span style="float: left; font-size: 3em">D</span>rop cap over H<sub>2</sub>O</p>
 </body></html>"#;
 
 /// Every `colspan=`/`rowspan=` value in the document, in document order.
@@ -146,6 +147,23 @@ fn cell_spans_survive_the_epub_kfx_epub_round_trip() {
         spans(&doc, "rowspan"),
         vec!["2".to_string()],
         "the region cell must still span two rows:\n{doc}"
+    );
+}
+
+/// What KFX states apart from the run it shows on: a cell's background, a drop
+/// cap's lines, and the size of a subscript.
+#[test]
+fn backgrounds_drop_caps_and_subscripts_survive_the_round_trip() {
+    let (doc, css) = round_trip();
+    assert!(css.contains("background-color: #cccccc"), "{css}");
+    assert!(
+        css.contains("vertical-align: sub; font-size: 0.83"),
+        "{css}"
+    );
+    let cap = "float: left; font-size: 2.8em; line-height: 1; margin-right: 0.1em";
+    assert!(
+        doc.contains(&format!("<span style=\"{cap}\">D</span>rop cap")),
+        "{doc}"
     );
 }
 

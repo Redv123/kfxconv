@@ -585,6 +585,7 @@ fn test_interleave_style_events_apply_to_runs() {
             style_symbol: None,
             ruby_annotation: Some("たが".to_string()),
             ruby_pairs: Vec::new(),
+            inline_style: None,
             kfx_attrs: Vec::new(),
         }],
         ..ElementStart::new(Role::Paragraph)
@@ -710,6 +711,7 @@ fn test_interleave_offset_anchor_stamps_in_event_space() {
             style_symbol: None,
             ruby_annotation: Some("たが".to_string()),
             ruby_pairs: Vec::new(),
+            inline_style: None,
             kfx_attrs: Vec::new(),
         }],
         ..ElementStart::new(Role::Paragraph)

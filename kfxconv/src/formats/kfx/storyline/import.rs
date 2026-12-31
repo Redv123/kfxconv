@@ -476,6 +476,7 @@ fn style_event_spans(event: &IonValue, ctx: &TokenizeContext) -> Vec<SpanStart> 
                 kfx_attrs: Vec::new(),
                 ruby_annotation,
                 ruby_pairs,
+                inline_style: None,
             };
             let link = Some(link).filter(|l| l.role == Role::Link);
             return Some(link.into_iter().chain([ruby]).collect());
@@ -527,6 +528,7 @@ fn span_of_event(
         kfx_attrs: Vec::new(),
         ruby_annotation: None,
         ruby_pairs: Vec::new(),
+        inline_style: None,
     }
 }
 
@@ -614,8 +616,33 @@ fn span_node(chapter: &mut Chapter, span: &SpanStart, symbols: &SymbolTable) -> 
     {
         chapter.semantics.set_class(node, style_name);
     }
+    if let Some(css) = &span.inline_style {
+        chapter.semantics.set_style(node, css);
+        chapter.semantics.set_render_inline(node);
+    }
     apply_semantics_to_node(chapter, node, &span.semantics);
     node
+}
+
+/// The enlarged first letters of a block whose style sets a drop cap. CSS has
+/// no line count: a letter close to `dropcap_lines` em, floated, takes as many.
+fn drop_cap_span(
+    props: &[(u64, IonValue)],
+    writing_mode: crate::style::WritingMode,
+) -> Option<SpanStart> {
+    let count = |field: KfxSymbol| get_field(props, field as u64).and_then(|v| v.as_int());
+    let lines = count(KfxSymbol::DropcapLines).filter(|n| *n > 1)?;
+    let chars = count(KfxSymbol::DropcapChars).unwrap_or(1).max(1);
+    let after = match writing_mode {
+        crate::style::WritingMode::HorizontalTb => "right",
+        _ => "bottom",
+    };
+    let mut span = SpanStart::new(Role::Inline, 0, chars as usize);
+    span.inline_style = Some(format!(
+        "float: left; font-size: {:.1}em; line-height: 1; margin-{after}: 0.1em",
+        lines as f64 - 0.2
+    ));
+    Some(span)
 }
 
 /// Nest a span node per event of `events` under `parent`, the first link
@@ -914,34 +941,39 @@ where
                     }
                 }
 
+                // A drop cap goes around the events that start with it.
+                let mut style_events = elem.style_events.clone();
+                if !elem.is_image
+                    && let Some(props) = elem.style_name.as_ref().and_then(|n| styles.get(n))
+                    && let Some(cap) = drop_cap_span(props, styles.writing_mode)
+                {
+                    style_events.insert(0, cap);
+                }
+
                 // Handle text content with style events
                 if let Some(ref content_ref) = elem.content_ref
                     && let Some(text) = content_lookup(&content_ref.name, content_ref.index)
                 {
-                    if elem.style_events.is_empty() {
+                    if style_events.is_empty() {
                         // Simple case: no inline styles
                         let range = chapter.append_text(&text);
                         let text_node = chapter.alloc_node(Node::text(range));
                         chapter.append_child(node_id, text_node);
                     } else {
                         // Complex case: apply style events as spans
-                        build_text_with_spans(
-                            &mut chapter,
-                            node_id,
-                            &text,
-                            &elem.style_events,
-                            symbols,
-                        );
+                        build_text_with_spans(&mut chapter, node_id, &text, &style_events, symbols);
                     }
                 }
 
                 // `interleave` for an element without `content_ref`: its text
                 // arrives as bare-string runs among its child elements, its
                 // `style_events` offsetting into the joined space.
-                let interleave = (elem.content_ref.is_none() && !elem.style_events.is_empty())
-                    .then(|| InterleaveEvents {
-                        events: elem.style_events.clone(),
-                        cursor: 0,
+                let interleave =
+                    (elem.content_ref.is_none() && !style_events.is_empty()).then(|| {
+                        InterleaveEvents {
+                            events: style_events,
+                            cursor: 0,
+                        }
                     });
                 if interleave.is_some() {
                     interleave_roots.insert(node_id);

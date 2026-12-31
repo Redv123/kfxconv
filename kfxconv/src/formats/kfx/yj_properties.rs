@@ -611,6 +611,14 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
             values: None,
         },
     ),
+    // A block's background, where a run's is `text_background_color`.
+    (
+        "fill_color",
+        Prop {
+            name: "background-color",
+            values: None,
+        },
+    ),
     (
         "text_alignment",
         Prop {
