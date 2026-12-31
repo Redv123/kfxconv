@@ -86,4 +86,3 @@ jobs:
                       target/fast/kfxconv
                       target/fast/kfx-compare
                       dictionaries/japanese/ipadic
-                  retention-days: 14
