@@ -352,9 +352,15 @@ impl<'a> IonParser<'a> {
 
                 // Read exponent as VarInt (signed)
                 let (exponent, _) = self.read_varint()?;
+                if self.pos > end {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Ion decimal exponent overruns its value",
+                    ));
+                }
 
                 // Read coefficient as signed Int (remaining bytes)
-                let coef_len = end.saturating_sub(self.pos);
+                let coef_len = end - self.pos;
                 let coefficient = if coef_len == 0 {
                     0i64
                 } else {
@@ -467,6 +473,12 @@ impl<'a> IonParser<'a> {
                 // Read annotation length (VarUInt)
                 let ann_len = self.read_varuint()? as usize;
                 let ann_end = self.span_end(ann_len)?;
+                if ann_end > end {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Ion annotations overrun their wrapper",
+                    ));
+                }
 
                 // Read annotation symbol IDs
                 let mut annotations = Vec::new();
@@ -514,6 +526,12 @@ impl<'a> IonParser<'a> {
             }
             let byte = self.data[self.pos];
             self.pos += 1;
+            if result > u32::MAX >> 7 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Ion VarUInt too large",
+                ));
+            }
             result = (result << 7) | (byte & 0x7f) as u32;
             if byte & 0x80 != 0 {
                 return Ok(result);
@@ -571,6 +589,12 @@ impl<'a> IonParser<'a> {
                 let byte = self.data[self.pos];
                 self.pos += 1;
                 bytes_read += 1;
+                if result > i64::MAX >> 7 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Ion VarInt too large",
+                    ));
+                }
                 result = (result << 7) | (byte & 0x7f) as i64;
                 if byte & 0x80 != 0 {
                     break;
@@ -1029,10 +1053,35 @@ mod tests {
     }
 
     #[test]
-    fn test_list_length_overrunning_buffer_is_rejected() {
-        let data = [0xe0, 0x01, 0x00, 0xea, 0xbb];
-        let mut parser = IonParser::new(&data);
-        assert!(parser.parse().is_err());
+    fn test_malformed_lengths_are_rejected() {
+        let parse = |body: &[u8]| IonParser::new(&[&ION_MAGIC, body].concat()).parse();
+        let rows: [(&str, &[u8]); 5] = [
+            ("list past the buffer", &[0xbb]),
+            (
+                "string length 2^32 + 1",
+                &[0x8e, 0x10, 0x00, 0x00, 0x00, 0x81, b'A'],
+            ),
+            (
+                "decimal exponent past i64",
+                &[0x5e, 0x8e, 0x41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80],
+            ),
+            (
+                "decimal exponent past its value",
+                &[0xb5, 0x51, 0x00, 0x81, 0x21, 0x07],
+            ),
+            (
+                "annotations past their wrapper",
+                &[0xb8, 0xe3, 0x84, 0x8a, 0x8b, 0x8c, 0x8d, 0x21, 0x07],
+            ),
+        ];
+        for (what, body) in rows {
+            let parsed = parse(body);
+            assert!(parsed.is_err(), "{what}: {parsed:?}");
+        }
+
+        // Leading zero groups are legal padding, however many there are.
+        let padded = parse(&[0x8e, 0, 0, 0, 0, 0, 0x81, b'A']).unwrap();
+        assert_eq!(padded.as_string(), Some("A"));
     }
 
     #[test]

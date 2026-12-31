@@ -188,6 +188,12 @@ impl<'a> Parser<'a> {
                 let end = self.pos + len;
                 let ann_len = self.read_varuint()? as usize;
                 let ann_end = self.pos + ann_len;
+                if ann_end > end {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Ion annotations overrun their wrapper",
+                    ));
+                }
                 let mut anns = Vec::new();
                 while self.pos < ann_end {
                     let id = self.read_varuint()?;
@@ -251,6 +257,12 @@ impl<'a> Parser<'a> {
             }
             let b = self.data[self.pos];
             self.pos += 1;
+            if v > u32::MAX >> 7 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "VarUInt too large",
+                ));
+            }
             v = (v << 7) | (b & 0x7f) as u32;
             if b & 0x80 != 0 {
                 return Ok(v);
@@ -451,6 +463,25 @@ mod tests {
             assert_eq!(strs, vec!["a", "b"]);
         } else {
             panic!("not annotated");
+        }
+    }
+
+    #[test]
+    fn malformed_lengths_are_rejected() {
+        let t = LocalSymbolTable::new();
+        let rows: [(&str, &[u8]); 2] = [
+            (
+                "string length 2^32 + 1",
+                &[0x8e, 0x10, 0x00, 0x00, 0x00, 0x81, b'A'],
+            ),
+            (
+                "annotations past their wrapper",
+                &[0xb8, 0xe3, 0x84, 0x81, 0x82, 0x83, 0x84, 0x21, 0x07],
+            ),
+        ];
+        for (what, body) in rows {
+            let parsed = parse_single_value(&[&ION_BVM, body].concat(), &t);
+            assert!(parsed.is_err(), "{what}: {parsed:?}");
         }
     }
 }
