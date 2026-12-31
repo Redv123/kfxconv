@@ -1082,6 +1082,37 @@ fn text_emphasis_sets_the_marks_and_their_color() {
     assert_eq!(run.get(S::TextEmphasisColor), Some(&blue));
 }
 
+/// An empty paragraph is no blank line, and none is written; one that is linked
+/// to, draws, takes up space or breaks the page stays, as does the only one.
+#[test]
+fn an_empty_paragraph_is_written_only_for_what_it_does() {
+    let count = |body: &str| export_html(body, "").len();
+    for empty in [
+        "<p></p>",
+        "<p> </p>",
+        "<p><span></span></p>",
+        "<div><p></p></div>",
+        "<p></p><p></p>",
+    ] {
+        assert_eq!(count(&format!("<p>a</p>{empty}<p>b</p>")), 2, "{empty}");
+        assert_eq!(count(&format!("{empty}<p>b</p>")), 1, "{empty}");
+    }
+    for kept in [
+        "<p id='x'></p>",
+        "<p><span id='x'></span></p>",
+        "<p style='height: 2em'></p>",
+        "<p style='padding-top: 1em'></p>",
+        "<p style='border-top: 1px solid'></p>",
+        "<p style='background: red'></p>",
+        "<p style='page-break-after: always'></p>",
+    ] {
+        assert!(count(&format!("<p>a</p>{kept}<p>b</p>")) > 2, "{kept}");
+    }
+    assert!(count("<p></p>") > 0);
+    let table = |cell: &str| format!("<table><tr><td>a</td><td>{cell}</td></tr></table>");
+    assert_eq!(count(&table("<p></p>")), count(&table("<p>b</p>")));
+}
+
 /// Shadows are written as Kindle Previewer writes them, and read back as the
 /// same CSS. A layer without a color takes the text's.
 #[test]

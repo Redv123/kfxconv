@@ -21,7 +21,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::{Chapter, NodeId, Role};
 use crate::style::{
-    BorderStyle, BoxSizing, ComputedStyle, Display, Float, Length, ViewportUnit, WritingMode,
+    BorderStyle, BoxSizing, BreakValue, ComputedStyle, Display, Float, Length, ViewportUnit,
+    WritingMode,
 };
 
 /// Margin override for one node along its block-progression axis, in absolute
@@ -34,8 +35,8 @@ pub struct MarginAdjust {
     /// Block-start space, in `lh`, the spacer paragraphs before this node
     /// hand it, on top of its start margin.
     pub start_extra_lh: f32,
-    /// A spacer paragraph whose lines moved to the next block's margin: the
-    /// export writes nothing for it.
+    /// An empty paragraph, or a spacer whose lines moved to the next block's
+    /// margin: the export writes nothing for it.
     pub dropped: bool,
     /// Horizontal text: where the node sits across the page, for its
     /// inline-axis lengths in percent.
@@ -405,6 +406,42 @@ impl<'a> Collapser<'a> {
             node.role,
             Role::Paragraph | Role::Container | Role::Heading(_) | Role::BlockQuote
         ) && !self.has_visible_content(id)
+    }
+
+    /// Whether nothing would change without the empty block `id`: neither it nor
+    /// an element in it can be linked to, draws, takes up space or breaks the
+    /// page. Kindle Previewer writes no such `<p></p>`.
+    fn is_inert(&self, id: NodeId) -> bool {
+        let Some(node) = self.chapter.node(id) else {
+            return false;
+        };
+        let semantics = &self.chapter.semantics;
+        let plain = match node.role {
+            Role::Text => return true,
+            Role::Paragraph | Role::Container | Role::Inline => self.style(id).is_none_or(|s| {
+                let auto = |l: Length| matches!(l, Length::Auto | Length::Px(0.0));
+                let flows = |b: BreakValue| matches!(b, BreakValue::Auto | BreakValue::Avoid);
+                let sizes = [
+                    s.height,
+                    s.min_height,
+                    s.padding_top,
+                    s.padding_right,
+                    s.padding_bottom,
+                    s.padding_left,
+                ];
+                sizes.into_iter().all(auto)
+                    && flows(s.break_before)
+                    && flows(s.break_after)
+                    && s.float == Float::None
+            }),
+            _ => false,
+        };
+        plain
+            && !self.paints(id)
+            && semantics.id(id).is_none()
+            && semantics.source_element(id).is_none()
+            && semantics.epub_type(id).is_none()
+            && self.chapter.children(id).all(|c| self.is_inert(c))
     }
 
     /// Whether the subtree renders anything visible.
@@ -868,6 +905,10 @@ impl<'a> Collapser<'a> {
                 if self.is_empty_block(child) {
                     self.zero(child, Side::Start);
                     self.zero(child, Side::End);
+                    // A box or a page with nothing else keeps it.
+                    if self.is_inert(child) && self.has_visible_content(id) {
+                        self.map.entry(child).or_default().dropped = true;
+                    }
                     continue;
                 }
                 if let Some(lines) = self.spacer_lines(child)
@@ -1276,8 +1317,8 @@ mod tests {
             }),
             (true, 1)
         );
-        // Spaces CSS collapses make no line: the paragraph is empty.
-        assert_eq!(lines_of(&|c, p| text(c, p, " ")), (false, 0));
+        // Spaces CSS collapses make no line: the paragraph is empty, and goes.
+        assert_eq!(lines_of(&|c, p| text(c, p, " ")), (true, 0));
     }
 
     #[test]
