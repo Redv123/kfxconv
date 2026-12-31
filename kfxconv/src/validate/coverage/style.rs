@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cssparser::{Parser, ParserInput};
+use cssparser::Parser;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
@@ -171,8 +171,7 @@ pub fn validate(pair: &BookPair) -> Report {
     for (name, value) in &declarations {
         total += 1;
         let stats = by_property.entry(name.clone()).or_default();
-        let mut input = ParserInput::new(value);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(value);
         let result = Declaration::parse(name, &mut parser);
         if result.is_empty() {
             dropped += 1;
@@ -485,15 +484,15 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
         out: &'a mut Vec<(String, String)>,
     }
 
-    type Err<'i> = ParseError<'i, ()>;
+    type Err<'i> = ParseError<()>;
 
     impl<'i> DeclarationParser<'i> for Collect<'_> {
         type Declaration = ();
         type Error = ();
-        fn parse_value<'t>(
+        fn parse_value(
             &mut self,
             name: CowRcStr<'i>,
-            input: &mut Parser<'i, 't>,
+            input: &mut Parser<'i>,
             _start: &cssparser::ParserState,
         ) -> Result<Self::Declaration, Err<'i>> {
             let start = input.position();
@@ -514,18 +513,15 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
         type Prelude = ();
         type QualifiedRule = ();
         type Error = ();
-        fn parse_prelude<'t>(
-            &mut self,
-            input: &mut Parser<'i, 't>,
-        ) -> Result<Self::Prelude, Err<'i>> {
+        fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Err<'i>> {
             while input.next().is_ok() {}
             Ok(())
         }
-        fn parse_block<'t>(
+        fn parse_block(
             &mut self,
             _prelude: Self::Prelude,
             _start: &cssparser::ParserState,
-            input: &mut Parser<'i, 't>,
+            input: &mut Parser<'i>,
         ) -> Result<Self::QualifiedRule, Err<'i>> {
             let body = RuleBodyParser::new(input, self);
             for result in body {
@@ -544,8 +540,7 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
         }
     }
 
-    let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(css);
     let mut visitor = Collect { out };
     let rules = StyleSheetParser::new(&mut parser, &mut visitor);
     for result in rules {

@@ -1,6 +1,6 @@
 //! CSS declarations, typed and raw.
 
-use cssparser::Parser;
+use cssparser::{ParseError, Parser};
 
 use super::parse::border::{
     BorderSide, parse_border_shorthand, parse_border_side_shorthand,
@@ -180,7 +180,7 @@ pub enum UniversalKeyword {
 
 impl Declaration {
     /// Parse a CSS declaration from a property name and value parser.
-    pub fn parse(name: &str, input: &mut Parser<'_, '_>) -> Vec<Self> {
+    pub fn parse(name: &str, input: &mut Parser<'_>) -> Vec<Self> {
         // Any property, a shorthand too, takes a CSS-wide keyword.
         if let Ok(keyword) = input.try_parse(|i| {
             let ident = i.expect_ident_cloned()?;
@@ -189,7 +189,7 @@ impl Declaration {
                 "initial" => UniversalKeyword::Initial,
                 "unset" => UniversalKeyword::Unset,
                 "revert" => UniversalKeyword::Revert,
-                _ => return Err(i.new_custom_error::<_, ()>(())),
+                _ => return Err(ParseError::<()>::custom(())),
             })
         }) {
             return vec![Self::UniversalKeyword {
@@ -208,7 +208,7 @@ impl Declaration {
     }
 
     /// Parse shorthand properties that expand to multiple declarations.
-    fn parse_shorthand(name: &str, input: &mut Parser<'_, '_>) -> Option<Vec<Self>> {
+    fn parse_shorthand(name: &str, input: &mut Parser<'_>) -> Option<Vec<Self>> {
         Some(match name {
             "margin" => Self::parse_length_rect(input, |t, r, b, l| {
                 [
@@ -305,7 +305,7 @@ impl Declaration {
     }
 
     /// Parse a 1-4 value Length rect shorthand (margin, padding, border-width).
-    fn parse_length_rect<F>(input: &mut Parser<'_, '_>, make_decls: F) -> Vec<Self>
+    fn parse_length_rect<F>(input: &mut Parser<'_>, make_decls: F) -> Vec<Self>
     where
         F: FnOnce(Length, Length, Length, Length) -> [Self; 4],
     {
@@ -315,7 +315,7 @@ impl Declaration {
     }
 
     /// Parse single-value properties.
-    fn parse_single(name: &str, input: &mut Parser<'_, '_>) -> Option<Self> {
+    fn parse_single(name: &str, input: &mut Parser<'_>) -> Option<Self> {
         match name {
             // Colors
             "color" => parse_color(input).map(Self::Color),
@@ -562,8 +562,7 @@ mod tests {
 
     /// Parse one declaration the way a stylesheet rule body would.
     fn parse_decl(name: &str, value: &str) -> Vec<Declaration> {
-        let mut input = cssparser::ParserInput::new(value);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(value);
         Declaration::parse(name, &mut parser)
     }
 

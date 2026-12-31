@@ -9,7 +9,7 @@ use super::values::parse_length;
 /// Parse margin/padding shorthand with 1-4 values.
 /// Returns (top, right, bottom, left) following CSS box model rules.
 pub(crate) fn parse_box_shorthand_values(
-    input: &mut Parser<'_, '_>,
+    input: &mut Parser<'_>,
 ) -> Option<(Length, Length, Length, Length)> {
     parse_box_shorthand_with(input, parse_length)
 }
@@ -18,11 +18,11 @@ pub(crate) fn parse_box_shorthand_values(
 /// parser. Used by `border-width` shorthand, where the values can be the
 /// `thin`/`medium`/`thick` keywords as well as ordinary lengths.
 pub(crate) fn parse_box_shorthand_with<F>(
-    input: &mut Parser<'_, '_>,
+    input: &mut Parser<'_>,
     parse_one: F,
 ) -> Option<(Length, Length, Length, Length)>
 where
-    F: FnMut(&mut Parser<'_, '_>) -> Option<Length>,
+    F: FnMut(&mut Parser<'_>) -> Option<Length>,
 {
     parse_four_sides(input, parse_one)
 }
@@ -31,8 +31,8 @@ where
 /// declaration or its `!important`. A value `parse_one` cannot read voids the
 /// whole declaration, as CSS has it: `0 0 9vh 0` is not `0 0`.
 pub(crate) fn parse_four_sides<T: Copy>(
-    input: &mut Parser<'_, '_>,
-    mut parse_one: impl FnMut(&mut Parser<'_, '_>) -> Option<T>,
+    input: &mut Parser<'_>,
+    mut parse_one: impl FnMut(&mut Parser<'_>) -> Option<T>,
 ) -> Option<(T, T, T, T)> {
     let mut values = Vec::with_capacity(4);
     while !at_declaration_end(input) {
@@ -46,7 +46,7 @@ pub(crate) fn parse_four_sides<T: Copy>(
 }
 
 /// Whether nothing but `!important` is left of the declaration.
-pub(crate) fn at_declaration_end(input: &mut Parser<'_, '_>) -> bool {
+pub(crate) fn at_declaration_end(input: &mut Parser<'_>) -> bool {
     let start = input.state();
     let end = matches!(input.next(), Err(_) | Ok(Token::Delim('!')));
     input.reset(&start);

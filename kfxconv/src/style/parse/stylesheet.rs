@@ -1,8 +1,8 @@
 //! CSS stylesheet parsing and rule structures.
 
 use cssparser::{
-    AtRuleParser, ParseError, Parser, ParserInput, QualifiedRuleParser, RuleBodyItemParser,
-    RuleBodyParser, StyleSheetParser,
+    AtRuleParser, ParseError, Parser, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,
+    StyleSheetParser,
 };
 use selectors::parser::Selector;
 
@@ -90,8 +90,7 @@ impl Stylesheet {
     }
 
     fn parse_plain(css: &str) -> Self {
-        let mut input = ParserInput::new(css);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(css);
         let mut rules = Vec::new();
         let mut font_faces = Vec::new();
 
@@ -138,18 +137,14 @@ impl Stylesheet {
 /// last declaration winning.
 fn collect_custom_properties(css: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
-    let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(css);
     collect_declarations(&mut parser, &mut out);
     out
 }
 
 /// Walk a token stream for `--name: value` declarations, entering every
 /// `{ … }` block but those of the at-rules [`TopLevelRuleParser`] skips.
-fn collect_declarations(
-    p: &mut Parser<'_, '_>,
-    out: &mut std::collections::HashMap<String, String>,
-) {
+fn collect_declarations(p: &mut Parser<'_>, out: &mut std::collections::HashMap<String, String>) {
     use cssparser::Token;
     loop {
         let Ok(token) = p.next().cloned() else {
@@ -163,7 +158,7 @@ fn collect_declarations(
                 let value_start = p.position();
                 let _ = p.parse_until_before(cssparser::Delimiter::Semicolon, |i| {
                     while i.next_including_whitespace_and_comments().is_ok() {}
-                    Ok::<_, ParseError<'_, ()>>(())
+                    Ok::<_, ParseError<()>>(())
                 });
                 let value = p.slice_from(value_start).trim();
                 let value = value
@@ -178,7 +173,7 @@ fn collect_declarations(
                     |i| {
                         let applies = name.eq_ignore_ascii_case("media") && query_list_applies(i);
                         while i.next().is_ok() {}
-                        Ok::<_, ParseError<'_, ()>>(applies)
+                        Ok::<_, ParseError<()>>(applies)
                     },
                 );
                 if !applies.unwrap_or(false) {
@@ -189,7 +184,7 @@ fn collect_declarations(
             Token::CurlyBracketBlock => {
                 let _ = p.parse_nested_block(|q| {
                     collect_declarations(q, out);
-                    Ok::<_, ParseError<'_, ()>>(())
+                    Ok::<_, ParseError<()>>(())
                 });
             }
             _ => {}
@@ -260,8 +255,7 @@ fn substitute_vars(css: &str, custom: &std::collections::HashMap<String, String>
 
 /// Parse a bare declaration list — the contents of a `style=""` attribute.
 pub fn parse_declaration_list(css: &str) -> (Vec<Declaration>, Vec<Declaration>) {
-    let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(css);
     let mut declarations = Vec::new();
     let mut important_declarations = Vec::new();
     let mut decl_parser = DeclarationListParser {
@@ -295,11 +289,11 @@ impl<'i> AtRuleParser<'i> for TopLevelRuleParser<'_> {
     type AtRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
         name: cssparser::CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Self::Prelude, ParseError<'i, Self::Error>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Self::Prelude, ParseError<Self::Error>> {
         if name.eq_ignore_ascii_case("font-face") {
             // @font-face has no prelude, just a block
             Ok(AtRulePrelude::FontFace)
@@ -307,16 +301,16 @@ impl<'i> AtRuleParser<'i> for TopLevelRuleParser<'_> {
             Ok(AtRulePrelude::Media(query_list_applies(input)))
         } else {
             // Skip other at-rules
-            Err(input.new_custom_error(()))
+            Err(ParseError::custom(()))
         }
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         prelude: Self::Prelude,
         _start: &cssparser::ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Self::AtRule, ParseError<'i, Self::Error>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Self::AtRule, ParseError<Self::Error>> {
         match prelude {
             AtRulePrelude::FontFace => {
                 if let Some(font_face) = parse_font_face_block(input) {
@@ -341,19 +335,19 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelRuleParser<'_> {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Self::Prelude, ParseError<'i, Self::Error>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Self::Prelude, ParseError<Self::Error>> {
         parse_selector_list(input)
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         prelude: Self::Prelude,
         _start: &cssparser::ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Self::QualifiedRule, ParseError<'i, Self::Error>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
         let mut declarations = Vec::new();
         let mut important_declarations = Vec::new();
         let mut decl_parser = DeclarationListParser {
@@ -377,16 +371,15 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelRuleParser<'_> {
 }
 
 /// Parse a comma-separated list of selectors.
-fn parse_selector_list<'i>(
-    parser: &mut Parser<'i, '_>,
-) -> Result<Vec<Selector<BokoSelectors>>, ParseError<'i, ()>> {
-    let location = parser.current_source_location();
+fn parse_selector_list(
+    parser: &mut Parser<'_>,
+) -> Result<Vec<Selector<BokoSelectors>>, ParseError<()>> {
     let selectors = selectors::parser::SelectorList::parse(
         &BokoSelectors,
         parser,
         selectors::parser::ParseRelative::No,
     )
-    .map_err(|_| location.new_custom_error(()))?;
+    .map_err(|_| ParseError::custom(()))?;
 
     Ok(selectors.slice().to_vec())
 }
@@ -401,21 +394,21 @@ impl<'i> cssparser::AtRuleParser<'i> for DeclarationListParser<'_> {
     type AtRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
         _name: cssparser::CowRcStr<'i>,
-        _input: &mut Parser<'i, 't>,
-    ) -> Result<Self::Prelude, ParseError<'i, Self::Error>> {
-        Err(_input.new_custom_error(()))
+        _input: &mut Parser<'i>,
+    ) -> Result<Self::Prelude, ParseError<Self::Error>> {
+        Err(ParseError::custom(()))
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         _prelude: Self::Prelude,
         _start: &cssparser::ParserState,
-        _input: &mut Parser<'i, 't>,
-    ) -> Result<Self::AtRule, ParseError<'i, Self::Error>> {
-        Err(_input.new_custom_error(()))
+        _input: &mut Parser<'i>,
+    ) -> Result<Self::AtRule, ParseError<Self::Error>> {
+        Err(ParseError::custom(()))
     }
 }
 
@@ -424,20 +417,20 @@ impl<'i> cssparser::QualifiedRuleParser<'i> for DeclarationListParser<'_> {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
-        _input: &mut Parser<'i, 't>,
-    ) -> Result<Self::Prelude, ParseError<'i, Self::Error>> {
-        Err(_input.new_custom_error(()))
+        _input: &mut Parser<'i>,
+    ) -> Result<Self::Prelude, ParseError<Self::Error>> {
+        Err(ParseError::custom(()))
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         _prelude: Self::Prelude,
         _start: &cssparser::ParserState,
-        _input: &mut Parser<'i, 't>,
-    ) -> Result<Self::QualifiedRule, ParseError<'i, Self::Error>> {
-        Err(_input.new_custom_error(()))
+        _input: &mut Parser<'i>,
+    ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
+        Err(ParseError::custom(()))
     }
 }
 
@@ -445,12 +438,12 @@ impl<'i> cssparser::DeclarationParser<'i> for DeclarationListParser<'_> {
     type Declaration = ();
     type Error = ();
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: cssparser::CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _start: &cssparser::ParserState,
-    ) -> Result<Self::Declaration, ParseError<'i, Self::Error>> {
+    ) -> Result<Self::Declaration, ParseError<Self::Error>> {
         let decls = Declaration::parse(&name, input);
         if !decls.is_empty() {
             let important = input.try_parse(cssparser::parse_important).is_ok();
@@ -543,6 +536,16 @@ mod tests {
             .collect();
         assert_eq!(selectors, [".a", ".b", ".c", ".d"]);
         assert_eq!(sheet.font_faces.len(), 1);
+
+        // Blocks nested without end are dropped, not followed off the stack.
+        let deep = 50_000;
+        let css = format!(
+            "{}.x {{ color: red }}{} .y {{ color: red }} .z {{ color: red }}",
+            "@media all {".repeat(deep),
+            "}".repeat(deep),
+        );
+        let last = Stylesheet::parse(&css).rules.pop().expect("a rule");
+        assert_eq!(cssparser::ToCss::to_css_string(&last.selectors[0]), ".z");
     }
 
     /// A dark-mode palette, like any block that does not apply, gives `var()`

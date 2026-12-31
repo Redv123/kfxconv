@@ -20,7 +20,7 @@ pub enum ContentItem {
 /// The mark Kindle Previewer writes for `open-quote` and `close-quote`.
 const QUOTE: &str = "\"";
 
-pub(crate) fn parse_content(input: &mut Parser<'_, '_>) -> Option<Content> {
+pub(crate) fn parse_content(input: &mut Parser<'_>) -> Option<Content> {
     let mut items = Vec::new();
     let mut supported = true;
     let mut seen = false;
@@ -40,14 +40,14 @@ pub(crate) fn parse_content(input: &mut Parser<'_, '_>) -> Option<Content> {
                 let attr = input.parse_nested_block(|i| {
                     let name = i.expect_ident()?.to_string();
                     i.expect_exhausted()?;
-                    Ok::<_, ParseError<'_, ()>>(name)
+                    Ok::<_, ParseError<()>>(name)
                 });
                 items.push(ContentItem::Attr(attr.ok()?));
             }
             Token::Function(_) => {
                 let _ = input.parse_nested_block(|i| {
                     while i.next().is_ok() {}
-                    Ok::<_, ParseError<'_, ()>>(())
+                    Ok::<_, ParseError<()>>(())
                 });
                 supported = false;
             }
@@ -74,11 +74,9 @@ pub(crate) fn parse_content(input: &mut Parser<'_, '_>) -> Option<Content> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cssparser::ParserInput;
 
     fn parse(css: &str) -> Option<Content> {
-        let mut input = ParserInput::new(css);
-        parse_content(&mut Parser::new(&mut input))
+        parse_content(&mut Parser::new(css))
     }
 
     #[test]

@@ -944,7 +944,7 @@ fn matched_specificity(
         .iter()
         .filter(|selector| {
             selector.pseudo_element() == pseudo.as_ref()
-                && selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+                && selectors::matching::matches_selector(selector, 0, None, elem, &mut context)
         })
         .map(Specificity::from_selector)
         .max()

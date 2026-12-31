@@ -18,7 +18,7 @@ use crate::style::parse::values::parse_color;
 /// Macro for generating keyword parser functions.
 macro_rules! keyword_parser {
     ($fn_name:ident, $type:ty) => {
-        pub(crate) fn $fn_name(input: &mut Parser<'_, '_>) -> Option<$type> {
+        pub(crate) fn $fn_name(input: &mut Parser<'_>) -> Option<$type> {
             let token = input.expect_ident_cloned().ok()?;
             <$type>::from_css(token.as_ref())
         }
@@ -43,7 +43,7 @@ keyword_parser!(parse_overflow_wrap, OverflowWrap);
 
 /// Parse a `display` keyword. A `table` box is a block among its siblings; what
 /// makes an element a table is its role.
-pub(crate) fn parse_display(input: &mut Parser<'_, '_>) -> Option<Display> {
+pub(crate) fn parse_display(input: &mut Parser<'_>) -> Option<Display> {
     let token = input.expect_ident_cloned().ok()?;
     match token.as_ref() {
         name if name.eq_ignore_ascii_case("table") => Some(Display::Block),
@@ -52,7 +52,7 @@ pub(crate) fn parse_display(input: &mut Parser<'_, '_>) -> Option<Display> {
 }
 
 /// Parse a `list-style-type` keyword, with the names CSS gives as synonyms.
-pub(crate) fn parse_list_style_type(input: &mut Parser<'_, '_>) -> Option<ListStyleType> {
+pub(crate) fn parse_list_style_type(input: &mut Parser<'_>) -> Option<ListStyleType> {
     list_style_type_keyword(input.expect_ident_cloned().ok()?.as_ref())
 }
 
@@ -70,7 +70,7 @@ keyword_parser!(parse_list_style_position, ListStylePosition);
 keyword_parser!(parse_border_collapse, BorderCollapse);
 /// Parse `vertical-align`. Per spec the keyword is `middle`, but real EPUBs
 /// frequently use `center` (Word-export typo) — treat it as a synonym.
-pub(crate) fn parse_vertical_align(input: &mut Parser<'_, '_>) -> Option<VerticalAlign> {
+pub(crate) fn parse_vertical_align(input: &mut Parser<'_>) -> Option<VerticalAlign> {
     let token = input.expect_ident_cloned().ok()?;
     if token.as_ref().eq_ignore_ascii_case("center") {
         return Some(VerticalAlign::Middle);
@@ -83,7 +83,7 @@ keyword_parser!(parse_line_break, LineBreak);
 /// Parse `text-combine-upright` (and legacy `text-combine`). Accepts the
 /// spec values `none` / `all` plus the legacy IE/EPUB value `horizontal`,
 /// which is semantically equivalent to `all`.
-pub(crate) fn parse_text_combine_upright(input: &mut Parser<'_, '_>) -> Option<TextCombineUpright> {
+pub(crate) fn parse_text_combine_upright(input: &mut Parser<'_>) -> Option<TextCombineUpright> {
     let ident = input.expect_ident_cloned().ok()?;
     match ident.as_ref() {
         "none" => Some(TextCombineUpright::None),
@@ -97,9 +97,7 @@ pub(crate) fn parse_text_combine_upright(input: &mut Parser<'_, '_>) -> Option<T
 /// Parse text-emphasis-position. CSS spec allows the two idents in either
 /// order: `over right`, `right over`, `under left`, `left under`, etc.
 /// `over` is the default vertical position, `right` the default horizontal.
-pub(crate) fn parse_text_emphasis_position(
-    input: &mut Parser<'_, '_>,
-) -> Option<TextEmphasisPosition> {
+pub(crate) fn parse_text_emphasis_position(input: &mut Parser<'_>) -> Option<TextEmphasisPosition> {
     let mut vertical: Option<TextEmphasisOver> = None;
     let mut horizontal: Option<TextEmphasisRight> = None;
     while let Ok(ident) = input.try_parse(|i| i.expect_ident_cloned()) {
@@ -122,7 +120,7 @@ pub(crate) fn parse_text_emphasis_position(
 
 /// Parse `text-emphasis-style`: one or two idents (fill and shape) in either
 /// order, or `none`. Unknown idents are ignored; a bare shape means `filled`.
-pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_, '_>) -> Option<TextEmphasisStyle> {
+pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_>) -> Option<TextEmphasisStyle> {
     use TextEmphasisStyle as T;
     let first = input.expect_ident_cloned().ok()?;
     if first.as_ref() == "none" {
@@ -180,7 +178,7 @@ pub(crate) fn parse_text_emphasis_style(input: &mut Parser<'_, '_>) -> Option<Te
 
 /// Parse the `text-emphasis` shorthand: a style and a color, in either order.
 /// It sets both, so the one left out goes back to its initial value.
-pub(crate) fn parse_text_emphasis_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaration> {
+pub(crate) fn parse_text_emphasis_shorthand(input: &mut Parser<'_>) -> Vec<Declaration> {
     let mut style = None;
     let mut color = None;
     while !at_declaration_end(input) {
@@ -212,7 +210,7 @@ pub(crate) fn parse_text_emphasis_shorthand(input: &mut Parser<'_, '_>) -> Vec<D
 }
 
 /// Parse break-before/break-after values with CSS aliases.
-pub(crate) fn parse_break_value(input: &mut Parser<'_, '_>) -> Option<BreakValue> {
+pub(crate) fn parse_break_value(input: &mut Parser<'_>) -> Option<BreakValue> {
     let token = input.expect_ident_cloned().ok()?;
     match token.as_ref() {
         "auto" => Some(BreakValue::Auto),
@@ -224,7 +222,7 @@ pub(crate) fn parse_break_value(input: &mut Parser<'_, '_>) -> Option<BreakValue
 }
 
 /// Parse break-inside values with CSS aliases.
-pub(crate) fn parse_break_inside(input: &mut Parser<'_, '_>) -> Option<BreakValue> {
+pub(crate) fn parse_break_inside(input: &mut Parser<'_>) -> Option<BreakValue> {
     let token = input.expect_ident_cloned().ok()?;
     match token.as_ref() {
         "auto" => Some(BreakValue::Auto),
@@ -234,7 +232,7 @@ pub(crate) fn parse_break_inside(input: &mut Parser<'_, '_>) -> Option<BreakValu
 }
 
 /// Parse a single border-style value.
-pub(crate) fn parse_border_style_value(input: &mut Parser<'_, '_>) -> Option<BorderStyle> {
+pub(crate) fn parse_border_style_value(input: &mut Parser<'_>) -> Option<BorderStyle> {
     let token = input.try_parse(|i| i.expect_ident_cloned()).ok()?;
     match token.as_ref() {
         "none" | "hidden" => Some(BorderStyle::None),
@@ -252,7 +250,7 @@ pub(crate) fn parse_border_style_value(input: &mut Parser<'_, '_>) -> Option<Bor
 
 /// Parse the list-style shorthand: list-style-type, list-style-position, list-style-image
 /// We only care about type and position (image is not supported).
-pub(crate) fn parse_list_style_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaration> {
+pub(crate) fn parse_list_style_shorthand(input: &mut Parser<'_>) -> Vec<Declaration> {
     let mut list_style_type = None;
     let mut list_style_position = None;
 

@@ -1,7 +1,7 @@
 //! Which media queries a Kindle book is drawn under, as Kindle Previewer
 //! answers them.
 
-use cssparser::{CowRcStr, ParseError, Parser, ParserInput, Token};
+use cssparser::{CowRcStr, ParseError, Parser, Token};
 
 /// The page a query measures, in CSS pixels. Previewer applies
 /// `(min-width:100px)` and `(max-width:600px)` but not `(min-width:480px)`,
@@ -11,12 +11,11 @@ const PAGE_HEIGHT: f32 = 638.0;
 
 /// Whether the media query list `text` applies; an empty one does.
 pub(crate) fn media_applies(text: &str) -> bool {
-    let mut input = ParserInput::new(text);
-    query_list_applies(&mut Parser::new(&mut input))
+    query_list_applies(&mut Parser::new(text))
 }
 
 /// [`media_applies`] over the rest of `input`, all of which is consumed.
-pub(super) fn query_list_applies(input: &mut Parser<'_, '_>) -> bool {
+pub(super) fn query_list_applies(input: &mut Parser<'_>) -> bool {
     if input.is_exhausted() {
         return true;
     }
@@ -27,7 +26,7 @@ pub(super) fn query_list_applies(input: &mut Parser<'_, '_>) -> bool {
             .unwrap_or(false);
         // A query that fails to parse is skipped; the list goes on.
         while query.next().is_ok() {}
-        Ok::<_, ParseError<'_, ()>>(())
+        Ok::<_, ParseError<()>>(())
     });
     applies
 }
@@ -36,7 +35,7 @@ pub(super) fn query_list_applies(input: &mut Parser<'_, '_>) -> bool {
 ///
 /// Previewer applies no query that joins two conditions, unless one of them is
 /// `all`.
-fn query_applies<'i>(input: &mut Parser<'i, '_>) -> Result<bool, ParseError<'i, ()>> {
+fn query_applies(input: &mut Parser<'_>) -> Result<bool, ParseError<()>> {
     if let Ok(feature) = input.try_parse(feature_applies) {
         return Ok(feature && input.is_exhausted() || joined(input)?);
     }
@@ -62,13 +61,13 @@ fn query_applies<'i>(input: &mut Parser<'i, '_>) -> Result<bool, ParseError<'i, 
 }
 
 /// Consume the rest of a query that joins conditions: it does not apply.
-fn joined<'i>(input: &mut Parser<'i, '_>) -> Result<bool, ParseError<'i, ()>> {
+fn joined(input: &mut Parser<'_>) -> Result<bool, ParseError<()>> {
     while input.next().is_ok() {}
     Ok(false)
 }
 
 /// A parenthesised feature: `(color)`, `(max-width: 600px)`.
-fn feature_applies<'i>(input: &mut Parser<'i, '_>) -> Result<bool, ParseError<'i, ()>> {
+fn feature_applies(input: &mut Parser<'_>) -> Result<bool, ParseError<()>> {
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|f| {
         let name = f.expect_ident()?.clone();
@@ -82,7 +81,7 @@ fn feature_applies<'i>(input: &mut Parser<'i, '_>) -> Result<bool, ParseError<'i
     })
 }
 
-fn feature_value_applies(name: &CowRcStr<'_>, value: &mut Parser<'_, '_>) -> bool {
+fn feature_value_applies(name: &CowRcStr<'_>, value: &mut Parser<'_>) -> bool {
     let name = name.to_ascii_lowercase();
     match name.as_str() {
         "orientation" => return value.expect_ident_matching("portrait").is_ok(),
@@ -109,7 +108,7 @@ fn feature_value_applies(name: &CowRcStr<'_>, value: &mut Parser<'_, '_>) -> boo
     })
 }
 
-fn length_px(value: &mut Parser<'_, '_>) -> Option<f32> {
+fn length_px(value: &mut Parser<'_>) -> Option<f32> {
     let Ok(Token::Dimension { value, unit, .. }) = value.next() else {
         return None;
     };
@@ -125,7 +124,7 @@ fn length_px(value: &mut Parser<'_, '_>) -> Option<f32> {
     Some(value * px)
 }
 
-fn ratio(value: &mut Parser<'_, '_>) -> Option<f32> {
+fn ratio(value: &mut Parser<'_>) -> Option<f32> {
     let width = value.expect_number().ok()?;
     value.expect_delim('/').ok()?;
     let height = value.expect_number().ok()?;

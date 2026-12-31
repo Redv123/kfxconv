@@ -136,8 +136,6 @@ impl cssparser::ToCss for PseudoElement {
 }
 
 impl selectors::parser::PseudoElement for PseudoElement {
-    type Impl = BokoSelectors;
-
     fn accepts_state_pseudo_classes(&self) -> bool {
         false
     }
@@ -158,8 +156,6 @@ pub enum NonTSPseudoClass {
 }
 
 impl selectors::parser::NonTSPseudoClass for NonTSPseudoClass {
-    type Impl = BokoSelectors;
-
     fn is_active_or_hover(&self) -> bool {
         matches!(self, Self::Hover | Self::Active)
     }
@@ -183,36 +179,34 @@ impl cssparser::ToCss for NonTSPseudoClass {
 
 impl<'i> selectors::parser::Parser<'i> for BokoSelectors {
     type Impl = BokoSelectors;
-    type Error = SelectorParseErrorKind<'i>;
+    type Error = SelectorParseErrorKind;
 
     fn parse_non_ts_pseudo_class(
         &self,
-        location: cssparser::SourceLocation,
-        name: cssparser::CowRcStr<'i>,
-    ) -> Result<NonTSPseudoClass, cssparser::ParseError<'i, Self::Error>> {
-        cssparser::match_ignore_ascii_case! { &name,
+        name: &str,
+    ) -> Result<NonTSPseudoClass, cssparser::ParseError<Self::Error>> {
+        cssparser::match_ignore_ascii_case! { name,
             "link" | "any-link" => Ok(NonTSPseudoClass::Link),
             "visited" => Ok(NonTSPseudoClass::Visited),
             "hover" => Ok(NonTSPseudoClass::Hover),
             "active" => Ok(NonTSPseudoClass::Active),
             "focus" => Ok(NonTSPseudoClass::Focus),
-            _ => Err(location.new_custom_error(
-                SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
+            _ => Err(cssparser::ParseError::custom(
+                SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
             )),
         }
     }
 
     fn parse_pseudo_element(
         &self,
-        location: cssparser::SourceLocation,
-        name: cssparser::CowRcStr<'i>,
-    ) -> Result<PseudoElement, cssparser::ParseError<'i, Self::Error>> {
-        cssparser::match_ignore_ascii_case! { &name,
+        name: &str,
+    ) -> Result<PseudoElement, cssparser::ParseError<Self::Error>> {
+        cssparser::match_ignore_ascii_case! { name,
             "before" => Ok(PseudoElement::Before),
             "after" => Ok(PseudoElement::After),
             "first-letter" => Ok(PseudoElement::FirstLetter),
-            _ => Err(location.new_custom_error(
-                SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
+            _ => Err(cssparser::ParseError::custom(
+                SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
             )),
         }
     }
@@ -498,10 +492,9 @@ mod tests {
         s: &str,
     ) -> Result<
         selectors::parser::Selector<BokoSelectors>,
-        cssparser::ParseError<'_, SelectorParseErrorKind<'_>>,
+        cssparser::ParseError<SelectorParseErrorKind>,
     > {
-        let mut parser_input = cssparser::ParserInput::new(s);
-        let mut parser = cssparser::Parser::new(&mut parser_input);
+        let mut parser = cssparser::Parser::new(s);
         selectors::parser::Selector::parse(&BokoSelectors, &mut parser)
     }
 
@@ -518,7 +511,7 @@ mod tests {
             selectors::matching::NeedsSelectorFlags::No,
             selectors::matching::MatchingForInvalidation::No,
         );
-        selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+        selectors::matching::matches_selector(selector, 0, None, elem, &mut context)
     }
 
     #[test]

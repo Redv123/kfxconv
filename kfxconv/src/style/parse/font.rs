@@ -9,7 +9,7 @@ use crate::style::properties::{FontStyle, FontVariant, FontWeight, Length};
 use super::keywords::{parse_font_style, parse_font_variant};
 
 /// Parse font-size value (handles lengths, percentages, and keywords).
-pub(crate) fn parse_font_size(input: &mut Parser<'_, '_>) -> Option<Length> {
+pub(crate) fn parse_font_size(input: &mut Parser<'_>) -> Option<Length> {
     match input.next().ok()? {
         Token::Dimension { value, unit, .. } => {
             let length = match unit.as_ref() {
@@ -51,7 +51,7 @@ pub(crate) fn parse_font_size(input: &mut Parser<'_, '_>) -> Option<Length> {
 /// Parse a `line-height`. A number, the multiple descendants inherit, is an
 /// [`Length::Em`]; `em` and `%`, whose computed height they inherit, are a
 /// [`Length::Percent`] of the font size.
-pub(crate) fn parse_line_height(input: &mut Parser<'_, '_>) -> Option<Length> {
+pub(crate) fn parse_line_height(input: &mut Parser<'_>) -> Option<Length> {
     match input.next().ok()? {
         Token::Dimension { value, unit, .. } => {
             let length = match unit.as_ref() {
@@ -72,7 +72,7 @@ pub(crate) fn parse_line_height(input: &mut Parser<'_, '_>) -> Option<Length> {
     }
 }
 
-pub(crate) fn parse_font_weight(input: &mut Parser<'_, '_>) -> Option<FontWeight> {
+pub(crate) fn parse_font_weight(input: &mut Parser<'_>) -> Option<FontWeight> {
     if let Ok(token) = input.try_parse(|i| i.expect_ident_cloned()) {
         let weight = match token.as_ref() {
             "normal" => FontWeight::NORMAL,
@@ -101,19 +101,17 @@ pub(crate) fn parse_font_weight(input: &mut Parser<'_, '_>) -> Option<FontWeight
 /// Run an Option-returning parser under `try_parse` so the input rewinds
 /// when the value doesn't match.
 fn try_opt<'i, T>(
-    input: &mut Parser<'i, '_>,
-    f: impl FnOnce(&mut Parser<'i, '_>) -> Option<T>,
+    input: &mut Parser<'i>,
+    f: impl FnOnce(&mut Parser<'i>) -> Option<T>,
 ) -> Option<T> {
     input
-        .try_parse(|i| -> Result<T, ParseError<'i, ()>> {
-            f(i).ok_or_else(|| i.new_custom_error(()))
-        })
+        .try_parse(|i| -> Result<T, ParseError<()>> { f(i).ok_or_else(|| ParseError::custom(())) })
         .ok()
 }
 
 /// Parse the `font` shorthand:
 /// `[ <style> || <variant> || <weight> || <stretch> ]? <size> [ / <line-height> ]? <family>#`
-pub(crate) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaration> {
+pub(crate) fn parse_font_shorthand(input: &mut Parser<'_>) -> Vec<Declaration> {
     let mut style: Option<FontStyle> = None;
     let mut variant: Option<FontVariant> = None;
     let mut weight: Option<FontWeight> = None;
@@ -167,9 +165,9 @@ pub(crate) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaratio
     };
 
     let line_height = input
-        .try_parse(|i| -> Result<Length, ParseError<'_, ()>> {
+        .try_parse(|i| -> Result<Length, ParseError<()>> {
             i.expect_delim('/')?;
-            parse_line_height(i).ok_or_else(|| i.new_custom_error(()))
+            parse_line_height(i).ok_or_else(|| ParseError::custom(()))
         })
         .ok();
 
@@ -188,7 +186,7 @@ pub(crate) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaratio
     ]
 }
 
-pub(crate) fn parse_font_family(input: &mut Parser<'_, '_>) -> Option<String> {
+pub(crate) fn parse_font_family(input: &mut Parser<'_>) -> Option<String> {
     let mut families = Vec::new();
 
     while let Some(name) = parse_one_family_name(input) {
@@ -209,7 +207,7 @@ pub(crate) fn parse_font_family(input: &mut Parser<'_, '_>) -> Option<String> {
 /// One `<family-name>`: a quoted string verbatim, or the run of identifiers an
 /// unquoted name is written as (`Garamond Premier Pro Caption`), joined on
 /// single spaces so both sides of a `@font-face` match spell it the same way.
-fn parse_one_family_name(input: &mut Parser<'_, '_>) -> Option<String> {
+fn parse_one_family_name(input: &mut Parser<'_>) -> Option<String> {
     if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
         return Some(s.to_string());
     }
@@ -227,7 +225,7 @@ fn parse_one_family_name(input: &mut Parser<'_, '_>) -> Option<String> {
 // ============================================================================
 
 /// Parse a @font-face block and return a FontFace if successful.
-pub(crate) fn parse_font_face_block(input: &mut Parser<'_, '_>) -> Option<FontFace> {
+pub(crate) fn parse_font_face_block(input: &mut Parser<'_>) -> Option<FontFace> {
     let mut font_family: Option<String> = None;
     let mut font_weight = FontWeight::NORMAL;
     let mut font_style = FontStyle::Normal;
@@ -279,13 +277,13 @@ pub(crate) fn parse_font_face_block(input: &mut Parser<'_, '_>) -> Option<FontFa
 }
 
 /// Parse src value in @font-face: url(...) or local(...).
-fn parse_font_face_src(input: &mut Parser<'_, '_>) -> Option<String> {
+fn parse_font_face_src(input: &mut Parser<'_>) -> Option<String> {
     // url() is the one supported form.
     if let Ok(url) = input.try_parse(|i| i.expect_url_or_string()) {
         return Some(url.as_ref().to_string());
     }
     // Try parsing url() function with string argument
-    if let Ok(url) = input.try_parse(|i| -> Result<String, ParseError<'_, ()>> {
+    if let Ok(url) = input.try_parse(|i| -> Result<String, ParseError<()>> {
         i.expect_function_matching("url")?;
         let url_str = i.parse_nested_block(|nested| {
             nested

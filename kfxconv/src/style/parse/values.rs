@@ -16,7 +16,7 @@ pub struct TextDecorationValue {
     pub overline: bool,
 }
 
-pub(crate) fn parse_color(input: &mut Parser<'_, '_>) -> Option<Color> {
+pub(crate) fn parse_color(input: &mut Parser<'_>) -> Option<Color> {
     // Try named colors first: every CSS named colour (`steelblue`, `olive`…),
     // matched ASCII-case-insensitively as CSS idents are.
     if let Ok(token) = input.try_parse(|i| i.expect_ident_cloned()) {
@@ -35,10 +35,10 @@ pub(crate) fn parse_color(input: &mut Parser<'_, '_>) -> Option<Color> {
 
     // Try ID token (which is how cssparser parses hex colors like #ff0000)
     // Or Hash token (for colors starting with digits like #222299)
-    if let Ok(hash) = input.try_parse(|i| -> Result<_, ParseError<'_, ()>> {
+    if let Ok(hash) = input.try_parse(|i| -> Result<_, ParseError<()>> {
         match i.next()? {
             Token::IDHash(h) | Token::Hash(h) => Ok(h.clone()),
-            _ => Err(i.new_custom_error(())),
+            _ => Err(ParseError::custom(())),
         }
     }) && let Some(color) = parse_hex_color(hash.as_ref())
     {
@@ -68,7 +68,7 @@ pub(crate) struct BackgroundShorthand {
 }
 
 /// Parse the CSS `background` shorthand.
-pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> BackgroundShorthand {
+pub(crate) fn parse_background_shorthand(input: &mut Parser<'_>) -> BackgroundShorthand {
     let mut out = BackgroundShorthand::default();
     // Positional keywords bind to an axis by order, not by name: `center` on
     // its own means both axes, `center bottom` means x then y. Collect them
@@ -81,8 +81,7 @@ pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> Backgrou
     loop {
         // Try to parse a color if we haven't found one yet
         if out.color.is_none()
-            && let Ok(c) =
-                input.try_parse(|i| parse_color(i).ok_or(i.new_custom_error::<_, ()>(())))
+            && let Ok(c) = input.try_parse(|i| parse_color(i).ok_or(ParseError::<()>::custom(())))
         {
             out.color = Some(c);
             continue;
@@ -97,14 +96,12 @@ pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> Backgrou
 
         // Skip over functions like linear-gradient() etc.
         if input
-            .try_parse(|i: &mut Parser<'_, '_>| {
+            .try_parse(|i: &mut Parser<'_>| {
                 let _ = i.expect_function()?;
-                i.parse_nested_block(
-                    |nested: &mut Parser<'_, '_>| -> Result<(), ParseError<'_, ()>> {
-                        while nested.next().is_ok() {}
-                        Ok(())
-                    },
-                )
+                i.parse_nested_block(|nested: &mut Parser<'_>| -> Result<(), ParseError<()>> {
+                    while nested.next().is_ok() {}
+                    Ok(())
+                })
             })
             .is_ok()
         {
@@ -143,7 +140,7 @@ pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> Backgrou
                 // `none` carry nothing the IR models.
                 "auto" | "scroll" | "fixed" | "local" | "padding-box" | "border-box"
                 | "content-box" | "none" => Kw::Ignored,
-                _ => return Err(i.new_custom_error::<_, ()>(())),
+                _ => return Err(ParseError::<()>::custom(())),
             })
         }) {
             match kw {
@@ -157,8 +154,7 @@ pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> Backgrou
 
         // Lengths and percentages: position offsets before the `/`, the
         // explicit size after it.
-        if let Ok(len) = input.try_parse(|i| parse_length(i).ok_or(i.new_custom_error::<_, ()>(())))
-        {
+        if let Ok(len) = input.try_parse(|i| parse_length(i).ok_or(ParseError::<()>::custom(()))) {
             if size_follows {
                 out.size = Some(match out.size {
                     // Second value completes the pair; `Length::Auto` stands
@@ -182,7 +178,7 @@ pub(crate) fn parse_background_shorthand(input: &mut Parser<'_, '_>) -> Backgrou
         if input
             .try_parse(|i| match i.next()? {
                 Token::Dimension { .. } | Token::Percentage { .. } | Token::Number { .. } => Ok(()),
-                _ => Err(i.new_custom_error::<_, ()>(())),
+                _ => Err(ParseError::<()>::custom(())),
             })
             .is_ok()
         {
@@ -263,7 +259,7 @@ pub(crate) enum Axis {
 /// Parse a bare `url(...)` value (`background-image`). Returns the target as
 /// written; `none` and gradients yield `None`, since the IR carries only a
 /// single raster reference.
-pub(crate) fn parse_url_value(input: &mut Parser<'_, '_>) -> Option<String> {
+pub(crate) fn parse_url_value(input: &mut Parser<'_>) -> Option<String> {
     input
         .try_parse(|i| i.expect_url().map(|u| u.as_ref().to_string()))
         .ok()
@@ -272,35 +268,35 @@ pub(crate) fn parse_url_value(input: &mut Parser<'_, '_>) -> Option<String> {
 /// Parse a `background-repeat` value. The two-value form (`no-repeat repeat`)
 /// collapses to its horizontal component, which is what the axis-less IR
 /// field can express.
-pub(crate) fn parse_background_repeat(input: &mut Parser<'_, '_>) -> Option<BackgroundRepeat> {
+pub(crate) fn parse_background_repeat(input: &mut Parser<'_>) -> Option<BackgroundRepeat> {
     let ident = input.try_parse(|i| i.expect_ident_cloned()).ok()?;
     BackgroundRepeat::from_css(&ident.to_ascii_lowercase())
 }
 
 /// Parse a `background-size` value: `cover`, `contain`, or one/two
 /// lengths where a missing second axis is `auto`.
-pub(crate) fn parse_background_size(input: &mut Parser<'_, '_>) -> Option<BackgroundSize> {
+pub(crate) fn parse_background_size(input: &mut Parser<'_>) -> Option<BackgroundSize> {
     if let Ok(kw) = input.try_parse(|i| {
         let ident = i.expect_ident()?;
         Ok(match ident.as_ref() {
             "cover" => BackgroundSize::Cover,
             "contain" => BackgroundSize::Contain,
             "auto" => BackgroundSize::Auto,
-            _ => return Err(i.new_custom_error::<_, ()>(())),
+            _ => return Err(ParseError::<()>::custom(())),
         })
     }) {
         return Some(kw);
     }
     let x = parse_length(input)?;
     let y = input
-        .try_parse(|i| parse_length(i).ok_or(i.new_custom_error::<_, ()>(())))
+        .try_parse(|i| parse_length(i).ok_or(ParseError::<()>::custom(())))
         .unwrap_or(Length::Auto);
     Some(BackgroundSize::Explicit(x, y))
 }
 
 /// Parse a `background-position` value into its two axes.
 pub(crate) fn parse_background_position(
-    input: &mut Parser<'_, '_>,
+    input: &mut Parser<'_>,
 ) -> (Option<Length>, Option<Length>) {
     let mut parts = Vec::new();
     while let Some(part) = parse_position_component(input) {
@@ -310,10 +306,7 @@ pub(crate) fn parse_background_position(
 }
 
 /// Parse a single-axis `background-position-x` / `-y` value.
-pub(crate) fn parse_background_position_axis(
-    input: &mut Parser<'_, '_>,
-    axis: Axis,
-) -> Option<Length> {
+pub(crate) fn parse_background_position_axis(input: &mut Parser<'_>, axis: Axis) -> Option<Length> {
     let part = parse_position_component(input)?;
     let (x, y) = resolve_position(&[part]);
     match axis {
@@ -323,7 +316,7 @@ pub(crate) fn parse_background_position_axis(
 }
 
 /// Parse one keyword or length of a position value.
-fn parse_position_component(input: &mut Parser<'_, '_>) -> Option<PositionComponent> {
+fn parse_position_component(input: &mut Parser<'_>) -> Option<PositionComponent> {
     if let Ok(part) = input.try_parse(|i| {
         let ident = i.expect_ident()?;
         Ok(match ident.as_ref() {
@@ -332,12 +325,12 @@ fn parse_position_component(input: &mut Parser<'_, '_>) -> Option<PositionCompon
             "top" => PositionComponent::Vertical(0.0),
             "bottom" => PositionComponent::Vertical(100.0),
             "center" => PositionComponent::Either(50.0),
-            _ => return Err(i.new_custom_error::<_, ()>(())),
+            _ => return Err(ParseError::<()>::custom(())),
         })
     }) {
         return Some(part);
     }
-    match input.try_parse(|i| parse_length(i).ok_or(i.new_custom_error::<_, ()>(()))) {
+    match input.try_parse(|i| parse_length(i).ok_or(ParseError::<()>::custom(()))) {
         Ok(Length::Percent(p)) => Some(PositionComponent::Either(p)),
         Ok(other) => Some(PositionComponent::Length(other)),
         Err(_) => None,
@@ -346,7 +339,7 @@ fn parse_position_component(input: &mut Parser<'_, '_>) -> Option<PositionCompon
 
 /// Parse the layers of a `text-shadow`, or of a `box-shadow` (`boxed`), which
 /// takes a spread and `inset` too. One bad layer makes the whole value invalid.
-pub(crate) fn parse_shadows(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Vec<Shadow>> {
+pub(crate) fn parse_shadows(input: &mut Parser<'_>, boxed: bool) -> Option<Vec<Shadow>> {
     let mut layers = Vec::new();
     if input
         .try_parse(|i| i.expect_ident_matching("none"))
@@ -368,7 +361,7 @@ pub(crate) fn parse_shadows(input: &mut Parser<'_, '_>, boxed: bool) -> Option<V
 
 /// One layer: two to four lengths in a row, with the color and `inset` at
 /// either end.
-fn parse_shadow(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Shadow> {
+fn parse_shadow(input: &mut Parser<'_>, boxed: bool) -> Option<Shadow> {
     let mut lengths: Vec<Length> = Vec::new();
     let mut color = None;
     let mut inset = false;
@@ -387,8 +380,7 @@ fn parse_shadow(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Shadow> {
         {
             color = Some(None);
         } else if color.is_none()
-            && let Ok(c) =
-                input.try_parse(|i| parse_color(i).ok_or(i.new_custom_error::<_, ()>(())))
+            && let Ok(c) = input.try_parse(|i| parse_color(i).ok_or(ParseError::<()>::custom(())))
         {
             color = Some(Some(c));
         } else if lengths.is_empty() {
@@ -396,7 +388,7 @@ fn parse_shadow(input: &mut Parser<'_, '_>, boxed: bool) -> Option<Shadow> {
             while lengths.len() < most
                 && let Ok(length) = input.try_parse(|i| match parse_length(i) {
                     Some(Length::Auto | Length::Percent(_)) | None => {
-                        Err(i.new_custom_error::<_, ()>(()))
+                        Err(ParseError::<()>::custom(()))
                     }
                     Some(length) => Ok(length),
                 })
@@ -444,11 +436,10 @@ fn parse_hex_color(hex: &str) -> Option<Color> {
 }
 
 /// Parse `rgb()` or `rgba()`, with an optional alpha after a `,` or a `/`.
-fn parse_rgb_function<'i, 't>(input: &mut Parser<'i, 't>) -> Result<Color, ParseError<'i, ()>> {
-    let location = input.current_source_location();
+fn parse_rgb_function(input: &mut Parser<'_>) -> Result<Color, ParseError<()>> {
     let name = input.expect_function()?.clone();
     if !name.eq_ignore_ascii_case("rgb") && !name.eq_ignore_ascii_case("rgba") {
-        return Err(location.new_custom_error(()));
+        return Err(ParseError::custom(()));
     }
     input.parse_nested_block(|input| {
         let r = parse_color_component(input)?;
@@ -474,28 +465,26 @@ fn parse_rgb_function<'i, 't>(input: &mut Parser<'i, 't>) -> Result<Color, Parse
 }
 
 /// Parse an alpha component: 0..1 or a percentage, scaled to 0..255.
-fn parse_alpha_component<'i, 't>(input: &mut Parser<'i, 't>) -> Result<u8, ParseError<'i, ()>> {
-    let location = input.current_source_location();
+fn parse_alpha_component(input: &mut Parser<'_>) -> Result<u8, ParseError<()>> {
     let unit = match input.next()? {
         Token::Number { value, .. } => *value,
         Token::Percentage { unit_value, .. } => *unit_value,
-        _ => return Err(location.new_custom_error(())),
+        _ => return Err(ParseError::custom(())),
     };
     Ok((unit.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-fn parse_color_component<'i, 't>(input: &mut Parser<'i, 't>) -> Result<u8, ParseError<'i, ()>> {
-    let location = input.current_source_location();
+fn parse_color_component(input: &mut Parser<'_>) -> Result<u8, ParseError<()>> {
     match input.next()? {
         Token::Number { value, .. } => Ok(value.round().clamp(0.0, 255.0) as u8),
         Token::Percentage { unit_value, .. } => {
             Ok((unit_value * 255.0).round().clamp(0.0, 255.0) as u8)
         }
-        _ => Err(location.new_custom_error(())),
+        _ => Err(ParseError::custom(())),
     }
 }
 
-pub(crate) fn parse_length(input: &mut Parser<'_, '_>) -> Option<Length> {
+pub(crate) fn parse_length(input: &mut Parser<'_>) -> Option<Length> {
     match input.next().ok()? {
         Token::Dimension { value, unit, .. } => {
             let length = match unit.as_ref() {
@@ -538,7 +527,7 @@ pub(crate) fn parse_length(input: &mut Parser<'_, '_>) -> Option<Length> {
 }
 
 /// Parse a length value or the `normal` keyword (-> 0px).
-pub(crate) fn parse_length_or_normal(input: &mut Parser<'_, '_>) -> Option<Length> {
+pub(crate) fn parse_length_or_normal(input: &mut Parser<'_>) -> Option<Length> {
     if let Ok(ident) = input.try_parse(|i| i.expect_ident_cloned())
         && ident.as_ref() == "normal"
     {
@@ -547,7 +536,7 @@ pub(crate) fn parse_length_or_normal(input: &mut Parser<'_, '_>) -> Option<Lengt
     parse_length(input)
 }
 
-pub(crate) fn parse_integer(input: &mut Parser<'_, '_>) -> Option<u32> {
+pub(crate) fn parse_integer(input: &mut Parser<'_>) -> Option<u32> {
     if let Ok(Token::Number {
         int_value: Some(v), ..
     }) = input.next().cloned()
@@ -558,7 +547,7 @@ pub(crate) fn parse_integer(input: &mut Parser<'_, '_>) -> Option<u32> {
     None
 }
 
-pub(crate) fn parse_text_decoration(input: &mut Parser<'_, '_>) -> Option<TextDecorationValue> {
+pub(crate) fn parse_text_decoration(input: &mut Parser<'_>) -> Option<TextDecorationValue> {
     let mut result = TextDecorationValue::default();
     let mut found = false;
     while let Ok(token) = input.try_parse(|i| i.expect_ident_cloned()) {

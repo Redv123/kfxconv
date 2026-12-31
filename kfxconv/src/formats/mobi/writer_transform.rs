@@ -3,7 +3,7 @@
 //! Uses single-pass processing and avoids allocations where possible.
 
 use bstr::ByteSlice;
-use cssparser::{ParseError, Parser, ParserInput, Token};
+use cssparser::{ParseError, Parser, Token};
 use memchr::memmem;
 use std::collections::HashMap;
 
@@ -607,8 +607,7 @@ fn drop_missing_font_sources(css: &[u8]) -> Vec<u8> {
         let Some(open) = rest[start..].find('{').map(|i| start + i + 1) else {
             break;
         };
-        let mut input = ParserInput::new(&rest[open..]);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(&rest[open..]);
         let (body, len) = font_face_body(&mut parser);
         out.push_str(&rest[..start]);
         if let Some(body) = body {
