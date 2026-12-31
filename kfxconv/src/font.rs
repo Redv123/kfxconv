@@ -93,8 +93,11 @@ fn glyph_of(face: &FontRef, c: char) -> Option<GlyphId> {
             };
             (unicode && !matches!(subtable, CmapSubtable::Format13(_))).then_some(subtable)
         })
-        .find_map(|subtable| subtable.map_codepoint(c))
-        .filter(|glyph| *glyph != GlyphId::NOTDEF)
+        .find_map(|subtable| {
+            subtable
+                .map_codepoint(c)
+                .filter(|glyph| *glyph != GlyphId::NOTDEF)
+        })
 }
 
 #[cfg(test)]
@@ -387,6 +390,18 @@ pub(crate) mod tests {
         assert!(!face.covers_cluster("\u{200D}"));
         assert_eq!(face.outlines(), Outlines::TrueType);
         assert!(!face.has_color_bitmaps());
+
+        // A subtable that maps `a` to `.notdef` leaves it to the next one.
+        let mut cmap = Vec::new();
+        for v in [0u16, 2, 0, 3, 0, 20, 0, 4, 0, 32] {
+            push_u16(&mut cmap, v);
+        }
+        for v in [6u16, 12, 0, u16::from(b'a'), 1, 0] {
+            push_u16(&mut cmap, v);
+        }
+        cmap.extend(cmap_format12(&BTreeMap::from([(u32::from('a'), 1)])));
+        let data = squares(2, cmap);
+        assert!(Face::parse(&data, 0).unwrap().covers('a'));
 
         let color = color_face(20);
         let face = Face::parse(&color, 0).unwrap();
