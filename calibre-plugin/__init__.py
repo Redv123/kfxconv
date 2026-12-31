@@ -36,7 +36,10 @@ SET_UP_DICTIONARY = (
     '<li>On the KFX output page, set <b>Japanese dictionaries folder</b> to the unzipped folder named '
     '<b>dictionaries</b>. The dictionary is in the <b>japanese</b> folder inside it.</li></ol>'
     '<p>If you have your own Kindle Japanese dictionary, put it in the <b>japanese</b> folder too.</p>')
-LEAVE_EMPTY = '<p>To convert without a dictionary, leave that setting empty.</p>'
+ADD_IPADIC = (
+    f'<p>To set it up:</p><ol>{DOWNLOAD}'
+    '<li>Open the unzipped folder <b>dictionaries</b>, then <b>japanese</b>, and copy the <b>ipadic</b> folder in it '
+    'next to your Kindle dictionary.</li></ol>')
 
 
 def japanese_dictionaries(folder):
@@ -83,20 +86,21 @@ def is_kindle_dictionary(path):
     return head[60:68] == b'BOOKMOBI' and language[3:] == b'\x11'
 
 
-def dictionary_problem(folder):
-    """The title and text to show for a folder that Japanese text cannot be segmented with, or None."""
+def lone_kindle_dictionary(folder):
+    """The folder of a Kindle dictionary that has no IPADIC next to it to segment with, or None."""
     japanese, ipadic = japanese_dictionaries(folder)
-    if ipadic:
+    if not ipadic and any(is_kindle_dictionary(os.path.join(japanese, name)) for name in list_folder(japanese)):
+        return japanese
+    return None
+
+
+def dictionary_problem(folder):
+    """The title and text to show for a folder with no dictionary at all, or None."""
+    if japanese_dictionaries(folder)[1] or lone_kindle_dictionary(folder):
         return None
-    if any(is_kindle_dictionary(os.path.join(japanese, name)) for name in list_folder(japanese)):
-        return 'One more dictionary needed', (
-            f'<p>Your Kindle dictionary was found in:<br><b>{html.escape(japanese)}</b></p>'
-            '<p>One more dictionary is needed, to tell where each Japanese word starts and ends:</p>'
-            f'<ol>{DOWNLOAD}<li>Open the unzipped folder <b>dictionaries</b>, then <b>japanese</b>, and copy the '
-            f'<b>ipadic</b> folder in it next to your Kindle dictionary.</li></ol>{LEAVE_EMPTY}')
     return 'Japanese dictionary not found', (
         f'<p>There is no Japanese dictionary in the folder you chose:<br><b>{html.escape(folder)}</b></p>'
-        f'{SET_UP_DICTIONARY}{LEAVE_EMPTY}')
+        f'{SET_UP_DICTIONARY}<p>To convert without a dictionary, leave that setting empty.</p>')
 
 
 def is_japanese(languages):
@@ -252,7 +256,7 @@ class KFXConvOutput(OutputFormatPlugin):
             self.run_kfxconv(kfxconv, epub, os.path.abspath(output), opts, log)
 
     def check_dictionaries(self, oeb_book, opts):
-        """Stop a Japanese book whose dictionaries folder lacks IPADIC, and tell the user how to set it up."""
+        """Stop a Japanese book whose dictionaries folder has no dictionary, and tell the user how to set it up."""
         if not opts.kfx_dictionaries or not is_japanese(oeb_book.metadata.language):
             return
         problem = dictionary_problem(opts.kfx_dictionaries)

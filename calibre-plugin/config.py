@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The KFX output page of Calibre's conversion dialog."""
 
+import html
+
 from calibre.gui2 import choose_dir, error_dialog, gprefs
 from calibre.gui2.convert import Widget
 from calibre.gui2.dialogs.message_box import MessageBox
-from calibre_plugins.kfxconv_output import SET_UP_DICTIONARY, dictionary_problem, is_japanese
+from calibre_plugins.kfxconv_output import (
+    ADD_IPADIC, SET_UP_DICTIONARY, dictionary_problem, is_japanese, lone_kindle_dictionary)
 from qt.core import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget
 
-# Calibre's list of questions not to ask again, which its preferences can clear, and the name of ours in it.
+# Calibre's list of questions not to ask again, which its preferences can clear, and the names of ours in it.
 SKIPPED_QUESTIONS = 'questions_to_auto_skip'
 CONVERT_WITHOUT_DICTIONARY = 'kfxconv_convert_without_japanese_dictionary'
+CONVERT_WITHOUT_IPADIC = 'kfxconv_convert_without_ipadic'
+NO_WORDS = 'You can still convert the book, but selecting text on the Kindle will not pick out whole words to look up.'
 CUSTOM = 'custom'
 ORIGINAL = 'original'
 SIZES = (
@@ -142,21 +147,32 @@ class PluginWidget(Widget):
         if self.db is not None and self.book_id is not None:
             japanese = is_japanese(self.db.new_api.field_for('languages', self.book_id) or ())
         folder = self.opt_kfx_dictionaries.text().strip()
-        if folder:
-            return japanese is False or self.check_folder(folder)
-        return not japanese or self.convert_without_dictionary()
+        if folder and japanese is not False and not self.check_folder(folder):
+            return False
+        if not japanese:
+            return True
+        if not folder:
+            return self.convert_anyway(
+                CONVERT_WITHOUT_DICTIONARY, 'Convert without a Japanese dictionary?',
+                f'<p>This is a Japanese book, but no Japanese dictionary is set up. {NO_WORDS}</p>{SET_UP_DICTIONARY}')
+        lone = lone_kindle_dictionary(folder)
+        return not lone or self.convert_anyway(
+            CONVERT_WITHOUT_IPADIC, 'Convert without the main dictionary?',
+            f'<p>Your Kindle dictionary was found in:<br><b>{html.escape(lone)}</b></p>'
+            '<p>This is a Japanese book, but the main dictionary <b>IPADIC</b> is missing. It splits Japanese text '
+            'into words. Your Kindle dictionary helps it pick words you can look up, but cannot do this alone.</p>'
+            f'<p>{NO_WORDS}</p>{ADD_IPADIC}')
 
     # The same check for Preferences > Plugins > Customize plugin.
     validate = pre_commit_check
 
-    def convert_without_dictionary(self):
+    def convert_anyway(self, name, title, text):
+        """Ask whether to convert, unless told under `name` not to ask again."""
         skipped = gprefs.get(SKIPPED_QUESTIONS) or ()
-        if CONVERT_WITHOUT_DICTIONARY in skipped:
+        if name in skipped:
             return True
         question = MessageBox(
-            MessageBox.QUESTION, 'Convert without a Japanese dictionary?',
-            '<p>This is a Japanese book, but no Japanese dictionary is set up. You can still convert it, but selecting '
-            'text on the Kindle will not pick out whole words to look up.</p>' + SET_UP_DICTIONARY,
+            MessageBox.QUESTION, title, text,
             parent=self, show_copy_button=False, default_yes=False, yes_text='Convert anyway', no_text='Go back')
         question.toggle_checkbox.setText("Don't show this again")
         question.toggle_checkbox.setChecked(False)
@@ -165,5 +181,5 @@ class PluginWidget(Widget):
         if question.exec() != MessageBox.DialogCode.Accepted:
             return False
         if question.toggle_checkbox.isChecked():
-            gprefs[SKIPPED_QUESTIONS] = [*skipped, CONVERT_WITHOUT_DICTIONARY]
+            gprefs[SKIPPED_QUESTIONS] = [*skipped, name]
         return True
