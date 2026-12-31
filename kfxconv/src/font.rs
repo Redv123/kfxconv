@@ -1,7 +1,9 @@
 //! OpenType faces: [`Face`] reads one face of a font file or collection, for
 //! the characters it draws and the form it holds them in.
 
-use ttf_parser::GlyphId;
+use skrifa::raw::tables::cmap::{CmapSubtable, PlatformId};
+use skrifa::raw::{FileRef, TableProvider};
+use skrifa::{FontRef, GlyphId};
 
 use crate::text::draws_nothing;
 
@@ -18,23 +20,24 @@ pub enum Outlines {
 
 /// One face of a font file or collection.
 pub struct Face<'a> {
-    face: ttf_parser::Face<'a>,
+    face: FontRef<'a>,
 }
 
 impl<'a> Face<'a> {
-    /// The face at `index` of a font file or collection.
+    /// The face at `index` of a font file or collection. One without the tables
+    /// every face needs (`head`, `hhea`, `maxp`) is none.
     pub fn parse(data: &'a [u8], index: u32) -> Option<Self> {
-        ttf_parser::Face::parse(data, index)
-            .ok()
-            .map(|face| Self { face })
+        let face = FontRef::from_index(data, index).ok()?;
+        let whole = face.head().is_ok() && face.hhea().is_ok() && face.maxp().is_ok();
+        whole.then_some(Self { face })
     }
 
     /// How many faces `data` holds: one for a font file, each member of a
     /// collection, none for anything else.
     pub fn count(data: &[u8]) -> u32 {
-        match ttf_parser::fonts_in_collection(data) {
-            Some(n) => n,
-            None => u32::from(ttf_parser::Face::parse(data, 0).is_ok()),
+        match FileRef::new(data) {
+            Ok(FileRef::Collection(collection)) => collection.len(),
+            _ => u32::from(Face::parse(data, 0).is_some()),
         }
     }
 
@@ -58,10 +61,9 @@ impl<'a> Face<'a> {
     /// How the face describes its glyphs. A colour face can carry placeholder
     /// outlines beside its bitmaps; [`Face::has_color_bitmaps`] tells.
     pub fn outlines(&self) -> Outlines {
-        let tables = self.face.tables();
-        if tables.glyf.is_some() {
+        if self.face.glyf().is_ok() && self.face.loca(None).is_ok() {
             Outlines::TrueType
-        } else if tables.cff.is_some() || tables.cff2.is_some() {
+        } else if self.face.cff().is_ok() || self.face.cff2().is_ok() {
             Outlines::Cff
         } else {
             Outlines::None
@@ -70,8 +72,7 @@ impl<'a> Face<'a> {
 
     /// Whether the face draws in colour bitmaps (`sbix` or `CBDT`).
     pub fn has_color_bitmaps(&self) -> bool {
-        let tables = self.face.tables();
-        tables.sbix.is_some() || tables.cbdt.is_some()
+        self.face.sbix().is_ok() || (self.face.cbdt().is_ok() && self.face.cblc().is_ok())
     }
 }
 
@@ -79,25 +80,28 @@ impl<'a> Face<'a> {
 /// many-to-one range map (format 13) assigns placeholders, not glyphs of the
 /// characters, and is passed over.
 #[cfg_attr(not(feature = "validate"), allow(dead_code))]
-fn glyph_of(face: &ttf_parser::Face, c: char) -> Option<GlyphId> {
-    face.tables()
-        .cmap?
-        .subtables
-        .into_iter()
-        .filter(|s| s.is_unicode())
-        .filter(|s| {
-            !matches!(
-                s.format,
-                ttf_parser::cmap::Format::ManyToOneRangeMappings(_)
-            )
+fn glyph_of(face: &FontRef, c: char) -> Option<GlyphId> {
+    let cmap = face.cmap().ok()?;
+    cmap.encoding_records()
+        .iter()
+        .filter_map(|record| {
+            let subtable = record.subtable(cmap.offset_data()).ok()?;
+            let unicode = match (record.platform_id(), record.encoding_id()) {
+                (PlatformId::Unicode, _) | (PlatformId::Windows, 1) => true,
+                (PlatformId::Windows, 10) => matches!(subtable, CmapSubtable::Format12(_)),
+                _ => false,
+            };
+            (unicode && !matches!(subtable, CmapSubtable::Format13(_))).then_some(subtable)
         })
-        .find_map(|s| s.glyph_index(u32::from(c)))
-        .filter(|g| g.0 != 0)
+        .find_map(|subtable| subtable.map_codepoint(c))
+        .filter(|glyph| *glyph != GlyphId::NOTDEF)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeMap;
+
+    use skrifa::MetadataProvider;
 
     use super::*;
 
@@ -363,8 +367,8 @@ pub(crate) mod tests {
         push_u32(&mut cmap, 12);
         cmap.extend(map);
         let data = squares(2, cmap);
-        let raw = ttf_parser::Face::parse(&data, 0).unwrap();
-        assert_eq!(raw.glyph_index('a'), Some(GlyphId(1)));
+        let raw = FontRef::new(&data).unwrap();
+        assert_eq!(raw.charmap().map('a'), Some(GlyphId::new(1)));
         let face = Face::parse(&data, 0).unwrap();
         assert!(!face.covers('a') && !face.covers('😀'));
         assert!(!face.covers_cluster("a"));

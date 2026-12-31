@@ -5,11 +5,18 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::OnceLock;
 
-use ttf_parser::gsub::SubstitutionSubtable;
-use ttf_parser::math::{GlyphAssembly, GlyphPart, Table};
-use ttf_parser::{Face, GlyphId, Tag};
+use skrifa::charmap::Charmap;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::GlyphMetrics;
+use skrifa::outline::{DrawSettings, OutlineGlyphCollection, OutlinePen};
+use skrifa::raw::TableProvider;
+use skrifa::raw::tables::gsub::{AlternateSubst, Gsub, SubstitutionSubtables};
+use skrifa::raw::tables::math::{
+    GlyphAssembly, GlyphPartRecord, MathItalicsCorrectionInfo, MathTopAccentAttachment,
+    MathValueRecord, MathVariants, PartFlags, StretchAxis,
+};
+use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 
 use crate::math::Variant;
 
@@ -29,22 +36,52 @@ pub struct Outline {
     pub max_y: f32,
 }
 
-struct Pen {
-    path: Vec<f32>,
+/// The box around every point of a path, control points included.
+#[derive(Clone, Copy)]
+struct Bounds {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
 }
 
-impl ttf_parser::OutlineBuilder for Pen {
+#[derive(Default)]
+struct Pen {
+    path: Vec<f32>,
+    bounds: Option<Bounds>,
+}
+
+impl Pen {
+    fn draw(&mut self, code: f32, points: &[(f32, f32)]) {
+        self.path.push(code);
+        for &(x, y) in points {
+            self.path.extend([x, y]);
+            let b = self.bounds.get_or_insert(Bounds {
+                min_x: x,
+                min_y: y,
+                max_x: x,
+                max_y: y,
+            });
+            b.min_x = b.min_x.min(x);
+            b.min_y = b.min_y.min(y);
+            b.max_x = b.max_x.max(x);
+            b.max_y = b.max_y.max(y);
+        }
+    }
+}
+
+impl OutlinePen for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.path.extend([0.0, x, y]);
+        self.draw(0.0, &[(x, y)]);
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.path.extend([1.0, x, y]);
+        self.draw(1.0, &[(x, y)]);
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.path.extend([2.0, x1, y1, x, y]);
+        self.draw(2.0, &[(x1, y1), (x, y)]);
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.path.extend([3.0, x1, y1, x2, y2, x, y]);
+        self.draw(3.0, &[(x1, y1), (x2, y2), (x, y)]);
     }
     fn close(&mut self) {
         self.path.push(4.0);
@@ -54,10 +91,10 @@ impl ttf_parser::OutlineBuilder for Pen {
 /// A path that is one upright rectangle, such as a minus sign, redrawn from its
 /// lower left corner. Kindle takes the first point of such a path as its left
 /// edge, so one drawn from the right lands a whole width too far over.
-fn plain_rectangle(path: &[f32], bounds: ttf_parser::Rect) -> Option<Vec<f32>> {
+fn plain_rectangle(path: &[f32], bounds: Bounds) -> Option<Vec<f32>> {
     let (points, close) = path.split_at(path.len().checked_sub(1)?);
-    let (x0, x1) = (f32::from(bounds.x_min), f32::from(bounds.x_max));
-    let (y0, y1) = (f32::from(bounds.y_min), f32::from(bounds.y_max));
+    let (x0, x1) = (bounds.min_x, bounds.max_x);
+    let (y0, y1) = (bounds.min_y, bounds.max_y);
     let upright = close == [4.0]
         && matches!(points.len(), 12 | 15)
         && points.chunks(3).enumerate().all(|(i, p)| {
@@ -116,8 +153,13 @@ pub struct Constants {
 }
 
 pub struct MathFont {
-    face: Face<'static>,
-    math: Table<'static>,
+    charmap: Charmap<'static>,
+    metrics: GlyphMetrics<'static>,
+    glyphs: OutlineGlyphCollection<'static>,
+    gsub: Option<Gsub<'static>>,
+    italics: Option<MathItalicsCorrectionInfo<'static>>,
+    accents: Option<MathTopAccentAttachment<'static>>,
+    variants: Option<MathVariants<'static>>,
     pub constants: Constants,
     pub upem: f32,
     outlines: RefCell<HashMap<u16, Rc<Outline>>>,
@@ -127,15 +169,15 @@ pub struct MathFont {
 pub type Pieces = Vec<(u16, f32)>;
 
 impl MathFont {
-    /// The font, parsed once for the process and its outlines once per user.
+    /// The font, its outlines read once per user.
     pub fn stix() -> Self {
-        static FACE: OnceLock<Face<'static>> = OnceLock::new();
-        let face = FACE
-            .get_or_init(|| Face::parse(STIX, 0).expect("the bundled font parses"))
-            .clone();
-        let math = face.tables().math.expect("the bundled font has MATH");
-        let c = math.constants.expect("the bundled font has MATH constants");
-        let v = |value: ttf_parser::math::MathValue| f32::from(value.value);
+        let face = FontRef::new(STIX).expect("the bundled font parses");
+        let math = face.math().expect("the bundled font has MATH");
+        let c = math
+            .math_constants()
+            .expect("the bundled font has MATH constants");
+        let info = math.math_glyph_info().ok();
+        let v = |value: &MathValueRecord| f32::from(value.value().to_i16());
         let constants = Constants {
             script_scale: [
                 1.0,
@@ -143,7 +185,7 @@ impl MathFont {
                 f32::from(c.script_script_percent_scale_down()) / 100.0,
             ],
             axis: v(c.axis_height()),
-            display_operator_height: f32::from(c.display_operator_min_height()),
+            display_operator_height: f32::from(c.display_operator_min_height().to_u16()),
             sub_shift_down: v(c.subscript_shift_down()),
             sub_top_max: v(c.subscript_top_max()),
             sub_drop_min: v(c.subscript_baseline_drop_min()),
@@ -196,75 +238,93 @@ impl MathFont {
             radical_degree_raise: f32::from(c.radical_degree_bottom_raise_percent()) / 100.0,
         };
         Self {
-            upem: f32::from(face.units_per_em()),
-            face,
-            math,
+            upem: f32::from(
+                face.head()
+                    .expect("the bundled font has head")
+                    .units_per_em(),
+            ),
+            charmap: face.charmap(),
+            metrics: face.glyph_metrics(Size::unscaled(), LocationRef::default()),
+            glyphs: face.outline_glyphs(),
+            gsub: face.gsub().ok(),
+            italics: info
+                .as_ref()
+                .and_then(|info| info.math_italics_correction_info()?.ok()),
+            accents: info
+                .as_ref()
+                .and_then(|info| info.math_top_accent_attachment()?.ok()),
+            variants: math.math_variants().ok(),
             constants,
             outlines: RefCell::default(),
         }
     }
 
     pub fn glyph(&self, c: char) -> Option<u16> {
-        self.face.glyph_index(c).map(|g| g.0)
+        u16::try_from(self.charmap.map(c)?.to_u32()).ok()
     }
 
     /// The form of a glyph drawn for scripts, where the font has one. A prime
     /// stands raised in text and full-size in its script form.
     pub fn script_form(&self, gid: u16, level: usize) -> u16 {
-        let Some(alternate) = level.checked_sub(1) else {
-            return gid;
-        };
-        let Some(gsub) = self.face.tables().gsub else {
-            return gid;
-        };
-        let Some(feature) = gsub.features.find(Tag::from_bytes(b"ssty")) else {
-            return gid;
-        };
-        let glyph = GlyphId(gid);
-        for lookup in feature.lookup_indices {
-            let Some(lookup) = gsub.lookups.get(lookup) else {
+        level
+            .checked_sub(1)
+            .and_then(|alternate| self.script_alternate(gid.into(), alternate))
+            .unwrap_or(gid)
+    }
+
+    /// Alternate `index` of the glyph under the `ssty` feature, or its last.
+    fn script_alternate(&self, glyph: GlyphId, index: usize) -> Option<u16> {
+        let gsub = self.gsub.as_ref()?;
+        let features = gsub.feature_list().ok()?;
+        let feature = features
+            .feature_records()
+            .iter()
+            .find(|record| record.feature_tag() == Tag::new(b"ssty"))?
+            .feature(features.offset_data())
+            .ok()?;
+        let lookups = gsub.lookup_list().ok()?.lookups();
+        for lookup in feature.lookup_list_indices() {
+            let Ok(lookup) = lookups.get(usize::from(lookup.get())) else {
                 continue;
             };
-            for subtable in lookup.subtables.into_iter::<SubstitutionSubtable>() {
-                if let SubstitutionSubtable::Alternate(alternates) = subtable
-                    && let Some(index) = alternates.coverage.get(glyph)
-                    && let Some(set) = alternates.alternate_sets.get(index)
+            let Ok(SubstitutionSubtables::Alternate(subtables)) = lookup.subtables() else {
+                continue;
+            };
+            for subtable in subtables.iter() {
+                if let Ok(AlternateSubst::Format1(alternates)) = subtable
+                    && let Some(covered) = alternates.coverage().ok().and_then(|c| c.get(glyph))
+                    && let Ok(set) = alternates.alternate_sets().get(covered as usize)
                 {
-                    let last = set.alternates.len().saturating_sub(1);
-                    return set
-                        .alternates
-                        .get((alternate as u16).min(last))
-                        .map_or(gid, |g| g.0);
+                    let ids = set.alternate_glyph_ids();
+                    return ids.get(index).or(ids.last()).map(|id| id.get().to_u16());
                 }
             }
         }
-        gid
+        None
     }
 
     pub fn advance(&self, gid: u16) -> f32 {
-        f32::from(self.face.glyph_hor_advance(GlyphId(gid)).unwrap_or(0))
+        self.metrics.advance_width(gid.into()).unwrap_or(0.0)
     }
 
     pub fn italic_correction(&self, gid: u16) -> f32 {
-        self.math
-            .glyph_info
-            .and_then(|info| info.italic_corrections)
-            .and_then(|values| values.get(GlyphId(gid)))
-            .map_or(0.0, |v| f32::from(v.value))
+        self.italics
+            .as_ref()
+            .and_then(|values| values.correction(gid.into()))
+            .map_or(0.0, |v| v as f32)
     }
 
     /// Where an accent centres on the glyph: the middle, unless the font says.
     pub fn accent_attachment(&self, gid: u16) -> f32 {
-        self.math
-            .glyph_info
-            .and_then(|info| info.top_accent_attachments)
-            .and_then(|values| values.get(GlyphId(gid)))
+        self.accents
+            .as_ref()
+            .and_then(|values| values.attachment(gid.into()))
             .map_or_else(
                 || {
                     let outline = self.outline(gid);
                     (outline.min_x + outline.max_x) / 2.0
                 },
-                |v| f32::from(v.value),
+                |v| v as f32,
             )
     }
 
@@ -272,17 +332,23 @@ impl MathFont {
         if let Some(outline) = self.outlines.borrow().get(&gid) {
             return outline.clone();
         }
-        let mut pen = Pen { path: Vec::new() };
-        let bounds = self.face.outline_glyph(GlyphId(gid), &mut pen);
+        let mut pen = Pen::default();
+        if let Some(glyph) = self.glyphs.get(gid.into()) {
+            let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+            if glyph.draw(settings, &mut pen).is_err() {
+                pen = Pen::default();
+            }
+        }
+        let bounds = pen.bounds;
         if let Some(path) = bounds.and_then(|b| plain_rectangle(&pen.path, b)) {
             pen.path = path;
         }
         let outline = Rc::new(Outline {
             path: pen.path,
-            min_x: bounds.map_or(0.0, |b| f32::from(b.x_min)),
-            min_y: bounds.map_or(0.0, |b| f32::from(b.y_min)),
-            max_x: bounds.map_or(0.0, |b| f32::from(b.x_max)),
-            max_y: bounds.map_or(0.0, |b| f32::from(b.y_max)),
+            min_x: bounds.map_or(0.0, |b| b.min_x),
+            min_y: bounds.map_or(0.0, |b| b.min_y),
+            max_x: bounds.map_or(0.0, |b| b.max_x),
+            max_y: bounds.map_or(0.0, |b| b.max_y),
         });
         self.outlines.borrow_mut().insert(gid, outline.clone());
         outline
@@ -291,27 +357,28 @@ impl MathFont {
     /// The glyph grown to `size` along one axis: the first variant long enough,
     /// else one put together from pieces, else the longest there is.
     pub fn stretch(&self, gid: u16, size: f32, vertical: bool) -> Pieces {
-        let Some(variants) = self.math.variants else {
+        let Some(variants) = &self.variants else {
             return vec![(gid, 0.0)];
         };
-        let constructions = if vertical {
-            variants.vertical_constructions
+        let axis = if vertical {
+            StretchAxis::Vertical
         } else {
-            variants.horizontal_constructions
+            StretchAxis::Horizontal
         };
-        let Some(construction) = constructions.get(GlyphId(gid)) else {
+        let Some(construction) = variants.glyph_construction(gid.into(), axis) else {
             return vec![(gid, 0.0)];
         };
         let mut longest = gid;
-        for variant in construction.variants {
-            longest = variant.variant_glyph.0;
-            if f32::from(variant.advance_measurement) >= size {
+        for variant in construction.math_glyph_variant_records() {
+            longest = variant.variant_glyph().to_u16();
+            if f32::from(variant.advance_measurement().to_u16()) >= size {
                 return vec![(longest, 0.0)];
             }
         }
+        let min_overlap = f32::from(variants.min_connector_overlap().to_u16());
         construction
-            .assembly
-            .and_then(|a| assemble(&a, size, f32::from(variants.min_connector_overlap)))
+            .glyph_assembly()
+            .and_then(|assembly| assemble(&assembly.ok()?, size, min_overlap))
             .unwrap_or_else(|| vec![(longest, 0.0)])
     }
 
@@ -323,30 +390,31 @@ impl MathFont {
     }
 }
 
+fn full_advance(part: &GlyphPartRecord) -> f32 {
+    f32::from(part.full_advance().to_u16())
+}
+
 /// Repeat the extenders until the pieces reach `size`, then share the excess
 /// among the joints.
 fn assemble(assembly: &GlyphAssembly, size: f32, min_overlap: f32) -> Option<Pieces> {
-    let parts: Vec<_> = assembly.parts.into_iter().collect();
-    let extenders = parts.iter().filter(|p| p.part_flags.extender()).count();
-    let mut chain: Vec<&GlyphPart> = Vec::new();
+    let parts = assembly.part_records();
+    let extends = |part: &GlyphPartRecord| part.part_flags().contains(PartFlags::EXTENDER_FLAG);
+    let extenders = parts.iter().filter(|p| extends(p)).count();
+    let mut chain: Vec<&GlyphPartRecord> = Vec::new();
     for repeats in 0.. {
         chain.clear();
-        for part in &parts {
-            let count = if part.part_flags.extender() {
-                repeats
-            } else {
-                1
-            };
+        for part in parts {
+            let count = if extends(part) { repeats } else { 1 };
             chain.extend(std::iter::repeat_n(part, count));
         }
         let joints = chain.len().saturating_sub(1) as f32;
-        let full: f32 = chain.iter().map(|p| f32::from(p.full_advance)).sum();
+        let full: f32 = chain.iter().map(|p| full_advance(p)).sum();
         let done = full - joints * min_overlap >= size;
         if done || extenders == 0 || chain.len() + extenders > MAX_PARTS {
             break;
         }
     }
-    let full: f32 = chain.iter().map(|p| f32::from(p.full_advance)).sum();
+    let full: f32 = chain.iter().map(|p| full_advance(p)).sum();
     let joints = chain.len().checked_sub(1)?;
     let mut wanted = min_overlap;
     if joints > 0 {
@@ -355,10 +423,11 @@ fn assemble(assembly: &GlyphAssembly, size: f32, min_overlap: f32) -> Option<Pie
     let mut at = 0.0;
     let mut pieces = Vec::with_capacity(chain.len());
     for (i, part) in chain.iter().enumerate() {
-        pieces.push((part.glyph_id.0, at));
+        pieces.push((part.glyph_id().to_u16(), at));
         if let Some(next) = chain.get(i + 1) {
-            let room = part.end_connector_length.min(next.start_connector_length);
-            at += f32::from(part.full_advance) - wanted.min(f32::from(room)).max(min_overlap);
+            let end = part.end_connector_length().to_u16();
+            let room = end.min(next.start_connector_length().to_u16());
+            at += full_advance(part) - wanted.min(f32::from(room)).max(min_overlap);
         }
     }
     Some(pieces)

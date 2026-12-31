@@ -109,8 +109,9 @@ image = { version = "0.25", default-features = false, features = [
     "jpeg",
 ] }
 
-# OpenType faces for `font`: `ttf-parser` reads their tables and cmaps.
-ttf-parser = "0.25"
+# OpenType faces: tables and cmaps for `font`, outlines and the `MATH` table for
+# `math::kvg`. `resvg` draws text through the same crate.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 # Grapheme clusters and emoji properties, for the characters a reader draws:
 # `text` rules and the EPUB glyph scan.
