@@ -127,7 +127,7 @@ class KFXConvOutput(OutputFormatPlugin):
     name = 'KFXConv Output'
     author = 'Redv123'
     description = 'Convert books to KFX with kfxconv'
-    version = (0, 1, 0)
+    version = (0, 0, 0)  # build.py puts the version of kfxconv here.
     minimum_calibre_version = (6, 0, 0)
     # build.py narrows this to the system of the kfxconv it puts in.
     supported_platforms = ['linux', 'osx', 'windows']

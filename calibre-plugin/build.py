@@ -31,6 +31,7 @@ PLATFORMS = {
     'windows': ('windows', ['x86_64-pc-windows-msvc']),
 }
 ANY_SYSTEM = "supported_platforms = ['linux', 'osx', 'windows']"
+ANY_VERSION = 'version = (0, 0, 0)'
 
 
 def this_platform():
@@ -70,11 +71,13 @@ def main():
     system, targets = PLATFORMS[args.platform]
 
     init = (PLUGIN / '__init__.py').read_text(encoding='utf-8')
-    if init.count(ANY_SYSTEM) != 1:
-        raise SystemExit(f'__init__.py has to hold this line once: {ANY_SYSTEM}')
+    for line in (ANY_SYSTEM, ANY_VERSION):
+        if init.count(line) != 1:
+            raise SystemExit(f'__init__.py has to hold this line once: {line}')
     init = init.replace(ANY_SYSTEM, f'supported_platforms = [{system!r}]')
     manifest = (ROOT / 'kfxconv' / 'Cargo.toml').read_text(encoding='utf-8')
     version = re.search(r'^version = "(.+)"', manifest, re.M).group(1)
+    init = init.replace(ANY_VERSION, f'version = {tuple(map(int, version.split(".")))}')
 
     out = ROOT / 'target' / f'kfxconv-{version}-{args.platform}.zip'
     with tempfile.TemporaryDirectory() as scratch:
