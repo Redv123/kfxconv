@@ -1008,10 +1008,12 @@ fn a_link_event_covers_a_picture() {
     let note = format!("<a epub:type='noteref' href='https://example.com/'><sup>{img}</sup></a>");
     let block = Some((78.125, S::Percent));
     let line = Some((25.0, S::Em));
+    // The same size, counted in the smaller em of a `<sup>`.
+    let raised = Some((30.012, S::Em));
     // (body, the event's offset, whether it opens a note, the picture's width)
     for (body, event, width) in [
         (format!("<p>白く{web}形</p>"), Some((2, false)), line),
-        (format!("<p>白く{note}形</p>"), Some((2, true)), line),
+        (format!("<p>白く{note}形</p>"), Some((2, true)), raised),
         (format!("<p>{web}形</p>"), Some((0, false)), line),
         (format!("<p>{img}{web}</p>"), Some((1, false)), line),
         (format!("<p>{web}</p>"), Some((0, false)), block),

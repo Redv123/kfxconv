@@ -275,10 +275,12 @@ mark, ins, del, font, bdi, bdo, rb, rtc, data, output, wbr, nobr {
 
 sup {
   vertical-align: super;
+  font-size: smaller;
 }
 
 sub {
   vertical-align: sub;
+  font-size: smaller;
 }
 
 table {
