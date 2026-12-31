@@ -39,7 +39,7 @@ native = ["bin"]
 cli = ["bin", "svg", "validate", "ja-segment"]
 # `bin` is what a `kfxconv` binary needs before any format capability: a command
 # line to parse, a JSON writer to report through.
-bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs", "dep:base64"]
+bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs"]
 # `validate`: the EPUB conformance suite (embedded RELAX NG / Schematron
 # schemas, whose XPath assertions call `regex`) and the KFX and TOC checks
 # beside it.
@@ -89,8 +89,8 @@ regex = { version = "1.11", optional = true }
 # for `<text>`; `raster-images` renders `<image>` elements embedding PNG/JPEG.
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 
-# Base64 encoding of raw media for `kfx-dump`, behind `bin`
-base64 = { version = "0.23", optional = true }
+# Base64: pictures an EPUB page embeds as `data:` URIs, and raw media in `kfx-dump`
+base64 = "0.23"
 
 # Pure-Rust JPEG encoder, the single encoder in the crate: `formats::kfx::jxr`
 # and `image::jpeg` re-encode decoded JPEG-XR through it.

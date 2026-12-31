@@ -197,6 +197,12 @@ pub trait Importer: Send + Sync {
     /// Load an asset by path.
     fn load_asset(&mut self, path: &Path) -> std::io::Result<Vec<u8>>;
 
+    /// Source paths of the pages the reading order lists and the book does not
+    /// hold. They are absent from [`Self::spine`].
+    fn lost_pages(&self) -> &[String] {
+        &[]
+    }
+
     /// What the book names and cannot deliver, one line each: pictures, stylesheets and fonts
     /// a conversion goes on without.
     fn lost_resources(&self) -> Vec<String> {

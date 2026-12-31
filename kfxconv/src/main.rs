@@ -2184,6 +2184,14 @@ fn convert(
                 book.set_image_color_mode(kfxconv::ColorMode::Grayscale);
             }
 
+            if !quiet {
+                for page in book.lost_pages() {
+                    eprintln!(
+                        "Warning: {page} is listed in the book but missing from the file, \
+                         so it was left out."
+                    );
+                }
+            }
             if !quiet && format != Format::Markdown {
                 for lost in book.lost_resources() {
                     eprintln!("Warning: {lost}");

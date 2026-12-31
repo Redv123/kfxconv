@@ -91,18 +91,18 @@ fn converting_kfx_to_kfx_keeps_the_file() {
         "no output path is an error, not a panic"
     );
 
-    // A book short of a chapter fails, and the file already at the output stays.
+    // A book with a damaged chapter fails, and the file already at the output stays.
     let broken = dir.path().join("broken.epub");
-    let epub = std::fs::File::open("tests/fixtures/[太宰 治] 人間失格.epub").unwrap();
-    let mut from = zip::ZipArchive::new(epub).unwrap();
-    let mut to = zip::ZipWriter::new(std::fs::File::create(&broken).unwrap());
-    for i in 0..from.len() {
-        let entry = from.by_index_raw(i).unwrap();
-        if entry.name().unwrap() != "OEBPS/c5S.xhtml" {
-            to.raw_copy_file(entry).unwrap();
-        }
-    }
-    to.finish().unwrap();
+    let mut epub = std::fs::read("tests/fixtures/[太宰 治] 人間失格.epub").unwrap();
+    let chapter = zip::ZipArchive::new(std::io::Cursor::new(&epub))
+        .unwrap()
+        .by_name("OEBPS/c5S.xhtml")
+        .unwrap()
+        .data_start()
+        .unwrap() as usize;
+    // No deflate stream opens with a block of this type.
+    epub[chapter] = 0xFF;
+    std::fs::write(&broken, epub).unwrap();
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_kfxconv"))
         .args(["convert", "--quiet"])
         .args([&broken, &out])

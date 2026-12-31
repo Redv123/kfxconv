@@ -1,6 +1,6 @@
 //! EPUB format importer - handles all IO.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,6 +50,13 @@ pub struct EpubImporter {
 
     /// All asset paths in the ZIP.
     assets: Vec<PathBuf>,
+
+    /// Archive paths of the spine documents the archive does not hold.
+    lost_pages: Vec<String>,
+
+    /// Pictures a page embeds as `data:` URIs, and that page with each one
+    /// named by path. Read ahead of the archive.
+    extracted: HashMap<String, Vec<u8>>,
 
     /// Resolved path and media type of every picture, stylesheet and font the
     /// manifest declares inside the container.
@@ -143,6 +150,10 @@ impl Importer for EpubImporter {
         self.load_asset_immutable(path)
     }
 
+    fn lost_pages(&self) -> &[String] {
+        &self.lost_pages
+    }
+
     fn lost_resources(&self) -> Vec<String> {
         let mut missing: std::collections::BTreeMap<String, &str> = Default::default();
         let mut lost = Vec::new();
@@ -175,7 +186,7 @@ impl Importer for EpubImporter {
                     continue;
                 }
                 let path = resolve_href(&dir_of(page), href);
-                if !self.zip_index.contains_key(&path) {
+                if !self.zip_index.contains_key(&path) && !self.extracted.contains_key(&path) {
                     missing.entry(path).or_insert(kind);
                 }
             }
@@ -194,7 +205,7 @@ impl Importer for EpubImporter {
         if let Some(sheet) = self.css_cache.get(&key) {
             return Some(sheet.clone());
         }
-        let resolved = self.read_css_with_imports(path, &mut std::collections::HashSet::new())?;
+        let resolved = self.read_css_with_imports(path, &mut HashSet::new())?;
         let sheet = Stylesheet::parse(&resolved);
         self.css_cache.insert(key, sheet.clone());
         Some(sheet)
@@ -345,16 +356,48 @@ impl EpubImporter {
         let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
         let opf = parse_opf(&opf_str)?;
 
+        // Font obfuscation and DRM manifest (`META-INF/encryption.xml`), if any.
+        // Every `dc:identifier` is a key candidate: the obfuscation key derives
+        // from the package unique-identifier, which is not always the first (or
+        // only) identifier declared.
+        let (obfuscated_fonts, encrypted) =
+            read_entry(&source, &zip_index, "META-INF/encryption.xml")
+                .map(|xml| {
+                    let identifiers = collect_identifiers(&opf_str);
+                    parse_encryption_xml(&xml, &identifiers, &opf_base)
+                })
+                .unwrap_or_default();
+        let unreadable = |(href, media_type): &(String, String)| {
+            let path = resolve_href(&opf_base, href);
+            encrypted.contains(&path)
+                && zip_index.contains_key(&path)
+                && !read_entry(&source, &zip_index, &path)
+                    .is_ok_and(|data| is_plain(&data, media_type))
+        };
+        if !encrypted.is_empty() && opf.manifest.values().any(unreadable) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Encrypted files are not supported. This book is protected with DRM.",
+            ));
+        }
+
         // 4. Build spine
         let mut spine = Vec::new();
-        let mut spine_paths = Vec::new();
+        let mut spine_paths: Vec<String> = Vec::new();
+        let mut lost_pages = Vec::new();
+        let mut extracted = HashMap::new();
+        let mut embedded = Vec::new();
 
-        for (i, spine_id) in opf.spine_ids.iter().enumerate() {
+        for spine_id in &opf.spine_ids {
             if let Some((href, _media_type)) = opf.manifest.get(spine_id) {
                 // Manifest hrefs are URI references relative to the OPF's
                 // directory. `resolve_href` decodes them and collapses `.`/`..`
                 // to the literal zip entry name.
                 let full_path = resolve_href(&opf_base, href);
+                if !zip_index.contains_key(&full_path) {
+                    lost_pages.push(full_path);
+                    continue;
+                }
                 let size_estimate = zip_index
                     .get(&full_path)
                     .map(|loc| loc.compressed_size as usize)
@@ -363,9 +406,18 @@ impl EpubImporter {
                 // A document's own `<meta name="viewport">` states the pixel box
                 // it is drawn to — a full-page illustration or spread carries one
                 // whether or not the package declares `rendition:layout`.
-                let page = read_entry(&source, &zip_index, &full_path)
-                    .ok()
-                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let bytes = read_entry(&source, &zip_index, &full_path).ok();
+                if let Some(bytes) = &bytes
+                    && let Some((page, pictures)) = extract_data_pictures(bytes, &full_path)
+                {
+                    extracted.insert(full_path.clone(), page.into_bytes());
+                    for (path, data) in pictures {
+                        if extracted.insert(path.clone(), data).is_none() {
+                            embedded.push(PathBuf::from(path));
+                        }
+                    }
+                }
+                let page = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
                 let viewport = page.as_deref().and_then(viewport_meta);
 
                 // A comic's panels state their rectangles in the page's own
@@ -387,7 +439,7 @@ impl EpubImporter {
                 };
 
                 spine.push(SpineEntry {
-                    id: ChapterId(i as u32),
+                    id: ChapterId(spine_paths.len() as u32),
                     size_estimate,
                     page_spread: opf
                         .spine_properties
@@ -400,13 +452,19 @@ impl EpubImporter {
             }
         }
 
+        if spine.is_empty() && !lost_pages.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "The EPUB holds none of the pages it lists.",
+            ));
+        }
+
         // Assets = non-spine resources (images / CSS / fonts / audio): every
         // `scan_zip` entry less the container structure (mimetype, META-INF/*,
         // the OPF), the regenerated NCX and nav doc, and every spine chapter.
         let mut assets = assets;
         {
-            let spine_set: std::collections::HashSet<&str> =
-                spine_paths.iter().map(|s| s.as_str()).collect();
+            let spine_set: HashSet<&str> = spine_paths.iter().map(|s| s.as_str()).collect();
             let ncx_path = opf.ncx_href.as_ref().map(|h| resolve_href(&opf_base, h));
             let nav_path = opf.nav_href.as_ref().map(|h| resolve_href(&opf_base, h));
             assets.retain(|p| {
@@ -422,6 +480,7 @@ impl EpubImporter {
                     && !spine_set.contains(name)
             });
         }
+        assets.extend(embedded);
 
         // 5. TOC from both the EPUB 3 nav doc and the EPUB 2 NCX. The richer
         // of the two wins; `parse_nav_toc` takes a tie.
@@ -527,17 +586,6 @@ impl EpubImporter {
             metadata.cover_image = Some(wrapped.unwrap_or(path));
         }
 
-        // Font obfuscation manifest (`META-INF/encryption.xml`), if any. Every
-        // `dc:identifier` is a key candidate: the obfuscation key derives from
-        // the package unique-identifier, which is not always the first (or
-        // only) identifier declared.
-        let obfuscated_fonts = read_entry(&source, &zip_index, "META-INF/encryption.xml")
-            .map(|xml| {
-                let identifiers = collect_identifiers(&opf_str);
-                parse_encryption_xml(&xml, &identifiers, &opf_base)
-            })
-            .unwrap_or_default();
-
         let declared = opf
             .manifest
             .values()
@@ -550,6 +598,8 @@ impl EpubImporter {
         Ok(Self {
             source,
             zip_index,
+            lost_pages,
+            extracted,
             declared,
             metadata,
             toc,
@@ -568,17 +618,16 @@ impl EpubImporter {
 
     /// Read and decompress a ZIP entry by path.
     fn read_entry(&self, path: &str) -> io::Result<Vec<u8>> {
+        if let Some(data) = self.extracted.get(path) {
+            return Ok(data.clone());
+        }
         read_entry(&self.source, &self.zip_index, path)
     }
 
     /// Read a CSS file and inline its `@import` rules into one flat stylesheet.
     /// The CSS parser skips at-rules other than `@font-face`; an un-inlined
     /// `@import`'s rules never reach the cascade.
-    fn read_css_with_imports(
-        &self,
-        path: &Path,
-        visited: &mut std::collections::HashSet<String>,
-    ) -> Option<String> {
+    fn read_css_with_imports(&self, path: &Path, visited: &mut HashSet<String>) -> Option<String> {
         let key = path.to_string_lossy().replace('\\', "/");
         if !visited.insert(key.clone()) {
             return Some(String::new());
@@ -700,6 +749,68 @@ fn picture_refs(html: &str) -> Vec<String> {
     }
 }
 
+/// Pictures' bytes, each under its archive path.
+type PathedPictures = Vec<(String, Vec<u8>)>;
+
+/// The page at `path` with each picture its `src` or `href` embeds as a base64
+/// `data:` URI named by a path beside it, and those pictures. `None` for a page
+/// that embeds none.
+fn extract_data_pictures(bytes: &[u8], path: &str) -> Option<(String, PathedPictures)> {
+    use base64::Engine;
+    const SCHEME: &str = "data:image/";
+
+    memchr::memmem::find(bytes, SCHEME.as_bytes())?;
+    let html = crate::util::decode_text(bytes, crate::util::extract_xml_encoding(bytes));
+    let mut page = String::new();
+    let mut pictures = Vec::new();
+    let mut copied = 0;
+    for (at, _) in html.match_indices(SCHEME) {
+        let before = &html[..at];
+        let Some(quote) = before
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '"' | '\''))
+        else {
+            continue;
+        };
+        let attribute = before[..at - 1].trim_end().strip_suffix('=');
+        if !attribute
+            .is_some_and(|a| a.trim_end().ends_with("src") || a.trim_end().ends_with("href"))
+        {
+            continue;
+        }
+        let Some(len) = html[at..].find(quote) else {
+            continue;
+        };
+        let Some((subtype, data)) = html[at + SCHEME.len()..at + len].split_once(";base64,") else {
+            continue;
+        };
+        let extension = match subtype {
+            "jpeg" | "jpg" => "jpg",
+            "png" | "gif" | "webp" | "bmp" => subtype,
+            "svg+xml" => "svg",
+            _ => continue,
+        };
+        let data: String = percent_decode(data)
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace() && *c != '=')
+            .collect();
+        let Ok(data) = base64::engine::general_purpose::STANDARD_NO_PAD.decode(data) else {
+            continue;
+        };
+        let name = format!(
+            "embedded-{}.{extension}",
+            sha1_smol::Sha1::from(&data).digest()
+        );
+        page.push_str(&html[copied..at]);
+        page.push_str(&name);
+        copied = at + len;
+        pictures.push((resolve_href(&dir_of(path), &name), data));
+    }
+    page.push_str(&html[copied..]);
+    (!pictures.is_empty()).then_some((page, pictures))
+}
+
 /// A qualified XML name without its namespace prefix.
 fn local_name_of(name: &str) -> &str {
     name.split_once(':').map_or(name, |(_, local)| local)
@@ -746,16 +857,36 @@ fn collect_identifiers(opf_str: &str) -> Vec<String> {
     identifiers
 }
 
-/// Parse `META-INF/encryption.xml` into a path → obfuscation map.
+/// Whether `data`, which `encryption.xml` lists as encrypted, reads as its media
+/// type all the same: a DRM remover may leave the listing behind. A type the
+/// book is readable without passes.
+fn is_plain(data: &[u8], media_type: &str) -> bool {
+    match media_type {
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp" => is_picture(data),
+        "application/xhtml+xml"
+        | "text/html"
+        | "image/svg+xml"
+        | "text/css"
+        | "application/x-dtbncx+xml" => {
+            !crate::util::decode_text(data, crate::util::extract_xml_encoding(data))
+                .contains(|c: char| c.is_control() && !c.is_ascii_whitespace())
+        }
+        _ => true,
+    }
+}
+
+/// Parse `META-INF/encryption.xml` into a path → obfuscation map, and the paths
+/// encrypted by any other algorithm.
 fn parse_encryption_xml(
     xml: &[u8],
     identifiers: &[String],
     opf_base: &str,
-) -> HashMap<String, FontObfuscation> {
+) -> (HashMap<String, FontObfuscation>, HashSet<String>) {
     let content = String::from_utf8_lossy(xml);
     let mut reader = Reader::from_str(&content);
 
     let mut fonts = HashMap::new();
+    let mut encrypted = HashSet::new();
     let mut current_algorithm: Option<&'static str> = None;
 
     loop {
@@ -775,7 +906,6 @@ fn parse_encryption_xml(
                         }
                     });
                 } else if local.as_ref() == "CipherReference"
-                    && let Some(algorithm) = current_algorithm
                     && let Some(uri) = e.attributes().flatten().find_map(|a| {
                         (a.key.local_name().as_ref() == "URI").then(|| a.value.to_string())
                     })
@@ -783,6 +913,11 @@ fn parse_encryption_xml(
                     let path = percent_encoding::percent_decode_str(&uri)
                         .decode_utf8_lossy()
                         .to_string();
+                    let Some(algorithm) = current_algorithm else {
+                        encrypted.insert(resolve_href(opf_base, &path));
+                        encrypted.insert(path);
+                        continue;
+                    };
                     let (candidates, prefix_len): (Vec<Vec<u8>>, usize) = match algorithm {
                         IDPF_ALGORITHM => {
                             (identifiers.iter().map(|id| idpf_key(id)).collect(), 1040)
@@ -817,7 +952,7 @@ fn parse_encryption_xml(
             _ => {}
         }
     }
-    fonts
+    (fonts, encrypted)
 }
 
 /// IDPF key: SHA-1 of the unique identifier with whitespace removed.
@@ -1130,7 +1265,8 @@ mod tests {
 
     /// A Sigil-authored EPUB whose OPF sits in `OEBPS/` but keeps a spine doc,
     /// the nav, and the NCX at the archive root, referencing each with a `../`
-    /// href. Real books ship this shape.
+    /// href. Real books ship this shape. The spine also lists a document the
+    /// archive lacks, and `ch2.xhtml` embeds a picture as a `data:` URI.
     fn epub_with_parent_escaping_hrefs() -> Vec<u8> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
@@ -1149,7 +1285,7 @@ mod tests {
             );
             put(
                 "OEBPS/content.opf",
-                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">x</dc:identifier><dc:title>t</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="../ch2.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="../nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="../toc.ncx" media-type="application/x-dtbncx+xml"/><item id="cov" href="../cover.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#,
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">x</dc:identifier><dc:title>t</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/><item id="gone" href="Text/gone.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="../ch2.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="../nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="../toc.ncx" media-type="application/x-dtbncx+xml"/><item id="cov" href="../cover.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="gone"/><itemref idref="c2"/></spine></package>"#,
             );
             put(
                 "OEBPS/Text/ch1.xhtml",
@@ -1157,7 +1293,8 @@ mod tests {
             );
             put(
                 "ch2.xhtml",
-                br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c2</title></head><body><p>two</p></body></html>"#,
+                br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c2</title></head><body><p>two</p><p>src="data:image/png;base64</p><img alt="" src="data:image/gif;base64,R0lG
+ ODlh"/></body></html>"#,
             );
             // Root-level nav: its own hrefs are written relative to the root,
             // resolving against the nav's directory, not the OPF's.
@@ -1198,6 +1335,27 @@ mod tests {
                 "spine doc {id} unreadable"
             );
         }
+        // A listed document the archive lacks is skipped and named, and the
+        // chapters after it keep their ids.
+        assert_eq!(importer.lost_pages(), ["OEBPS/Text/gone.xhtml"]);
+        assert_eq!(
+            importer.resolve_href(ChapterId(0), "ch2.xhtml"),
+            Some(AnchorTarget::Chapter(ChapterId(1)))
+        );
+        // A `data:` picture becomes an asset its page names.
+        let picture = importer.list_assets().last().unwrap().clone();
+        let page = String::from_utf8(importer.load_raw(ChapterId(1)).unwrap()).unwrap();
+        assert!(
+            page.contains(&format!(r#"src="{}""#, picture.display())),
+            "{page}"
+        );
+        assert_eq!(importer.load_asset(&picture).unwrap(), b"GIF89a");
+        assert!(
+            !importer
+                .lost_resources()
+                .iter()
+                .any(|l| l.contains("embedded"))
+        );
         // The nav doc lives at the root; its own hrefs resolve against the
         // root, not against `OEBPS/`.
         let toc = importer.toc();
@@ -1337,6 +1495,44 @@ mod tests {
             result[0].children[0].children[0].href,
             "content/text/ch1.xhtml#sec1"
         );
+    }
+
+    /// A book whose pages are encrypted fails to open. A listing alone does not
+    /// refuse a book that reads.
+    #[test]
+    fn a_book_with_encrypted_pages_does_not_open() {
+        use std::io::Write;
+        let ciphertext: Vec<u8> = (0..64u8)
+            .flat_map(|i| sha1_smol::Sha1::from([i]).digest().bytes())
+            .collect();
+        let page = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>one</p></body></html>"#;
+        for (listed, chapter, opens) in [
+            ("O/c.xhtml", ciphertext.as_slice(), false),
+            ("O/c.xhtml", page.as_slice(), true),
+            ("O/gone.xhtml", page.as_slice(), true),
+            ("O/f.ttf", page.as_slice(), true),
+        ] {
+            let encryption = format!(
+                r#"<encryption xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/><enc:CipherData><enc:CipherReference URI="{listed}"/></enc:CipherData></enc:EncryptedData></encryption>"#
+            );
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (name, body) in [
+                ("META-INF/container.xml", br#"<container><rootfiles><rootfile full-path="O/p.opf"/></rootfiles></container>"#.as_slice()),
+                ("META-INF/encryption.xml", encryption.as_bytes()),
+                ("O/p.opf", br#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="g" href="gone.xhtml" media-type="application/xhtml+xml"/><item id="f" href="f.ttf" media-type="font/ttf"/></manifest><spine><itemref idref="c"/></spine></package>"#),
+                ("O/c.xhtml", chapter),
+                ("O/f.ttf", &ciphertext),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(body).unwrap();
+            }
+            let bytes = zip.finish().unwrap().into_inner();
+            let opened = EpubImporter::from_source(Arc::new(MemorySource::new(bytes)));
+            match opened {
+                Ok(_) => assert!(opens, "{listed} opened"),
+                Err(e) => assert!(!opens && e.to_string().contains("DRM"), "{listed}: {e}"),
+            }
+        }
     }
 
     #[test]

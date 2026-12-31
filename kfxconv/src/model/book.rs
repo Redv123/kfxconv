@@ -1108,6 +1108,11 @@ impl Book {
         }
     }
 
+    /// The pages a conversion leaves out. See [`crate::import::Importer::lost_pages`].
+    pub fn lost_pages(&self) -> &[String] {
+        self.backend.lost_pages()
+    }
+
     /// What the book names and cannot deliver. See
     /// [`crate::import::Importer::lost_resources`].
     pub fn lost_resources(&self) -> Vec<String> {
