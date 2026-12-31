@@ -25,8 +25,8 @@ Get the zip for your system from the [Releases](https://github.com/Redv123/kfxco
 
 This needs Calibre 6 or later.
 
-1. Do not unzip the download.
-2. In Calibre, open Preferences → Plugins → Load plugin from file, choose the zip, and restart Calibre.
+1. In Calibre, open Preferences → Plugins → Load plugin from file and choose the zip you downloaded. Calibre installs it directly from the zip.
+2. Restart Calibre.
 3. Select a book, click Convert books, and set the output format at the top right to KFX.
 
 To change the defaults, select KFXConv Output in Preferences → Plugins and click Customize plugin.
