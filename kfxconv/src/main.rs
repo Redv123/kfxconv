@@ -110,7 +110,7 @@ enum Command {
 
         /// Kindle dictionary (`.azw`/`.mobi`), headword list (`.gz`/`.txt`), or directory whose
         /// headwords guide Japanese word segmentation. Defaults to `$KFXCONV_JA_LOOKUP_DICT`, else
-        /// auto-discovered `dictionaries/`.
+        /// auto-discovered `dictionaries/japanese/`.
         #[cfg(feature = "ja-segment")]
         #[arg(long)]
         dict: Option<String>,
@@ -281,7 +281,7 @@ enum KfxOp {
         output: String,
         /// Kindle dictionary (`.azw`/`.mobi`), headword list (`.gz`/`.txt`), or directory whose
         /// headwords guide Japanese word segmentation. Defaults to `$KFXCONV_JA_LOOKUP_DICT`, else
-        /// auto-discovered `dictionaries/`.
+        /// auto-discovered `dictionaries/japanese/`.
         #[arg(long)]
         dict: Option<String>,
     },

@@ -183,10 +183,13 @@ impl LookupDict {
         })
     }
 
-    /// Load and merge every Japanese dictionary or headword list directly inside `dir`.
+    /// Load and merge every Japanese dictionary or headword list directly inside `dir`, or
+    /// inside its `japanese` folder where it has one: `dir` may be the folder of every language.
     /// Non-Japanese dictionaries (without kana headwords) and unsupported files are skipped.
     /// Open errors are reported to stderr; returns `None` if no Japanese dictionary was loaded.
     pub fn load_dir(dir: &Path) -> Option<Self> {
+        let japanese = dir.join("japanese");
+        let dir = if japanese.is_dir() { &japanese } else { dir };
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
             .ok()?
             .flatten()
@@ -598,6 +601,17 @@ mod tests {
         assert!(merged.contains("七輪"));
         assert!(merged.contains("御猪口"));
         assert!(merged.contains("可能性"));
+
+        // Of a folder of every language, only the `japanese` one is read
+        let every = base.join("every");
+        std::fs::create_dir_all(every.join("japanese")).unwrap();
+        std::fs::write(every.join("beside.txt"), "ちゅうごくご\n").unwrap();
+        std::fs::write(every.join("japanese/ja.txt"), "にほんご\n").unwrap();
+        for dir in [every.join("japanese"), every] {
+            let dict = LookupDict::load_dir(&dir).unwrap();
+            assert_eq!(dict.len(), 1);
+            assert!(dict.contains("にほんご"));
+        }
 
         // Only English -> None
         let en_only = base.join("en_only");

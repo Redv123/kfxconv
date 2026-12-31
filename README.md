@@ -35,7 +35,7 @@ To change the defaults, select KFXConv Output in Preferences → Plugins and cli
 
 To have selecting text in a Japanese book pick out whole words, download `kfxconv-japanese-dictionary.zip` from the [Releases](https://github.com/Redv123/kfxconv/releases) page and unzip it. You get a folder named `dictionaries`. Set **Japanese dictionaries folder** on the KFX output page of the conversion dialog to it. Without the dictionary, Japanese books still convert.
 
-For more accurate word segmentation, also put your own Kindle Japanese dictionary (`.azw` or `.mobi`) directly in the `dictionaries` folder. Its index is read automatically, so that the words selected are ones the dictionary has an entry for.
+For more accurate word segmentation, also put your own Kindle Japanese dictionary (`.azw` or `.mobi`) in the `japanese` folder inside `dictionaries`, next to `ipadic`. Its index is read automatically, so that the words selected are ones the dictionary has an entry for.
 
 ## Use on the command line
 

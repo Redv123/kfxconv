@@ -111,11 +111,12 @@ pub fn set_lookup_dictionary(dict: Option<LookupDict>) {
     state.dict = dict.map(Arc::new);
 }
 
-/// First ancestor of `start` containing a `dictionaries` subdirectory.
-fn nearest_dictionaries_dir(start: &Path) -> Option<PathBuf> {
+/// The nearest `dictionaries/japanese` in `start` or above it. `dictionaries`
+/// has a folder for each language, and only the Japanese one is read.
+fn nearest_japanese_dir(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
-        .map(|anc| anc.join("dictionaries"))
+        .map(|anc| anc.join("dictionaries/japanese"))
         .find(|cand| cand.is_dir())
 }
 
@@ -145,31 +146,31 @@ fn default_dictionaries_dir() -> Option<PathBuf> {
 }
 
 /// Discover and merge Japanese dictionaries from:
-/// 1. the nearest ancestor of the current working directory with `dictionaries/`,
-/// 2. the nearest ancestor of the current executable with `dictionaries/`,
-/// 3. kfxconv's user data directory's `dictionaries/`.
+/// 1. the nearest ancestor of the current working directory with `dictionaries/japanese/`,
+/// 2. the nearest ancestor of the current executable with `dictionaries/japanese/`,
+/// 3. kfxconv's user data directory's `dictionaries/japanese/`.
 fn discover_lookup_dictionary() -> Option<LookupDict> {
     let mut dirs = Vec::new();
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(dir) = nearest_dictionaries_dir(&cwd)
+        && let Some(dir) = nearest_japanese_dir(&cwd)
     {
         dirs.push(dir);
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
-        && let Some(dir) = nearest_dictionaries_dir(parent)
+        && let Some(dir) = nearest_japanese_dir(parent)
     {
         dirs.push(dir);
     }
     if let Some(dir) = default_dictionaries_dir() {
-        dirs.push(dir);
+        dirs.push(dir.join("japanese"));
     }
     LookupDict::load_from_dirs(dirs)
 }
 
 /// The dictionary in force: the one set via [`set_lookup_dictionary`], else the
 /// one named by [`LOOKUP_DICT_ENV`] (empty string explicitly disables), else
-/// any Japanese dictionaries auto-discovered in `dictionaries/`.
+/// any Japanese dictionaries auto-discovered in `dictionaries/japanese/`.
 pub fn lookup_dictionary() -> Option<Arc<LookupDict>> {
     let mut state = LOOKUP.lock().unwrap_or_else(|e| e.into_inner());
     if !state.env_read {
