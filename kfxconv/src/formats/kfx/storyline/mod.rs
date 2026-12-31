@@ -52,6 +52,7 @@ mod import;
 mod ion_synth;
 mod list_format;
 mod math;
+mod page_box;
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests;

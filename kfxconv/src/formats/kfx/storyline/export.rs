@@ -344,6 +344,7 @@ pub fn page_writing_mode(
 pub fn ir_to_tokens(chapter: &Chapter, ctx: &mut ExportContext) -> TokenStream {
     let sch = schema();
     let mut stream = TokenStream::new();
+    let chapter = &*super::page_box::settle_page_box(chapter, ctx);
 
     ctx.chapter_root_text_align = chapter
         .node(chapter.root())

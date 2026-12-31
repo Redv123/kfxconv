@@ -2009,8 +2009,8 @@ fn a_list_leaves_its_start_indent_to_its_items() {
         (
             S::VerticalRl,
             "writing-mode:vertical-rl;margin:32px 1em 0 0;padding-top:16px",
-            [S::MarginTop, S::PaddingTop],
-            S::MarginRight,
+            [S::PaddingTop, S::PaddingTop],
+            S::MarginTop,
         ),
     ] {
         let out = export_html_in(&format!("<ul style='{css}'><li>a</li></ul>"), "", wm);
@@ -2116,7 +2116,8 @@ fn an_element_states_only_what_its_parent_does_not() {
 }
 
 /// `<body>` is not exported: its first and last blocks take its margin, the
-/// larger of the two, and its padding, which adds up. Kindle Previewer's
+/// larger of the two, and its padding, which adds up; its side box and what it
+/// draws go where `page_box` puts them. Kindle Previewer's
 /// values, 1lh being 1.2em.
 #[test]
 fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
@@ -2155,6 +2156,93 @@ fn the_edges_of_a_page_take_the_margin_and_padding_of_the_body() {
     let (out, _) = export_html_over("<p>a</p><p>b</p>", css, S::VerticalRl, S::VerticalRl);
     assert_eq!(out[0].dim(S::MarginRight), Some((2.5, S::Lh)));
     assert_eq!(out[1].dim(S::MarginLeft), Some((1.667, S::Lh)));
+
+    // Across the lines: `(left, right)` of the page's outermost elements, in
+    // percent. A margin all blocks share goes, a percentage padding stays.
+    let ends = |out: &[Exported], sides: [S; 2]| -> Vec<(f64, f64)> {
+        let end = |e: &Exported, props: [S; 2]| -> f64 {
+            props.iter().filter_map(|p| Some(e.dim(*p)?.0)).sum()
+        };
+        let [left, right] = sides;
+        let padding = |side| match side {
+            S::MarginLeft => S::PaddingLeft,
+            S::MarginRight => S::PaddingRight,
+            S::MarginTop => S::PaddingTop,
+            _ => S::PaddingBottom,
+        };
+        out.iter()
+            .map(|e| {
+                (
+                    end(e, [left, padding(left)]),
+                    end(e, [right, padding(right)]),
+                )
+            })
+            .collect()
+    };
+    let two = "<p>a</p><p class='w'>b</p>";
+    let across = [S::MarginLeft, S::MarginRight];
+    for (body, css, expected) in [
+        (two, "body { margin: 0 25% }", vec![(0.0, 0.0); 2]),
+        (two, "body { padding: 0 3em }", vec![(0.0, 0.0); 2]),
+        (two, "body { margin: 0 -5% }", vec![(-5.0, -5.0); 2]),
+        (
+            two,
+            "body { padding: 0 10%; margin: 0 5% }",
+            vec![(10.0, 10.0), (0.0, 0.0), (0.0, 0.0)],
+        ),
+        (
+            two,
+            "p { margin: 0 10% } .w { margin: 0 20% 0 2em }",
+            vec![(3.75, 0.0), (0.0, 10.0)],
+        ),
+        (
+            two,
+            "p { margin-left: 3em } .w { text-indent: -2em }",
+            vec![(6.25, 0.0); 2],
+        ),
+        (
+            "<div><p>a</p></div><p class='w'>b</p>",
+            "div { margin: 0 10% } .w { margin: 0 10% }",
+            vec![(0.0, 0.0); 3],
+        ),
+        (
+            "<p class='w'>a</p><p>&#160;</p><p class='w'>b</p>",
+            ".w { margin: 0 10% }",
+            vec![(0.0, 0.0); 2],
+        ),
+        (
+            "<div><p>a</p></div><hr/>",
+            "div { margin: 0 10% }",
+            vec![(10.0, 10.0), (0.0, 0.0), (0.0, 0.0)],
+        ),
+    ] {
+        let css = format!("p, hr {{ margin: 0 }} {css}");
+        assert_eq!(ends(&export_html(body, &css), across), expected, "{css}");
+    }
+    let vertical = |css: &str| {
+        let css = format!("* {{ writing-mode: vertical-rl }} p {{ margin: 0 }} {css}");
+        let (out, _) = export_html_over("<p>a</p>", &css, S::VerticalRl, S::VerticalRl);
+        ends(&out, [S::MarginTop, S::MarginBottom])
+    };
+    assert_eq!(vertical("body { margin: 10% 0 }"), [(10.0, 10.0)]);
+    assert_eq!(
+        vertical("body { margin: 3em 0 } p { margin-top: 2em }"),
+        [(5.0, 3.0)]
+    );
+    assert_eq!(
+        vertical("body { padding: 3em 0 }"),
+        [(3.0, 3.0), (0.0, 0.0)]
+    );
+
+    // What the body draws goes on a container around the page.
+    let css = "body { background: #000; color: #fff; border: 1px solid; margin: 0 5pt }";
+    let out = export_html(two, css);
+    assert_eq!(out[0].kind, S::Container as u64);
+    assert_eq!(out[0].sym(S::BorderStyle), Some(S::Solid));
+    assert!(out[0].style.get(S::FillColor).is_some());
+    assert_eq!(out[0].dim(S::MarginLeft), None);
+    let out = export_html(two, "body { background: #fff }");
+    assert!(out.iter().all(|e| e.kind == S::Text as u64));
 }
 
 /// In vertical text a default margin turns with the lines, where the author's
@@ -2617,7 +2705,7 @@ fn a_block_image_is_as_wide_as_its_share_of_the_page() {
     // Of what the container leaves of the page.
     assert_eq!(
         image_box(
-            "<div style='padding:0 2em'><img src='l.png'/></div>",
+            "<div style='padding:0 2em'><img src='l.png'/></div><p>a</p>",
             S::HorizontalTb
         ),
         block(89.286)

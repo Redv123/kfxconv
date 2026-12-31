@@ -817,7 +817,6 @@ fn strip_for_role(
         RoleStrip::None => {}
         RoleStrip::ListIndent => match wm {
             crate::style::WritingMode::VerticalRl | crate::style::WritingMode::VerticalLr => {
-                kfx_style.unset(KfxSymbol::MarginTop);
                 kfx_style.unset(KfxSymbol::PaddingTop);
             }
             crate::style::WritingMode::HorizontalTb => {
