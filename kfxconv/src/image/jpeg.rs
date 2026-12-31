@@ -2,6 +2,8 @@
 //! re-encodes as JPEG; a JPEG keeps its image data and loses APP1–APP15 + COM.
 //! An animated image keeps its first frame; SVG passes through.
 
+use std::borrow::Cow;
+
 use image::{DynamicImage, ImageReader};
 
 /// Minimal JFIF APP0 segment (18 bytes including marker): version 1.01,
@@ -191,13 +193,21 @@ pub(crate) fn is_neutral(img: &DynamicImage) -> bool {
 /// image. JPEG carries no alpha and the KFX plate formats (8bppGray/24bppRGB)
 /// carry none; a dropped channel turns transparent pixels their stored color.
 pub(crate) fn flatten_alpha_over_white(img: &DynamicImage) -> DynamicImage {
-    let rgb = flatten_to_rgb(img);
+    let rgb = flatten_to_rgb(img).into_owned();
     let buf = image::RgbImage::from_raw(img.width(), img.height(), rgb)
         .expect("flatten_to_rgb returns w*h*3 bytes");
     DynamicImage::ImageRgb8(buf)
 }
 
-fn flatten_to_rgb(img: &DynamicImage) -> Vec<u8> {
+/// The image's RGB8 samples, alpha composited over white. An RGB8 image lends
+/// its own.
+fn flatten_to_rgb(img: &DynamicImage) -> Cow<'_, [u8]> {
+    if let Some(rgb) = img.as_rgb8() {
+        return Cow::Borrowed(rgb.as_raw());
+    }
+    if !img.color().has_alpha() {
+        return Cow::Owned(img.to_rgb8().into_raw());
+    }
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     let mut out = Vec::with_capacity((w as usize) * (h as usize) * 3);
@@ -213,7 +223,7 @@ fn flatten_to_rgb(img: &DynamicImage) -> Vec<u8> {
         out.push(g);
         out.push(b);
     }
-    out
+    Cow::Owned(out)
 }
 
 fn is_jpeg(data: &[u8]) -> bool {
@@ -330,6 +340,27 @@ mod tests {
             out.starts_with(&[0xFF, 0xD8]),
             "output starts with JPEG SOI"
         );
+    }
+
+    #[test]
+    fn an_opaque_picture_flattens_as_it_would_with_alpha() {
+        // Every 16-bit sample once.
+        let wide =
+            image::ImageBuffer::from_fn(256, 256, |x, y| image::Luma([(x * 256 + y) as u16]));
+        let gray = DynamicImage::ImageLuma16(wide);
+        for img in [
+            DynamicImage::ImageLuma8(gray.to_luma8()),
+            DynamicImage::ImageRgb8(gray.to_rgb8()),
+            DynamicImage::ImageRgb16(gray.to_rgb16()),
+            gray,
+        ] {
+            let with_alpha = DynamicImage::ImageRgba8(img.to_rgba8());
+            assert!(
+                flatten_to_rgb(&img) == flatten_to_rgb(&with_alpha),
+                "{:?}",
+                img.color()
+            );
+        }
     }
 
     fn minimal_png() -> &'static [u8] {
