@@ -19,6 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::formats::kfx::style_schema::KFX_PT_PER_CSS_PX;
 use crate::model::{Chapter, NodeId, Role};
 use crate::style::{
     BorderStyle, BoxSizing, BreakValue, ComputedStyle, Display, Float, Length, ViewportUnit,
@@ -67,10 +68,10 @@ pub struct InlineBox {
 
 /// The block-start space one blank line of a spacer paragraph of `style`
 /// takes, in root-em, as Kindle Previewer's conversions of `<p><br/></p>`
-/// write it: the spacer's line height in whole CSS px, rounded down, over
-/// 32, in units of a 1.2em line. `normal` counts `normal_em` of 16px, 19px
-/// or a Japanese book's 28px, whatever the spacer's font size. A 1.75 line
-/// comes to 0.875lh before the next block's own line.
+/// write it: the spacer's line height in whole CSS px, rounded down, each
+/// counted as [`px_root_em`] does. `normal` counts `normal_em` of 16px, 19px
+/// or a Japanese book's 28px, whatever the spacer's font size. Before a block
+/// of 1.2em lines, 19px come to 0.59375lh and 28px to 0.875lh.
 fn spacer_line_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
     let px = match style {
         Some(s) if states_line_height(s) => {
@@ -80,12 +81,15 @@ fn spacer_line_abs_em(style: Option<&ComputedStyle>, normal_em: f32) -> f32 {
     };
     // Whole px, cut down: 25.6px counts 25. The epsilon keeps a product
     // that should be whole (1.75 x 16) from falling just short of it.
-    (px + 1e-3).floor() * 1.2 / 32.0
+    px_root_em((px + 1e-3).floor())
 }
 
-/// What a spacer's px weigh against another block's: Kindle Previewer counts
-/// them over 32 where a line of `normal` text is 19.2px.
-const SPACER_PX_SCALE: f32 = 19.2 / 32.0;
+/// CSS px in root-em, as Kindle Previewer counts them: 0.45pt each, 12pt to
+/// the em. CSS has 16px to the em, so an em that Previewer resolves to px
+/// first, as it does a spacer's, comes to 0.6 of one it keeps in em.
+fn px_root_em(px: f32) -> f32 {
+    px * KFX_PT_PER_CSS_PX as f32 / 12.0
+}
 
 /// Whether `s` is only whitespace CSS collapses away: an ideographic space
 /// or a no-break space renders, so a paragraph of them has a line.
@@ -146,7 +150,7 @@ pub fn compute_margin_collapse(
 }
 
 /// A side margin or padding in root-em, as Kindle Previewer counts it toward
-/// a percentage of the page: px as 0.45pt, 12pt to the em; `None` for a
+/// a percentage of the page: px as [`px_root_em`], 12pt to the em; `None` for a
 /// percentage or `auto`. A share of the screen is estimated, for a page 32em
 /// wide and a third higher.
 pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
@@ -154,7 +158,7 @@ pub(super) fn inline_length_root_em(len: Length, abs_font: f32) -> Option<f32> {
         Length::Em(x) => Some(x * abs_font),
         Length::Rem(x) => Some(x),
         Length::Pt(x) => Some(x / 12.0),
-        Length::Px(x) => Some(x * 0.45 / 12.0),
+        Length::Px(x) => Some(px_root_em(x)),
         Length::Viewport(x, ViewportUnit::Vw | ViewportUnit::Vmin) => Some(x * 0.32),
         Length::Viewport(x, ViewportUnit::Vh | ViewportUnit::Vmax) => Some(x * 0.32 * 4.0 / 3.0),
         Length::Auto | Length::Percent(_) => None,
@@ -660,9 +664,9 @@ impl<'a> Collapser<'a> {
     }
 
     /// CSS adjoining-margin value: largest positive plus smallest negative.
-    /// A dropped spacer's own margin in em counts its px over 32, as its lines
-    /// do (see [`spacer_line_abs_em`]) and as Kindle Previewer writes it: 3em
-    /// of a 2em spacer comes to 3lh, not 5lh. The other units keep their size.
+    /// A dropped spacer's own margin in em counts through px, as its lines do
+    /// (see [`px_root_em`]) and as Kindle Previewer writes it: 3em of a 2em
+    /// spacer is 96px, 3lh and not 5lh. The other units keep their size.
     fn collapse_value(&self, set: &[(NodeId, Side)]) -> f32 {
         let mut max_pos = 0.0f32;
         let mut min_neg = 0.0f32;
@@ -673,7 +677,7 @@ impl<'a> Collapser<'a> {
                         matches!(Self::margin_length(s, side), Length::Em(_) | Length::Rem(_))
                     })
                 {
-                    v *= SPACER_PX_SCALE;
+                    v = px_root_em(v * 16.0);
                 }
                 if v > max_pos {
                     max_pos = v;
@@ -1145,9 +1149,10 @@ mod tests {
     }
 
     /// Kindle Previewer writes a spacer line as the spacer's own line height
-    /// in whole px over 32, in `lh` of the line height `normal` (1.2em) gives
-    /// the next block: 19/32 for `normal` whatever the font size, 24/32 at
-    /// `line-height: 1.5`, divided by the next block's line box over 1.2em.
+    /// in whole px of 0.45pt, in `lh` of the next block. A 1.2em line is
+    /// 14.4pt, 32 of those px: 19/32 for `normal` whatever the font size,
+    /// 24/32 at `line-height: 1.5`, divided by the next block's line box over
+    /// 1.2em.
     #[test]
     fn a_spacer_line_counts_its_own_line_height_in_px() {
         let lh = |x: f32| {
@@ -1198,7 +1203,7 @@ mod tests {
             );
         }
 
-        // The spacer's own margins count px over 32 too, before they collapse
+        // The spacer's own margins count in those px too, before they collapse
         // with the margins around it, which keep their size. Probed as
         // (spacer font size, its margins, end margin before, start margin
         // after, the lh Previewer writes less the 19/32 line).

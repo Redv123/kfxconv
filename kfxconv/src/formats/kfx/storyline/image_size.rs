@@ -11,7 +11,7 @@
 use super::export::is_inline_like_role;
 use super::*;
 use crate::formats::kfx::collapse::{InlineBox, css_collapsible_blank, font_size_abs_em};
-use crate::formats::kfx::style_schema::KfxValue;
+use crate::formats::kfx::style_schema::{KFX_PT_PER_CSS_PX, KfxValue};
 use crate::style::{Display, Float, WritingMode};
 
 /// How an image exports: the properties its size takes, and those it drops
@@ -93,7 +93,7 @@ fn page_px(len: Length, pt_px: f64) -> Option<f64> {
 /// `available_px` its container leaves of the page.
 fn block_width(style: &ComputedStyle, w: f64, h: f64, available_px: f64) -> ImageSize {
     // KFX counts 1px as 0.45pt, and Previewer reads an authored point so.
-    let px = |len| page_px(len, 1.0 / 0.45);
+    let px = |len| page_px(len, 1.0 / KFX_PT_PER_CSS_PX);
     let mut drop = Vec::new();
     let width_px = match (style.width, style.height) {
         // A percentage stays as authored, the height beside it dropped.
@@ -214,7 +214,7 @@ fn inline_size(style: &ComputedStyle, w: f64, h: f64, vertical: bool, page_em: f
         Length::Em(v) => Some(v as f64),
         Length::Rem(v) => Some(v as f64 / own),
         // An authored px is 0.45pt, and 12pt an em.
-        Length::Px(v) => Some(v as f64 * 0.45 / 12.0 / own),
+        Length::Px(v) => Some(v as f64 * KFX_PT_PER_CSS_PX / 12.0 / own),
         Length::Pt(v) => Some(v as f64 / 12.0 / own),
         Length::Percent(p) if !vertical => Some(p as f64 / 100.0 * page_em / own),
         Length::Auto | Length::Percent(_) | Length::Viewport(..) => None,
