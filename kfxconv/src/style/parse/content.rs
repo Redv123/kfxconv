@@ -5,8 +5,8 @@ use cssparser::{ParseError, Parser, Token};
 /// What a `content` declaration generates.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Content {
-    /// Empty for `none`, `normal`, and a value holding a `counter()` or an
-    /// image: half of it would read as a mistake.
+    /// Empty for `none`, `normal`, and a value holding an image or a `counter()`
+    /// that is not in decimal: half of it would read as a mistake.
     pub items: Vec<ContentItem>,
 }
 
@@ -15,6 +15,8 @@ pub enum ContentItem {
     Text(String),
     /// `attr(name)`: the originating element's attribute.
     Attr(String),
+    /// `counter(name)`, in decimal.
+    Counter(String),
 }
 
 /// The mark Kindle Previewer writes for `open-quote` and `close-quote`.
@@ -44,6 +46,21 @@ pub(crate) fn parse_content(input: &mut Parser<'_>) -> Option<Content> {
                 });
                 items.push(ContentItem::Attr(attr.ok()?));
             }
+            Token::Function(name) if name.eq_ignore_ascii_case("counter") => {
+                let counter = input.parse_nested_block(|i| {
+                    let name = i.expect_ident()?.to_string();
+                    if i.try_parse(|i| i.expect_comma()).is_ok() {
+                        i.expect_ident_matching("decimal")?;
+                    }
+                    i.expect_exhausted()?;
+                    Ok::<_, ParseError<()>>(name)
+                });
+                match counter {
+                    // `list-item` counts list items without a rule saying so.
+                    Ok(name) if name != "list-item" => items.push(ContentItem::Counter(name)),
+                    _ => supported = false,
+                }
+            }
             Token::Function(_) => {
                 let _ = input.parse_nested_block(|i| {
                     while i.next().is_ok() {}
@@ -71,6 +88,20 @@ pub(crate) fn parse_content(input: &mut Parser<'_>) -> Option<Content> {
     seen.then_some(Content { items })
 }
 
+/// The value of `counter-reset` or `counter-increment`: each counter it names
+/// and its number, `unstated` where it gives none. `none` names no counter.
+pub(crate) fn parse_counters(input: &mut Parser<'_>, unstated: i32) -> Option<Vec<(String, i32)>> {
+    let mut counters = Vec::new();
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(counters);
+    }
+    while let Ok(name) = input.try_parse(|i| i.expect_ident_cloned()) {
+        let number = input.try_parse(|i| i.expect_integer()).unwrap_or(unstated);
+        counters.push((name.to_string(), number));
+    }
+    (!counters.is_empty()).then_some(counters)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,12 +123,19 @@ mod tests {
                 text("\"")
             ])
         );
+        let counter = ContentItem::Counter("c".into());
+        assert_eq!(
+            items(r#""a" counter(c) counter(c, decimal)"#),
+            Some(vec![text("a"), counter.clone(), counter])
+        );
         assert_eq!(items(r#""a" / "spoken""#), Some(vec![text("a")]));
         assert_eq!(items(r#""a" !important"#), Some(vec![text("a")]));
         for nothing in [
             "none",
             "normal",
-            r#""a" counter(c) ". ""#,
+            r#""a" counter(c, upper-roman) ". ""#,
+            r#"counters(c, ".")"#,
+            "counter(list-item)",
             "url(a.png)",
             r#"url("a.png") "x""#,
         ] {

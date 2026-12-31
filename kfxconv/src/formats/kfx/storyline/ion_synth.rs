@@ -73,6 +73,21 @@ fn push_classification(
     }
 }
 
+/// `yj.first_line_style`: the style of the text's first line.
+fn push_first_line(elem: &ElementStart, fields: &mut Vec<(u64, IonValue)>) {
+    let Some(style) = elem.first_line_style else {
+        return;
+    };
+    let lines = vec![(sym!(YjNumberOfLines), IonValue::Int(1))];
+    fields.push((
+        sym!(YjFirstLineStyle),
+        IonValue::Struct(vec![
+            (sym!(StyleName), IonValue::Symbol(style)),
+            (sym!(YjFirstLineStyleType), IonValue::Struct(lines)),
+        ]),
+    ));
+}
+
 /// The KFX note classification for an `epub:type`, the inverse of
 /// [`note_epub_type`]: the most specific note kind among its tokens, `None`
 /// for tokens naming no note.
@@ -247,6 +262,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
 
                     // Type: text - inner element holds the actual content
                     inner_fields.push((sym!(Type), IonValue::Symbol(KfxSymbol::Text as u64)));
+                    push_first_line(elem, &mut inner_fields);
 
                     // `inner_builder` carries `outer_id`, the container an anchor
                     // inside it navigates to.
@@ -439,6 +455,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     }
 
                     push_structural_fields(&mut fields, elem);
+                    push_first_line(elem, &mut fields);
                     if elem.fit_width {
                         fields.push((sym!(FitWidth), IonValue::Bool(true)));
                     }

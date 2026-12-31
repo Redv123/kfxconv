@@ -123,6 +123,7 @@ pub enum PseudoElement {
     Before,
     After,
     FirstLetter,
+    FirstLine,
 }
 
 impl cssparser::ToCss for PseudoElement {
@@ -131,6 +132,7 @@ impl cssparser::ToCss for PseudoElement {
             Self::Before => "::before",
             Self::After => "::after",
             Self::FirstLetter => "::first-letter",
+            Self::FirstLine => "::first-line",
         })
     }
 }
@@ -205,6 +207,7 @@ impl<'i> selectors::parser::Parser<'i> for BokoSelectors {
             "before" => Ok(PseudoElement::Before),
             "after" => Ok(PseudoElement::After),
             "first-letter" => Ok(PseudoElement::FirstLetter),
+            "first-line" => Ok(PseudoElement::FirstLine),
             _ => Err(cssparser::ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
             )),

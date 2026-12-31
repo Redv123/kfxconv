@@ -12,8 +12,8 @@ use crate::model::role_map::element_to_role_known;
 use crate::model::{Chapter, Generated, Node, NodeId, Role, TextRange};
 use crate::style::{
     CascadeIndex, CascadeScratch, ComputedStyle, Display, Float, Length, Origin, Stylesheet,
-    TextAlign, WhiteSpace, compute_first_letter_style, compute_generated_text,
-    compute_styles_indexed, dimension_attr, inherit_from_parent,
+    TextAlign, WhiteSpace, compute_first_style, compute_generated_text, compute_styles_indexed,
+    dimension_attr, inherit_from_parent,
 };
 
 /// User agent stylesheet.
@@ -234,8 +234,9 @@ impl<'a> TransformContext<'a> {
             .and_then(|p| self.chapter.styles.get(p.style))
             .cloned()
             .unwrap_or_default();
-        let Some(style) = compute_first_letter_style(
+        let Some(style) = compute_first_style(
             ElementRef::new(self.dom, dom_id),
+            PseudoElement::FirstLetter,
             &self.cascade_index,
             &parent_style,
             &mut self.cascade_scratch,
@@ -545,6 +546,16 @@ impl<'a> TransformContext<'a> {
                     self.break_line();
                     if takes_first_letter(role) {
                         self.style_first_letter(dom_id, ir_id);
+                        if let Some(line) = compute_first_style(
+                            elem_ref,
+                            PseudoElement::FirstLine,
+                            &self.cascade_index,
+                            &computed,
+                            &mut self.cascade_scratch,
+                        ) {
+                            let line = self.chapter.styles.intern(line);
+                            self.chapter.semantics.set_first_line(ir_id, line);
+                        }
                     }
                 } else if atomic {
                     self.run.last = Some(OBJECT);
@@ -1293,7 +1304,10 @@ mod tests {
                 r#"p::after { content: ""; display: table; clear: both }"#,
                 "body",
             ),
-            (r#"p::before { content: counter(c) ". " }"#, "body"),
+            (
+                r#"p { counter-increment: c 2 } p::before { content: counter(c) ". " }"#,
+                "2. body",
+            ),
             (r#"p::before { color: red }"#, "body"),
             (r#"q::before { content: "x" }"#, "body"),
         ] {
@@ -1311,6 +1325,41 @@ mod tests {
                 <table class="w"><tr class="w"><td>d</td></tr></table>"#
             ),
             "a\nb|c|d"
+        );
+    }
+
+    /// A counter counts the elements shown, in document order, over the whole
+    /// document.
+    #[test]
+    fn counters_number_generated_text() {
+        let text = |css: &str, body: &str| block_texts(&compile_styled(css, body)).join("|");
+        let chapters = "<h1>A</h1><h2>a</h2><h2>b</h2><h1>B</h1><h2>c</h2>";
+        for (css, expected) in [
+            (
+                "body { counter-reset: h } h2 { counter-increment: h }
+                 h2::before { content: 'Ch ' counter(h) '. ' }",
+                "A|Ch 1. a|Ch 2. b|B|Ch 3. c",
+            ),
+            (
+                "h1 { counter-reset: s; counter-increment: c }
+                 h1::before { content: counter(c) ' ' }
+                 h2::before { counter-increment: s; content: counter(c) '.' counter(s) ' ' }",
+                "1 A|1.1 a|1.2 b|2 B|2.1 c",
+            ),
+            (
+                "h2 { counter-increment: h -1 } h2:first-of-type { display: none }
+                 h2::after { content: counter(h) }",
+                "A|b-1|B|c-2",
+            ),
+        ] {
+            assert_eq!(text(css, chapters), expected, "{css}");
+        }
+        assert_eq!(
+            text(
+                "p::before { content: counter(n) }",
+                "<p style='counter-reset: n 4'>x</p>"
+            ),
+            "4x"
         );
     }
 

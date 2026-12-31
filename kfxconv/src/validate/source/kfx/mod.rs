@@ -2070,11 +2070,16 @@ fn orphan_styles(book: &BookData) -> Vec<String> {
 fn collect_cited_styles<'b>(value: &'b IonValue, book: &'b BookData, out: &mut HashSet<&'b str>) {
     match value.unwrap_annotated() {
         IonValue::Struct(fields) => {
-            if let Some(name) =
-                get_field(fields, KfxSymbol::Style as u64).and_then(|v| book.symbols.text_of(v))
-            {
-                out.insert(name);
-            }
+            let first_line = get_field(fields, KfxSymbol::YjFirstLineStyle as u64)
+                .and_then(|v| v.unwrap_annotated().as_struct())
+                .and_then(|line| get_field(line, KfxSymbol::StyleName as u64));
+            let cited = [get_field(fields, KfxSymbol::Style as u64), first_line];
+            out.extend(
+                cited
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| book.symbols.text_of(v)),
+            );
             for (_, v) in fields {
                 collect_cited_styles(v, book, out);
             }
@@ -6955,11 +6960,19 @@ mod tests {
                 KfxSymbol::Style as u64,
                 IonValue::Symbol(KfxSymbol::Style as u64),
             ),
+            (
+                KfxSymbol::YjFirstLineStyle as u64,
+                IonValue::Struct(vec![(
+                    KfxSymbol::StyleName as u64,
+                    IonValue::Symbol(KfxSymbol::Name as u64),
+                )]),
+            ),
         ]));
         book.by_type.insert(
             KfxSymbol::Style as u64,
             HashMap::from([
                 ("style".to_string(), IonValue::Struct(vec![])),
+                ("name".to_string(), IonValue::Struct(vec![])),
                 ("spare".to_string(), IonValue::Struct(vec![])),
             ]),
         );

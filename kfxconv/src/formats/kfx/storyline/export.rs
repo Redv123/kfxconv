@@ -524,6 +524,20 @@ fn walk_node_for_export(
             .is_some_and(|n| !is_inline_like_role(n.role))
     });
 
+    if !elem.has_block_children
+        && let Some(line) = chapter.semantics.first_line(node_id)
+        && !ctx.inline_style_adds_nothing(line, node.style, &chapter.styles)
+    {
+        elem.first_line_style = Some(ctx.register_run_style(
+            RunStyle {
+                style: line,
+                parent: node.style,
+                ..Default::default()
+            },
+            &chapter.styles,
+        ));
+    }
+
     // A `type: container` states a `layout`, keyed to the box's own resolved
     // writing mode.
     let layout = container_layout(

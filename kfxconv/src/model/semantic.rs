@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::node::{NodeId, TextRange};
-use crate::style::Length;
+use crate::style::{Length, StyleId};
 
 /// The part of a pseudo-element's `content` a text node holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +60,8 @@ pub struct SemanticMap {
     /// Text nodes holding what a stylesheet's `content` generates, no part of
     /// the source document's own text.
     generated: HashMap<NodeId, Generated>,
+    /// The style `::first-line` sets the opening line of a block in.
+    first_line: HashMap<NodeId, StyleId>,
     /// Programming language for code blocks.
     language: HashMap<NodeId, TextRange>,
     /// Original `class` attribute string (verbatim, space-separated).
@@ -97,6 +99,18 @@ impl SemanticMap {
         let start = range.start as usize;
         let end = (range.start + range.len) as usize;
         &self.buffer[start..end]
+    }
+
+    // --- first line ---
+
+    /// Set the style of the first line of the block `node`.
+    pub fn set_first_line(&mut self, node: NodeId, style: StyleId) {
+        self.first_line.insert(node, style);
+    }
+
+    /// The style of the first line of the block `node`, where it has its own.
+    pub fn first_line(&self, node: NodeId) -> Option<StyleId> {
+        self.first_line.get(&node).copied()
     }
 
     // --- href ---

@@ -1345,6 +1345,38 @@ fn each_ruby_base_takes_its_own_reading() {
     }
 }
 
+/// `::first-line` styles the text it is stated for, inside an edge too.
+#[test]
+fn a_first_line_rule_names_the_style_of_the_line() {
+    use KfxSymbol as S;
+    let rule = "p::first-line { font-weight: bold }";
+    for (css, expected) in [
+        (rule.to_string(), 1),
+        (format!("{rule} p {{ border: 1px solid red }}"), 1),
+        ("p::first-line { }".into(), 0),
+        ("p::before { font-weight: bold }".into(), 0),
+    ] {
+        let (out, ctx) = export_html_with("<p>a</p>", &css, S::HorizontalTb);
+        let lines: Vec<_> = out
+            .iter()
+            .filter_map(|e| Some((e.kind, e.field(S::YjFirstLineStyle)?)))
+            .collect();
+        assert_eq!(lines.len(), expected, "{css}");
+        for (kind, line) in lines {
+            assert_eq!(kind, S::Text as u64, "{css}");
+            let kind = struct_field(line, S::YjFirstLineStyleType).unwrap();
+            let count = struct_field(kind, S::YjNumberOfLines);
+            assert_eq!(count, Some(&IonValue::Int(1)));
+            let style = struct_field(line, S::StyleName)
+                .and_then(|s| s.as_symbol())
+                .and_then(|s| ctx.style_registry.style_by_symbol(s))
+                .unwrap();
+            assert!(style.get(S::FontWeight).is_some(), "{css}");
+            assert!(style.get(S::MarginTop).is_none(), "{css}");
+        }
+    }
+}
+
 #[test]
 fn test_empty_chapter_emits_empty_content_list() {
     let chapter = Chapter::new();

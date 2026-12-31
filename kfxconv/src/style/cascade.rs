@@ -8,7 +8,7 @@ use selectors::parser::{Component, Selector};
 
 use super::ToCss;
 use super::declaration::{Declaration, UniversalKeyword};
-use super::parse::content::{Content, ContentItem};
+use super::parse::content::ContentItem;
 use super::parse::{CssRule, Origin, Specificity, Stylesheet, parse_declaration_list};
 use super::properties::{
     Display, FontWeight, Length, ROOT_FONT_SIZE_PX, VerticalAlign, Visibility, WritingMode,
@@ -322,11 +322,14 @@ fn selector_bucket_key(selector: &Selector<BokoSelectors>) -> BucketKey {
     }
 }
 
-/// [`compute_styles_indexed`]'s reusable per-element scratch state.
+/// [`compute_styles_indexed`]'s reusable per-element scratch state, and the CSS
+/// counters of one document, whose elements are computed in document order.
 #[derive(Default)]
 pub struct CascadeScratch {
     caches: SelectorCaches,
     candidates: Vec<RuleRef>,
+    /// One value a name: a reset sets it for the rest of the document.
+    counters: HashMap<String, i32>,
 }
 
 /// `stylesheets` bucketed by selector, which `candidate_rules` narrows to the
@@ -479,7 +482,30 @@ pub fn compute_styles_indexed(
     }
 
     apply_matched(&mut style, &matched, parent_style);
+    if style.display != Display::None {
+        count(&matched, &mut scratch.counters);
+    }
     style
+}
+
+/// Set and add to `counters` as `matched`, in cascade order, says.
+fn count(matched: &[MatchedRule<'_>], counters: &mut HashMap<String, i32>) {
+    let mut reset: &[(String, i32)] = &[];
+    let mut increment: &[(String, i32)] = &[];
+    for rule in matched {
+        match rule.declaration {
+            Declaration::CounterReset(c) => reset = c,
+            Declaration::CounterIncrement(c) => increment = c,
+            _ => {}
+        }
+    }
+    for (name, value) in reset {
+        counters.insert(name.clone(), *value);
+    }
+    for (name, by) in increment {
+        let value = counters.entry(name.clone()).or_default();
+        *value = value.saturating_add(*by);
+    }
 }
 
 /// The style of `elem`'s `pseudo` over `elem_style`, its element's, and the
@@ -492,49 +518,58 @@ pub fn compute_generated_text(
     elem_style: &ComputedStyle,
     scratch: &mut CascadeScratch,
 ) -> Option<(ComputedStyle, String)> {
-    let (style, content) = compute_pseudo_style(elem, pseudo, index, elem_style, scratch)?;
-    if style.display == Display::None || style.visibility == Visibility::Hidden {
+    let (style, matched) = compute_pseudo_style(elem, pseudo, index, elem_style, scratch)?;
+    let content = matched
+        .iter()
+        .rev()
+        .find_map(|rule| match rule.declaration {
+            Declaration::Content(c) => Some(c),
+            _ => None,
+        })?;
+    if style.display == Display::None {
+        return None;
+    }
+    count(&matched, &mut scratch.counters);
+    if style.visibility == Visibility::Hidden {
         return None;
     }
     let mut text = String::new();
-    for item in &content?.items {
+    for item in &content.items {
         match item {
             ContentItem::Text(t) => text.push_str(t),
             ContentItem::Attr(name) => {
                 text.push_str(elem.dom.get_attr(elem.id, name).unwrap_or_default());
+            }
+            ContentItem::Counter(name) => {
+                let value = scratch.counters.get(name).copied().unwrap_or_default();
+                text.push_str(&value.to_string());
             }
         }
     }
     (!text.is_empty()).then_some((style, text))
 }
 
-/// The style of `elem`'s `::first-letter`, set inside `parent_style`; `None`
-/// where no rule states one.
-pub fn compute_first_letter_style(
+/// The style of `elem`'s `::first-letter` or `::first-line`, set inside
+/// `parent_style`; `None` where no rule states one.
+pub fn compute_first_style(
     elem: ElementRef<'_>,
+    pseudo: PseudoElement,
     index: &CascadeIndex<'_>,
     parent_style: &ComputedStyle,
     scratch: &mut CascadeScratch,
 ) -> Option<ComputedStyle> {
-    compute_pseudo_style(
-        elem,
-        PseudoElement::FirstLetter,
-        index,
-        parent_style,
-        scratch,
-    )
-    .map(|(style, _)| style)
+    compute_pseudo_style(elem, pseudo, index, parent_style, scratch).map(|(style, _)| style)
 }
 
-/// The style and `content` the rules for `elem`'s `pseudo` compute to; `None`
-/// where there are none.
+/// The style the rules for `elem`'s `pseudo` compute to, and their
+/// declarations in cascade order; `None` where there are none.
 fn compute_pseudo_style<'a>(
     elem: ElementRef<'_>,
     pseudo: PseudoElement,
     index: &CascadeIndex<'a>,
     elem_style: &ComputedStyle,
     scratch: &mut CascadeScratch,
-) -> Option<(ComputedStyle, Option<&'a Content>)> {
+) -> Option<(ComputedStyle, Vec<MatchedRule<'a>>)> {
     let mut matched = matched_rules(elem, Some(pseudo), index, scratch);
     if matched.is_empty() {
         return None;
@@ -543,14 +578,7 @@ fn compute_pseudo_style<'a>(
     let mut style = inherit_from_parent(elem_style);
     style.display = Display::Inline;
     apply_matched(&mut style, &matched, Some(elem_style));
-    let content = matched
-        .iter()
-        .rev()
-        .find_map(|rule| match rule.declaration {
-            Declaration::Content(c) => Some(c),
-            _ => None,
-        });
-    Some((style, content))
+    Some((style, matched))
 }
 
 /// The declarations of every stylesheet rule for `elem`, or for its `pseudo`.
@@ -560,7 +588,9 @@ fn matched_rules<'a>(
     index: &CascadeIndex<'a>,
     scratch: &mut CascadeScratch,
 ) -> Vec<MatchedRule<'a>> {
-    let CascadeScratch { caches, candidates } = scratch;
+    let CascadeScratch {
+        caches, candidates, ..
+    } = scratch;
     let buckets = match pseudo {
         Some(_) => &index.pseudo_elements,
         None => &index.elements,
@@ -977,8 +1007,10 @@ fn apply_declaration(style: &mut ComputedStyle, decl: &Declaration, parent_font_
         Declaration::Hyphens(h) => style.hyphens = *h,
         Declaration::WhiteSpace(ws) => style.white_space = *ws,
         Declaration::VerticalAlign(v) => style.vertical_align = *v,
-        // Read by `compute_pseudo_style`; an element has no generated text.
+        // Read by `compute_generated_text`; an element has no generated text.
         Declaration::Content(_) => {}
+        // Read by `count`.
+        Declaration::CounterReset(_) | Declaration::CounterIncrement(_) => {}
         // Resolved by `apply_matched`, which knows where each keyword reads from.
         Declaration::UniversalKeyword { .. } => {}
         Declaration::WritingMode(w) => style.writing_mode = *w,

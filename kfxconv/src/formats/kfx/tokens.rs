@@ -134,6 +134,8 @@ pub struct ElementStart {
     pub table_caption: bool,
     /// A list's marker, or an item's where it departs from its list's.
     pub list_format: ListFormat,
+    /// The style of the text's first line, where it has its own.
+    pub first_line_style: Option<u64>,
 }
 
 /// How a list, or one item of it, marks and indents its items.
@@ -196,6 +198,7 @@ impl ElementStart {
             table_border_collapse: false,
             table_caption: false,
             list_format: ListFormat::default(),
+            first_line_style: None,
         }
     }
 

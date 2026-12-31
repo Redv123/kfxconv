@@ -48,6 +48,6 @@ pub use parse::{CssRule, Origin, Specificity, Stylesheet, TextDecorationValue};
 
 // Re-export cascade function
 pub(crate) use cascade::{
-    CascadeIndex, CascadeScratch, compute_first_letter_style, compute_generated_text,
+    CascadeIndex, CascadeScratch, compute_first_style, compute_generated_text,
     compute_styles_indexed,
 };
