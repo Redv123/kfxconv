@@ -1214,6 +1214,7 @@ dependencies = [
  "cssparser",
  "encoding_rs",
  "flate2",
+ "hashbrown 0.17.2",
  "html5ever",
  "image",
  "ion-rs",

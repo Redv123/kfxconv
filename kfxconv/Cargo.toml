@@ -58,7 +58,7 @@ nbk = ["dep:rusqlite"]
 # `dictionaries/japanese/ipadic/`, which ships beside the program: the files of
 # `lindera-ipadic-7.4.3.zip` in lindera's release of that version. Excluded
 # from `native`, whose package carries no dictionary.
-ja-segment = ["dep:lindera"]
+ja-segment = ["dep:lindera", "dep:hashbrown"]
 
 [dependencies]
 quick-xml = "0.43"
@@ -82,6 +82,9 @@ encoding_rs = "0.8"
 # Japanese morphological segmentation (IPADIC) for KFX `$696 word_boundary_list`,
 # behind `ja-segment`.
 lindera = { version = "7.4", default-features = false, features = ["mmap"], optional = true }
+# The headword table of the reader's own Kindle dictionary, behind `ja-segment`:
+# std has no table whose entries point into one shared string.
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"], optional = true }
 
 # Regex engine, behind `validate`: the Schematron half of the EPUB validator, whose assertions call `matches`, `replace` and `tokenize`.
 regex = { version = "1.11", optional = true }
