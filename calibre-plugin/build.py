@@ -89,7 +89,8 @@ def main():
         with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(entry, program.read_bytes(), zipfile.ZIP_DEFLATED)
             zf.writestr('__init__.py', init)
-            zf.write(PLUGIN / 'config.py', 'config.py')
+            for name in ('config.py', 'read_kfx.py'):
+                zf.write(PLUGIN / name, name)
             zf.writestr('plugin-import-name-kfxconv_output.txt', '')
             for name in ('LICENSE', 'NOTICE'):
                 zf.write(ROOT / 'kfxconv' / name, name)

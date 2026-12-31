@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Calibre output plugin: writes KFX by handing Calibre's EPUB,
-or a fixed-layout book's own file, to kfxconv."""
+or a fixed-layout book's own file, to kfxconv. It also registers
+the plugins of read_kfx.py, which add and convert KFX books."""
 
 import errno
 import html
@@ -123,6 +124,60 @@ def same_picture(a, b):
     return sum(abs(x - y) for x, y in pairs) / len(pairs) < 8
 
 
+def bundled_kfxconv(plugin_path):
+    """Path of the kfxconv in the plugin's zip, unpacked on first use.
+
+    Its folder is named by the program's checksum, so an updated plugin
+    unpacks afresh. kfxconv looks for `dictionaries/` in the folders above
+    itself, so `plugins/kfxconv/dictionaries/` serves every version.
+    """
+    from calibre.constants import config_dir
+
+    root = os.path.join(config_dir, 'plugins', 'kfxconv')
+    name = 'kfxconv.exe' if os.name == 'nt' else 'kfxconv'
+    with zipfile.ZipFile(plugin_path) as zf:
+        info = zf.getinfo(name)
+        home = os.path.join(root, f'{info.CRC:08x}-{info.file_size}')
+        program = os.path.join(home, name)
+        if os.path.isfile(program):
+            return program
+        os.makedirs(root, exist_ok=True)
+        staging = tempfile.mkdtemp(dir=root)
+        try:
+            unpacked = os.path.join(staging, 'unpacked')
+            os.mkdir(unpacked)
+            os.chmod(zf.extract(info, unpacked), 0o755)
+            try:
+                os.rename(unpacked, home)
+            except OSError:
+                # Another conversion job unpacked it first.
+                if not os.path.isfile(program):
+                    raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    return program
+
+
+def run_program(cmd, log, env=None):
+    """Run kfxconv with its messages in the log. Returns its exit code and the lines it wrote."""
+    log.info('Running:', ' '.join(cmd))
+    try:
+        process = subprocess.run(
+            cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except OSError as e:
+        if e.errno == errno.ENOEXEC or getattr(e, 'winerror', None) in (193, 216):
+            cpu = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+            raise RuntimeError(
+                'kfxconv: this copy of the plugin is for another kind of processor. '
+                f'Install the one for {platform.system()} {cpu}.') from e
+        raise
+    lines = process.stdout.decode('utf-8', 'replace').splitlines()
+    for line in lines:
+        log.info(line)
+    return process.returncode, lines
+
+
 class KFXConvOutput(OutputFormatPlugin):
     name = 'KFXConv Output'
     author = 'Redv123'
@@ -158,38 +213,23 @@ class KFXConvOutput(OutputFormatPlugin):
                  'and any Kindle dictionaries in japanese. Only Japanese books use it.'),
     }
 
-    def bundled_kfxconv(self):
-        """Path of the kfxconv in this plugin's zip, unpacked on first use.
+    def initialize(self):
+        """Let Calibre add and convert KFX books, unless jhowell's KFX Input is installed: it supports more kinds of them.
 
-        Its folder is named by the program's checksum, so an updated plugin
-        unpacks afresh. kfxconv looks for `dictionaries/` in the folders above
-        itself, so `plugins/kfxconv/dictionaries/` serves every version.
+        Calibre loads one plugin from a zip, so this one registers the others.
         """
-        from calibre.constants import config_dir
+        from calibre.customize import PluginInstallationType, ui
 
-        root = os.path.join(config_dir, 'plugins', 'kfxconv')
-        name = 'kfxconv.exe' if os.name == 'nt' else 'kfxconv'
-        with zipfile.ZipFile(self.plugin_path) as zf:
-            info = zf.getinfo(name)
-            home = os.path.join(root, f'{info.CRC:08x}-{info.file_size}')
-            program = os.path.join(home, name)
-            if os.path.isfile(program):
-                return program
-            os.makedirs(root, exist_ok=True)
-            staging = tempfile.mkdtemp(dir=root)
-            try:
-                unpacked = os.path.join(staging, 'unpacked')
-                os.mkdir(unpacked)
-                os.chmod(zf.extract(info, unpacked), 0o755)
-                try:
-                    os.rename(unpacked, home)
-                except OSError:
-                    # Another conversion job unpacked it first.
-                    if not os.path.isfile(program):
-                        raise
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
-        return program
+        if 'KFX Input' in ui.config['plugins']:
+            return
+        from calibre_plugins.kfxconv_output.read_kfx import KFXConvGather, KFXConvInput, KFXConvMetadataReader
+
+        for kind in (KFXConvInput, KFXConvMetadataReader, KFXConvGather):
+            plugin = kind(self.plugin_path)
+            # It comes and goes with this plugin, and has no Remove button of its own.
+            plugin.installation_type = PluginInstallationType.BUILTIN
+            plugin.initialize()
+            ui._initialized_plugins.append(plugin)
 
     def gui_configuration_widget(self, parent, get_option_by_name, get_option_help, db, book_id=None):
         from calibre_plugins.kfxconv_output.config import PluginWidget
@@ -240,7 +280,7 @@ class KFXConvOutput(OutputFormatPlugin):
         from calibre.customize.ui import plugin_for_output_format
 
         self.check_dictionaries(oeb_book, opts)
-        kfxconv = self.bundled_kfxconv()
+        kfxconv = bundled_kfxconv(self.plugin_path)
         if not opts.kfx_reflow_fixed_layout and self.convert_fixed_layout(kfxconv, oeb_book, output, opts, log):
             return
         epub_output = plugin_for_output_format('epub')
@@ -376,20 +416,5 @@ class KFXConvOutput(OutputFormatPlugin):
                 env['KFXCONV_IPADIC'] = ipadic
             else:
                 log.warning(f'No IPADIC in {japanese}')
-        log.info('Running:', ' '.join(cmd))
-        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        try:
-            process = subprocess.run(
-                cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                creationflags=flags)
-        except OSError as e:
-            if e.errno == errno.ENOEXEC or getattr(e, 'winerror', None) in (193, 216):
-                cpu = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
-                raise RuntimeError(
-                    f'{self.name}: this copy of the plugin is for another kind of processor. '
-                    f'Install the one for {platform.system()} {cpu}.') from e
-            raise
-        for line in process.stdout.decode('utf-8', 'replace').splitlines():
-            log.info(line)
-        if process.returncode != 0:
-            raise RuntimeError(f'kfxconv failed with exit code {process.returncode}; its messages are in the log above')
+        if run_program(cmd, log, env)[0] != 0:
+            raise RuntimeError('kfxconv failed; its messages are in the log above')

@@ -5,7 +5,7 @@ Converts ebooks to Kindle's KFX format, and back. It reads EPUB, KFX, AZW3 and M
 kfxconv is based on boko and sidle. It fixes a number of problems with Chinese and Japanese typesetting, and adds Japanese word segmentation, so that selecting text on a Kindle picks out whole words to look up. It also adds a Calibre plugin.
 
 - [`kfxconv`](./kfxconv/README.md): the converter, a command line program.
-- [`calibre-plugin`](./calibre-plugin): adds KFX to Calibre's output formats.
+- [`calibre-plugin`](./calibre-plugin): lets Calibre convert books to KFX, and KFX books to other formats.
 - [`jxr`](./jxr/README.md): a standalone pure Rust JPEG XR encoder/decoder.
 
 Vertical text, ruby and word segmentation of Japanese books are supported.
@@ -30,6 +30,12 @@ This needs Calibre 6 or later.
 3. Select a book, click Convert books, and set the output format at the top right to KFX.
 
 To change the defaults, select KFXConv Output in Preferences → Plugins and click Customize plugin.
+
+### Adding KFX books
+
+You can also add KFX books to Calibre and convert them to EPUB or another format. A KFX book with DRM cannot be converted. If you add it from a connected Kindle, Calibre still shows its title, authors and cover.
+
+If the KFX Input plugin is installed, Calibre uses it for KFX books instead, because it supports more kinds of them. This plugin then only converts books to KFX.
 
 ### Japanese dictionary
 

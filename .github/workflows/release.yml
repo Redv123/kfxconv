@@ -188,6 +188,9 @@ jobs:
                   calibre-customize -a "$ZIP"
                   ebook-convert book.epub calibre.kfx
                   test "$(head -c 4 calibre.kfx)" = CONT
+                  ebook-convert calibre.kfx back.epub
+                  ebook-meta calibre.kfx --get-cover=cover.jpg | grep 人間失格
+                  test -s cover.jpg
 
             - uses: actions/upload-artifact@v7
               with:
