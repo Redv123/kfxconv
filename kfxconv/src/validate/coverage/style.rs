@@ -484,7 +484,7 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
         out: &'a mut Vec<(String, String)>,
     }
 
-    type Err<'i> = ParseError<()>;
+    type Err = ParseError<()>;
 
     impl<'i> DeclarationParser<'i> for Collect<'_> {
         type Declaration = ();
@@ -494,7 +494,7 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
             name: CowRcStr<'i>,
             input: &mut Parser<'i>,
             _start: &cssparser::ParserState,
-        ) -> Result<Self::Declaration, Err<'i>> {
+        ) -> Result<Self::Declaration, Err> {
             let start = input.position();
             while input.next().is_ok() {}
             let value = input.slice_from(start).trim().to_string();
@@ -513,7 +513,7 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
         type Prelude = ();
         type QualifiedRule = ();
         type Error = ();
-        fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Err<'i>> {
+        fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Err> {
             while input.next().is_ok() {}
             Ok(())
         }
@@ -522,7 +522,7 @@ fn parse_css_blob(css: &str, out: &mut Vec<(String, String)>) {
             _prelude: Self::Prelude,
             _start: &cssparser::ParserState,
             input: &mut Parser<'i>,
-        ) -> Result<Self::QualifiedRule, Err<'i>> {
+        ) -> Result<Self::QualifiedRule, Err> {
             let body = RuleBodyParser::new(input, self);
             for result in body {
                 let _ = result;
