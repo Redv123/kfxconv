@@ -335,7 +335,11 @@ impl<'a> TransformContext<'a> {
         ir_parent: NodeId,
         parent_style: Option<&ComputedStyle>,
     ) {
-        for child_id in self.dom.children(dom_parent).collect::<Vec<_>>() {
+        let mut children: Vec<_> = self.dom.children(dom_parent).collect();
+        if is_element(self.dom, dom_parent, "ruby") {
+            children = pair_ruby(self.dom, &children);
+        }
+        for child_id in children {
             self.process_node(child_id, ir_parent, parent_style);
         }
     }
@@ -726,6 +730,44 @@ impl<'a> TransformContext<'a> {
         let holder = parent.filter(|_| self.chapter.semantics.is_generated(node));
         self.chapter.detach(holder.unwrap_or(node));
     }
+}
+
+fn is_element(dom: &ArenaDom, id: ArenaNodeId, tag: &str) -> bool {
+    dom.element_name(id).is_some_and(|name| &**name == tag)
+}
+
+/// The children of a `<ruby>` with the nth `<rt>` of a run of them moved behind
+/// the nth of the `<rb>`s it follows. The last `<rb>` takes any `<rt>` left
+/// over, and one without an `<rt>` stays bare.
+fn pair_ruby(dom: &ArenaDom, children: &[ArenaNodeId]) -> Vec<ArenaNodeId> {
+    let is_rt = |id: &ArenaNodeId| is_element(dom, *id, "rt");
+    let between_rts = |id: &ArenaNodeId| match dom.get(*id).map(|n| &n.data) {
+        Some(ArenaNodeData::Text(text)) => text.chars().all(is_html_whitespace),
+        Some(ArenaNodeData::Element { .. }) => is_rt(id) || is_element(dom, *id, "rp"),
+        _ => true,
+    };
+    let mut paired = Vec::with_capacity(children.len());
+    let mut rest = children;
+    while let Some(first_rt) = rest.iter().position(is_rt) {
+        let (bases, after) = rest.split_at(first_rt);
+        let end = after.iter().position(|id| !between_rts(id));
+        let (readings, next) = after.split_at(end.unwrap_or(after.len()));
+        rest = next;
+        let rbs: Vec<usize> = (0..bases.len())
+            .filter(|&i| is_element(dom, bases[i], "rb"))
+            .collect();
+        let mut readings = readings.iter().copied();
+        let mut start = 0;
+        for &rb in rbs.iter().skip(1) {
+            paired.extend(&bases[start..rb]);
+            paired.extend(readings.by_ref().find(is_rt));
+            start = rb;
+        }
+        paired.extend(&bases[start..]);
+        paired.extend(readings);
+    }
+    paired.extend(rest);
+    paired
 }
 
 /// The text node the first letter of `block` is in: none where a picture, a

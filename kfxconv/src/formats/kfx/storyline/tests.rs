@@ -1295,6 +1295,56 @@ fn a_ruby_event_keeps_its_style() {
     }
 }
 
+/// The nth `<rb>` takes the nth `<rt>`, the last one any left over.
+#[test]
+fn each_ruby_base_takes_its_own_reading() {
+    let int = |e: &IonValue, f| struct_field(e, f).and_then(|v| v.as_int()).unwrap();
+    let group = "<rb>東</rb><rb>京</rb>";
+    for (ruby, expected) in [
+        (
+            format!("{group}<rt>とう</rt><rt>きょう</rt>"),
+            vec![(0, 1, "とう"), (1, 1, "きょう")],
+        ),
+        (
+            "\n<rb>東</rb>\n<rb>京</rb>\n<rp>(</rp><rt>とう</rt>\n<rt>きょう</rt><rp>)</rp>\n"
+                .into(),
+            vec![(0, 1, "とう"), (1, 1, "きょう")],
+        ),
+        (format!("{group}<rt>とう</rt>"), vec![(0, 1, "とう")]),
+        (
+            format!("{group}<rt>とう</rt><rt>き</rt><rt>ょう</rt>"),
+            vec![(0, 1, "とう"), (1, 1, "きょう")],
+        ),
+        (
+            "漢<rt>かん</rt>字<rt>じ</rt>".into(),
+            vec![(0, 1, "かん"), (1, 1, "じ")],
+        ),
+        (
+            "漢字<rt>かん</rt><rt>じ</rt>".into(),
+            vec![(0, 2, "かんじ")],
+        ),
+    ] {
+        let body = format!("<p><ruby>{ruby}</ruby>駅</p>");
+        let (out, ctx) = export_html_with(&body, "", KfxSymbol::HorizontalTb);
+        let events = out[0].field(KfxSymbol::StyleEvents);
+        let readings: Vec<_> = events
+            .and_then(|e| e.as_list())
+            .unwrap_or_default()
+            .iter()
+            .map(|e| {
+                let id = int(e, KfxSymbol::RubyId) as usize;
+                let reading = ctx.ruby_registry.fragment_entries(0)[id - 1].as_str();
+                (
+                    int(e, KfxSymbol::Offset),
+                    int(e, KfxSymbol::Length),
+                    reading,
+                )
+            })
+            .collect();
+        assert_eq!(readings, expected, "{ruby}");
+    }
+}
+
 #[test]
 fn test_empty_chapter_emits_empty_content_list() {
     let chapter = Chapter::new();

@@ -209,28 +209,84 @@ enum RubyState {
     InRp,
 }
 
+/// A run of bases and the readings that follow it.
+#[derive(Default)]
+struct RubyRun {
+    bases: Vec<String>,
+    /// Whether an `<rb>` holds the last of `bases`: the next one starts another.
+    explicit: bool,
+    readings: Vec<String>,
+}
+
+impl RubyRun {
+    fn start_base(&mut self, out: &mut Vec<RubyPair>) {
+        self.end_before_base(out);
+        if self.explicit || self.bases.is_empty() {
+            self.bases.push(String::new());
+        }
+        self.explicit = true;
+    }
+
+    fn push_base(&mut self, text: &str, out: &mut Vec<RubyPair>) {
+        if !self.readings.is_empty() {
+            if text.trim().is_empty() {
+                return;
+            }
+            self.end_before_base(out);
+        }
+        match self.bases.last_mut() {
+            Some(base) => base.push_str(text),
+            None => self.bases.push(text.to_string()),
+        }
+    }
+
+    fn end_before_base(&mut self, out: &mut Vec<RubyPair>) {
+        if !self.readings.is_empty() {
+            std::mem::take(self).pair(out);
+        }
+    }
+
+    /// The nth base takes the nth reading, the last base those left over, and a
+    /// base without a reading makes no pair.
+    fn pair(self, out: &mut Vec<RubyPair>) {
+        let last = self.bases.len().saturating_sub(1);
+        for (i, base) in self.bases.iter().enumerate() {
+            let end = if i == last {
+                self.readings.len()
+            } else {
+                self.readings.len().min(i + 1)
+            };
+            if let Some(readings) = self.readings.get(i..end).filter(|r| !r.is_empty())
+                && !base.is_empty()
+            {
+                out.push(RubyPair::from_trimmed(base, &readings.concat()));
+            }
+        }
+    }
+}
+
 /// Walk a single XHTML document and append all ruby pairs to `out`.
 pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
     let mut reader = Reader::from_str(xhtml);
     reader.config_mut().trim_text(false);
 
     let mut state = RubyState::Outside;
-    let mut pending_base = String::new();
-    let mut pending_annotation = String::new();
+    let mut run = RubyRun::default();
 
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 "ruby" => {
                     state = RubyState::InRuby;
-                    pending_base.clear();
-                    pending_annotation.clear();
+                    run = RubyRun::default();
                 }
                 "rb" if state != RubyState::Outside => {
                     state = RubyState::InRb;
+                    run.start_base(out);
                 }
                 "rt" if state != RubyState::Outside => {
                     state = RubyState::InRt;
+                    run.readings.push(String::new());
                 }
                 "rp" if state != RubyState::Outside => {
                     state = RubyState::InRp;
@@ -239,62 +295,37 @@ pub fn extract_pairs_from_xhtml(xhtml: &str, out: &mut Vec<RubyPair>) {
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
                 "ruby" => {
-                    // Drop any orphan base without a paired rt.
                     state = RubyState::Outside;
-                    pending_base.clear();
-                    pending_annotation.clear();
+                    std::mem::take(&mut run).pair(out);
                 }
-                "rb" => {
-                    state = RubyState::InRuby;
-                }
-                "rt" => {
-                    if !pending_base.is_empty() {
-                        out.push(RubyPair::from_trimmed(&pending_base, &pending_annotation));
-                    }
-                    pending_base.clear();
-                    pending_annotation.clear();
-                    state = RubyState::InRuby;
-                }
-                "rp" => {
+                "rb" | "rt" | "rp" if state != RubyState::Outside => {
                     state = RubyState::InRuby;
                 }
                 _ => {}
             },
+            // A self-closing rt is an empty reading.
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == "rt" {
-                    // Self-closing rt — emit pair with empty annotation if base exists.
-                    if !pending_base.is_empty() {
-                        out.push(RubyPair::from_trimmed(&pending_base, ""));
-                    }
-                    pending_base.clear();
-                    pending_annotation.clear();
+                if e.local_name().as_ref() == "rt" && state != RubyState::Outside {
+                    run.readings.push(String::new());
                 }
             }
-            Ok(Event::Text(e)) => {
-                if state == RubyState::Outside || state == RubyState::InRp {
-                    continue;
-                }
-                let txt = e.to_string();
-                match state {
-                    RubyState::InRuby | RubyState::InRb => pending_base.push_str(&txt),
-                    RubyState::InRt => pending_annotation.push_str(&txt),
-                    _ => {}
-                }
-            }
-            Ok(Event::CData(e)) => {
-                if state == RubyState::Outside || state == RubyState::InRp {
-                    continue;
-                }
-                let txt = e.to_string();
-                match state {
-                    RubyState::InRuby | RubyState::InRb => pending_base.push_str(&txt),
-                    RubyState::InRt => pending_annotation.push_str(&txt),
-                    _ => {}
-                }
-            }
+            Ok(Event::Text(e)) => push_ruby_text(state, &e, &mut run, out),
+            Ok(Event::CData(e)) => push_ruby_text(state, &e, &mut run, out),
             Ok(Event::Eof) => break,
             Ok(_) => {}
             Err(_) => break,
+        }
+    }
+}
+
+fn push_ruby_text(state: RubyState, text: &str, run: &mut RubyRun, out: &mut Vec<RubyPair>) {
+    match state {
+        RubyState::Outside | RubyState::InRp => {}
+        RubyState::InRuby | RubyState::InRb => run.push_base(text, out),
+        RubyState::InRt => {
+            if let Some(reading) = run.readings.last_mut() {
+                reading.push_str(text);
+            }
         }
     }
 }
@@ -714,6 +745,31 @@ mod tests {
         assert_eq!(pairs.len(), 2);
         assert_eq!(pairs[0], RubyPair::from_trimmed("漢", "かん"));
         assert_eq!(pairs[1], RubyPair::from_trimmed("字", "じ"));
+    }
+
+    /// The nth `<rb>` takes the nth `<rt>`, and the last one those left over.
+    #[test]
+    fn xhtml_bases_pair_with_readings_in_order() {
+        for (ruby, expected) in [
+            (
+                "<rb>東</rb>\n<rb>京</rb><rp>(</rp><rt>とう</rt> <rt>きょう</rt><rp>)</rp>",
+                vec![("東", "とう"), ("京", "きょう")],
+            ),
+            ("<rb>東</rb><rb>京</rb><rt>とう</rt>", vec![("東", "とう")]),
+            (
+                "<rb>東</rb><rb>京</rb><rt>とう</rt><rt>き</rt><rt>ょう</rt>",
+                vec![("東", "とう"), ("京", "きょう")],
+            ),
+            ("漢<rt>か</rt><rt>ん</rt>", vec![("漢", "かん")]),
+        ] {
+            let mut pairs = Vec::new();
+            extract_pairs_from_xhtml(&format!("<p><ruby>{ruby}</ruby></p>"), &mut pairs);
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(base, reading)| RubyPair::from_trimmed(base, reading))
+                .collect();
+            assert_eq!(pairs, expected, "{ruby}");
+        }
     }
 
     #[test]
