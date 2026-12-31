@@ -9,7 +9,7 @@
 //! units (`魔法少女`, `東京特許許可局`) a device can only look up by their
 //! first part. With a [`LookupDict`] set, adjacent morphemes are merged into a
 //! single unit wherever the merge is a headword of the reader's own
-//! dictionary, so `魔法使い` or `可能性` is one tap and one lookup.
+//! dictionary, so `可能性` or `朝ごはん` is one tap and one lookup.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
