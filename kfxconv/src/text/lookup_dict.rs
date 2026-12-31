@@ -193,13 +193,9 @@ impl LookupDict {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
             .ok()?
             .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                if !Self::is_supported_path(&path) {
-                    return None;
-                }
-                entry.metadata().ok()?.is_file().then_some(path)
-            })
+            .map(|entry| entry.path())
+            // `is_dir` follows a symbolic link. A broken one stays, for `open` to report.
+            .filter(|path| Self::is_supported_path(path) && !path.is_dir())
             .collect();
         paths.sort();
 
@@ -611,6 +607,15 @@ mod tests {
             let dict = LookupDict::load_dir(&dir).unwrap();
             assert_eq!(dict.len(), 1);
             assert!(dict.contains("にほんご"));
+        }
+
+        // A symbolic link to a dictionary is read as the dictionary
+        #[cfg(unix)]
+        {
+            let linked = base.join("linked");
+            std::fs::create_dir_all(&linked).unwrap();
+            std::os::unix::fs::symlink(dir_a.join("ja.txt"), linked.join("ja.txt")).unwrap();
+            assert_eq!(LookupDict::load_dir(&linked).unwrap().len(), 3);
         }
 
         // Only English -> None
