@@ -31,6 +31,14 @@ enum Command {
         /// Output as JSON
         #[arg(long)]
         json: bool,
+
+        /// Leave out the spine, the table of contents, the landmarks and the assets
+        #[arg(long)]
+        metadata_only: bool,
+
+        /// Write the cover picture, if the book has one, to this file
+        #[arg(long, value_name = "FILE")]
+        cover: Option<std::path::PathBuf>,
     },
 
     /// Convert between ebook formats
@@ -709,7 +717,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
-        Command::Info { file, json } => show_info(&file, json),
+        Command::Info {
+            file,
+            json,
+            metadata_only,
+            cover,
+        } => show_info(&file, json, metadata_only, cover.as_deref()),
         Command::Position {
             file,
             start,
@@ -920,6 +933,44 @@ struct MetadataInfo {
     orientation_lock: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     default_viewport: Option<(u32, u32)>,
+}
+
+impl From<&kfxconv::Metadata> for MetadataInfo {
+    fn from(meta: &kfxconv::Metadata) -> Self {
+        Self {
+            title: meta.title.clone(),
+            creators: meta.creators.iter().map(ContributorInfo::from).collect(),
+            language: meta.language.clone(),
+            identifier: meta.identifier.clone(),
+            publisher: meta.publisher.clone(),
+            date: meta.date.clone(),
+            subjects: meta.subjects.clone(),
+            rights: meta.rights.clone(),
+            cover_image: meta.cover_image.clone(),
+            description: meta.description.clone(),
+            modified_date: meta.modified_date.clone(),
+            contributors: meta
+                .contributors
+                .iter()
+                .map(ContributorInfo::from)
+                .collect(),
+            title_sort: meta.title_sort.clone(),
+            collection: meta.collection.as_ref().map(|c| CollectionInfoJson {
+                name: c.name.clone(),
+                collection_type: c.collection_type.clone(),
+                position: c.position,
+            }),
+            asin: meta.asin.clone(),
+            page_progression_direction: meta.page_progression_direction.clone(),
+            primary_writing_mode: meta.primary_writing_mode.clone(),
+            periodical: meta.periodical.map(|k| k.cde_type()),
+            fixed_layout: meta.fixed_layout,
+            book_type: meta.book_type.clone(),
+            rendition_spread: meta.rendition_spread.clone(),
+            orientation_lock: meta.orientation_lock.map(|l| l.kindle_value()),
+            default_viewport: meta.default_viewport,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1377,13 +1428,27 @@ fn validate_all(
     }
 }
 
-fn show_info(path: &str, json: bool) -> Result<(), String> {
+fn show_info(
+    path: &str,
+    json: bool,
+    metadata_only: bool,
+    cover: Option<&std::path::Path>,
+) -> Result<(), String> {
     let mut book = Book::open(path).map_err(|e| e.to_string())?;
 
+    if let (Some(output), Some(image)) = (cover, book.metadata().cover_image.clone()) {
+        match book.load_asset(std::path::Path::new(&image)) {
+            Ok(bytes) => std::fs::write(output, bytes)
+                .map_err(|e| format!("Failed to write {}: {e}", output.display()))?,
+            // The metadata is worth having without it.
+            Err(e) => eprintln!("Warning: cannot read the cover: {e}"),
+        }
+    }
+
     if json {
-        print_json(&mut book, path)
+        print_json(&mut book, path, metadata_only)
     } else {
-        print_human(&mut book, path)
+        print_human(&mut book, path, metadata_only)
     }
 }
 
@@ -1648,8 +1713,15 @@ fn validate_epub_diff(
     }
 }
 
-fn print_json(book: &mut Book, path: &str) -> Result<(), String> {
-    let meta = book.metadata().clone();
+fn print_json(book: &mut Book, path: &str, metadata_only: bool) -> Result<(), String> {
+    let metadata = MetadataInfo::from(book.metadata());
+    if metadata_only {
+        let info = serde_json::json!({ "file": path, "metadata": metadata });
+        let json = serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?;
+        println!("{json}");
+        return Ok(());
+    }
+
     let asset_paths: Vec<_> = book.list_assets().to_vec();
 
     let assets: Vec<AssetInfo> = asset_paths
@@ -1665,39 +1737,7 @@ fn print_json(book: &mut Book, path: &str) -> Result<(), String> {
 
     let info = BookInfo {
         file: path.to_string(),
-        metadata: MetadataInfo {
-            title: meta.title.clone(),
-            creators: meta.creators.iter().map(ContributorInfo::from).collect(),
-            language: meta.language.clone(),
-            identifier: meta.identifier.clone(),
-            publisher: meta.publisher.clone(),
-            date: meta.date.clone(),
-            subjects: meta.subjects.clone(),
-            rights: meta.rights.clone(),
-            cover_image: meta.cover_image.clone(),
-            description: meta.description.clone(),
-            modified_date: meta.modified_date.clone(),
-            contributors: meta
-                .contributors
-                .iter()
-                .map(ContributorInfo::from)
-                .collect(),
-            title_sort: meta.title_sort.clone(),
-            collection: meta.collection.as_ref().map(|c| CollectionInfoJson {
-                name: c.name.clone(),
-                collection_type: c.collection_type.clone(),
-                position: c.position,
-            }),
-            asin: meta.asin.clone(),
-            page_progression_direction: meta.page_progression_direction.clone(),
-            primary_writing_mode: meta.primary_writing_mode.clone(),
-            periodical: meta.periodical.map(|k| k.cde_type()),
-            fixed_layout: meta.fixed_layout,
-            book_type: meta.book_type.clone(),
-            rendition_spread: meta.rendition_spread.clone(),
-            orientation_lock: meta.orientation_lock.map(|l| l.kindle_value()),
-            default_viewport: meta.default_viewport,
-        },
+        metadata,
         spine: book
             .spine()
             .iter()
@@ -1747,7 +1787,7 @@ fn print_credit(c: &kfxconv::Contributor, fallback: &str) {
     }
 }
 
-fn print_human(book: &mut Book, path: &str) -> Result<(), String> {
+fn print_human(book: &mut Book, path: &str, metadata_only: bool) -> Result<(), String> {
     let meta = book.metadata();
     println!("File: {path}");
     println!("Title: {}", meta.title);
@@ -1833,6 +1873,9 @@ fn print_human(book: &mut Book, path: &str) -> Result<(), String> {
     }
     if let Some(lock) = meta.orientation_lock {
         println!("Orientation lock: {}", lock.kindle_value());
+    }
+    if metadata_only {
+        return Ok(());
     }
 
     println!("\nSpine ({} chapters):", book.spine().len());

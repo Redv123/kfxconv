@@ -69,6 +69,27 @@ fn merge_produces_loadable_single_kfx() {
     assert_eq!(merged.toc().len(), plain.toc().len());
 }
 
+/// `kfxconv info` hands a program the metadata and the cover of either shape.
+#[test]
+fn info_writes_the_metadata_and_the_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["kfx", "kfx-zip"] {
+        let cover = dir.path().join(ext);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_kfxconv"))
+            .args(["info", "--json", "--metadata-only", "--cover"])
+            .arg(&cover)
+            .arg(format!("tests/fixtures/[太宰 治] 人間失格.{ext}"))
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{ext}");
+        let info: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(info["metadata"]["title"], "人間失格", "{ext}");
+        assert!(info.get("assets").is_none(), "{ext}");
+        let picture = std::fs::read(&cover).unwrap();
+        assert!(picture.starts_with(&[0xFF, 0xD8, 0xFF]), "{ext}");
+    }
+}
+
 /// The committed Amazon `.kfx-zip` opens to the same book as the monolithic
 /// `.kfx` — exercises the real kfx-zip merge path on an actual bundle (not the
 /// synthetic single-entry zip the tests above build).

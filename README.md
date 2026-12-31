@@ -47,6 +47,7 @@ kfxconv convert book.kfx book.epub                 # and back
 kfxconv convert book.epub book.kfx --grayscale     # black-and-white pictures, a smaller book
 kfxconv convert book.epub book.kfx --keep-images   # pictures at their original size and quality
 kfxconv info book.kfx                              # show metadata and structure
+kfxconv info book.kfx --metadata-only --cover cover.jpg   # only the metadata, and save the cover
 ```
 
 `kfxconv convert --help` lists every option, and the [`kfxconv` README](./kfxconv/README.md) covers the other commands.
