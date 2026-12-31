@@ -35,7 +35,7 @@ mod tests {
             let chapter = r##"<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" type="text/css" href="../s/a.css"/></head>
 <body><h2 class="x">QQ</h2><h2>Shown</h2><p>text <a href="#v">in</a><br/><span id="v">end</span></p>
-<div class="x"><p>Q&amp;Q<br/></p><p><a href="https://example.com/q">Q</a><ruby>隠<rt>かく</rt></ruby><img src="../p.png" alt=""/></p></div><p>last</p></body></html>"##;
+<div class="x"><p>Q&amp;Q<br/></p><p><a href="https://example.com/q">Q</a><ruby>隠<rt>かく</rt></ruby><img src="../p.png" alt=""/></p></div><p><a href="https://example.com/r">R</a> and <a href="https://example.com/r">R</a></p><p>last</p></body></html>"##;
             let members: [(&str, &[u8]); 6] = [
                 ("META-INF/container.xml", br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#),
                 ("content.opf", opf.as_bytes()),

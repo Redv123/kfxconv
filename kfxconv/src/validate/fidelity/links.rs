@@ -365,18 +365,30 @@ pub fn validate(pair: &BookPair) -> Report {
 
     // --- Orphan link_to refs ---
     let mut orphan_link_tos: Vec<String> = kfx
-        .link_to_distinct
-        .iter()
+        .link_tos
+        .keys()
         .filter(|name| !anchor_names.contains(*name))
         .cloned()
         .collect();
     orphan_link_tos.sort();
 
     // --- External URL multiset diff ---
+    // Links to one address may share an anchor, and one link may span several
+    // style events, so a KFX holds from as many links as it has anchors for
+    // the address to as many as it has references.
+    let mut kfx_external_refs: HashMap<&str, usize> = HashMap::new();
+    for a in &kfx.anchors {
+        if let AnchorResolution::External(uri) = &a.resolution {
+            *kfx_external_refs.entry(uri).or_insert(0) +=
+                kfx.link_tos.get(&a.anchor_name).copied().unwrap_or(0);
+        }
+    }
     let mut external_only_in_epub: Vec<(String, usize)> = Vec::new();
     let mut external_only_in_kfx: Vec<(String, usize)> = Vec::new();
     for (url, ec) in &epub_external {
-        let kc = kfx_external_uris.get(url).copied().unwrap_or(0);
+        let anchors = kfx_external_uris.get(url).copied().unwrap_or(0);
+        let refs = kfx_external_refs.get(url.as_str()).copied().unwrap_or(0);
+        let kc = anchors.max(refs);
         if ec > &kc {
             external_only_in_epub.push((url.clone(), ec - kc));
         }
@@ -399,8 +411,8 @@ pub fn validate(pair: &BookPair) -> Report {
         epub_dangling_refs,
         kfx_external_anchor_count,
         kfx_internal_anchor_count,
-        kfx_link_to_distinct: kfx.link_to_distinct.len(),
-        kfx_link_to_total: kfx.link_to_total,
+        kfx_link_to_distinct: kfx.link_tos.len(),
+        kfx_link_to_total: kfx.link_tos.values().sum(),
         external_only_in_epub,
         external_only_in_kfx,
         dangling_anchors,
@@ -580,10 +592,8 @@ fn filename_only(path: &str) -> Option<String> {
 #[derive(Debug, Default)]
 pub struct KfxLinkData {
     pub anchors: Vec<KfxAnchor>,
-    /// Distinct link_to symbol names seen across all style_events.
-    pub link_to_distinct: HashSet<String>,
-    /// Total link_to references (one per style_event with link_to).
-    pub link_to_total: usize,
+    /// References to each link_to symbol name (one per style_event with link_to).
+    pub link_tos: HashMap<String, usize>,
     /// Element-level `id` values anywhere inside storyline entities. An anchor
     /// `position.id` resolves to one of these, never to a top-level container
     /// entity id.
@@ -598,8 +608,7 @@ pub fn extract_anchors_and_link_tos_from_kfx(kfx: &Kfx) -> KfxLinkData {
 
     let mut anchors: Vec<KfxAnchor> = Vec::new();
     let mut element_ids: HashSet<u64> = HashSet::new();
-    let mut link_to_distinct: HashSet<String> = HashSet::new();
-    let mut link_to_total: usize = 0;
+    let mut link_tos: HashMap<String, usize> = HashMap::new();
 
     for ent in kfx.entities() {
         if ent.type_id == anchor_type {
@@ -611,20 +620,13 @@ pub fn extract_anchors_and_link_tos_from_kfx(kfx: &Kfx) -> KfxLinkData {
         } else if ent.type_id == storyline_type
             && let Some(value) = kfx.value(ent)
         {
-            walk_storyline(
-                value,
-                &resolve_sym,
-                &mut link_to_distinct,
-                &mut link_to_total,
-                &mut element_ids,
-            );
+            walk_storyline(value, &resolve_sym, &mut link_tos, &mut element_ids);
         }
     }
 
     KfxLinkData {
         anchors,
-        link_to_distinct,
-        link_to_total,
+        link_tos,
         element_ids,
     }
 }
@@ -708,8 +710,7 @@ where
 fn walk_storyline<F>(
     value: &IonValue,
     resolve_sym: &F,
-    link_to_distinct: &mut HashSet<String>,
-    link_to_total: &mut usize,
+    link_tos: &mut HashMap<String, usize>,
     element_ids: &mut HashSet<u64>,
 ) where
     F: Fn(u64) -> String,
@@ -722,8 +723,7 @@ fn walk_storyline<F>(
                         if let IonValue::Symbol(s) = v {
                             let name = resolve_sym(*s);
                             if !name.is_empty() {
-                                *link_to_total += 1;
-                                link_to_distinct.insert(name);
+                                *link_tos.entry(name).or_insert(0) += 1;
                             }
                         }
                     }
@@ -736,28 +736,16 @@ fn walk_storyline<F>(
                     }
                     _ => {}
                 }
-                walk_storyline(v, resolve_sym, link_to_distinct, link_to_total, element_ids);
+                walk_storyline(v, resolve_sym, link_tos, element_ids);
             }
         }
         IonValue::List(items) => {
             for item in items {
-                walk_storyline(
-                    item,
-                    resolve_sym,
-                    link_to_distinct,
-                    link_to_total,
-                    element_ids,
-                );
+                walk_storyline(item, resolve_sym, link_tos, element_ids);
             }
         }
         IonValue::Annotated(_, inner) => {
-            walk_storyline(
-                inner,
-                resolve_sym,
-                link_to_distinct,
-                link_to_total,
-                element_ids,
-            );
+            walk_storyline(inner, resolve_sym, link_tos, element_ids);
         }
         _ => {}
     }
