@@ -1124,37 +1124,3 @@ fn toc_node_to_entry(node: TocNode) -> TocEntry {
     entry.children = node.children.into_iter().map(toc_node_to_entry).collect();
     entry
 }
-
-#[cfg(test)]
-mod panel_tests {
-    /// Both graphic novels ship author-drawn panels; the importer reads each
-    /// page's geometry off its own stylesheet or inline styles.
-    #[test]
-    #[ignore = "needs the AZW3 fixtures under artifacts/"]
-    fn the_graphic_novels_panels_reach_the_spine() {
-        for (path, page, want) in [
-            (
-                "../artifacts/graphicnovel-azw3/original/Tetris_ The Games People Play_B01M28OM76.azw3",
-                42usize,
-                19usize,
-            ),
-            (
-                "../artifacts/graphicnovel-azw3/original/Eight Million Ways to Die_B07984B2HK.azw3",
-                27,
-                9,
-            ),
-        ] {
-            let book = crate::Book::open(path).unwrap();
-            let total: usize = book.spine().iter().map(|e| e.panels.len()).sum();
-            assert!(total > 500, "{path}: only {total} panels");
-            assert_eq!(book.spine()[page].panels.len(), want, "{path} page {page}");
-            let p = book.spine()[page].panels[0];
-            assert_eq!(p.ordinal, 1);
-            assert!(p.source.width > 0.0 && p.source.height > 0.0);
-            assert!(
-                p.image.width > 1.0,
-                "a magnified image exceeds the page box"
-            );
-        }
-    }
-}

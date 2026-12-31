@@ -6,6 +6,7 @@ mod misordered_epub;
 #[cfg(feature = "validate")]
 mod azw3_epub_export;
 mod azw3_huffcdic;
+mod comic_panels;
 mod epub_flat_toc_repair;
 mod epub_generated_content;
 mod epub_nav_toc;

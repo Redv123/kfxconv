@@ -56,9 +56,6 @@ macro_rules! enum_property {
     };
 }
 
-// Export the macro for use within the crate
-pub(crate) use enum_property;
-
 /// Font weight (100-900, with named constants).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct FontWeight(pub u16);

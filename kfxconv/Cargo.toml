@@ -39,7 +39,7 @@ native = ["bin"]
 cli = ["bin", "pdf", "validate", "ja-segment"]
 # `bin` is what a `kfxconv` binary needs before any format capability: a command
 # line to parse, a JSON writer to report through.
-bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs"]
+bin = ["dep:clap", "dep:serde", "dep:serde_json", "dep:ion-rs", "dep:base64"]
 # PDF as a source format: `import::pdf` probes one, `formats::pdf` reads
 # one, and the PDF→KFX route embeds one. `formats::pdf::structure` sits
 # outside the gate, reached from a PDF-backed KFX's own fragments.
@@ -47,7 +47,7 @@ pdf = ["dep:lopdf", "svg"]
 # `validate`: the EPUB conformance suite (embedded RELAX NG / Schematron
 # schemas, whose XPath assertions call `regex`) and the KFX and TOC checks
 # beside it.
-validate = ["dep:regex"]
+validate = ["dep:regex", "dep:unicode-normalization"]
 # `svg`: SVG rasterization, for KFX asset plates.
 svg = ["dep:resvg"]
 # `nbk`: KDF store reading (Kindle Previewer's KPF) for `kfx-compare`, through
@@ -62,7 +62,8 @@ ja-segment = ["dep:lindera"]
 
 [dependencies]
 quick-xml = "0.43"
-unicode-normalization = "0.1"
+# Unicode normalization of EPUB file names, behind `validate`.
+unicode-normalization = { version = "0.1", optional = true }
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 percent-encoding = "2.3"
 
@@ -89,8 +90,8 @@ regex = { version = "1.11", optional = true }
 # for `<text>`; `raster-images` renders `<image>` elements embedding PNG/JPEG.
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 
-# Base64 encoding for KFX raw media
-base64 = "0.23"
+# Base64 encoding of raw media for `kfx-dump`, behind `bin`
+base64 = { version = "0.23", optional = true }
 
 # Pure-Rust JPEG encoder, the single encoder in the crate: `formats::kfx::jxr`
 # and `image::jpeg` re-encode decoded JPEG-XR through it, and it writes the

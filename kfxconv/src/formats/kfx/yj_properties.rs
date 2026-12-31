@@ -1408,12 +1408,6 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
     ),
 ];
 
-/// All YJ properties seen in the book — used for the validator scorecard.
-#[allow(dead_code)]
-pub fn all_property_names() -> impl Iterator<Item = &'static str> {
-    YJ_PROPERTY_INFO.iter().map(|(k, _)| *k)
-}
-
 /// KFX layout-hint values from a named `$style` entity's fields. Returns
 /// `(layout_hints, heading_level)`: `$760` → `"heading"`, `$282` → `"figure"`,
 /// `$453` → `"caption"`, and a heading level `"1"`..`"6"`.

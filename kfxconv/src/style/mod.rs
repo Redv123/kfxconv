@@ -51,7 +51,3 @@ pub(crate) use cascade::{
     CascadeIndex, CascadeScratch, compute_first_letter_style, compute_generated_text,
     compute_styles_indexed,
 };
-
-// Re-export macro for internal use
-#[allow(unused_imports)]
-pub(crate) use properties::enum_property;

@@ -79,24 +79,6 @@ pub fn parse_single_value(data: &[u8], symtab: &LocalSymbolTable) -> io::Result<
     p.parse_value(symtab)
 }
 
-/// Parse all values in a multi-value stream (BVM at start, embedded BVMs
-/// allowed). Used by calibre for kfxgen-info-style streams (not used here
-/// today but kept symmetrical with `serialize_multiple_values`).
-#[allow(dead_code)]
-pub fn parse_multiple_values(data: &[u8], symtab: &LocalSymbolTable) -> io::Result<Vec<IonNode>> {
-    let mut p = Parser { data, pos: 0 };
-    p.expect_bvm()?;
-    let mut out = Vec::new();
-    while p.pos < p.data.len() {
-        if p.data[p.pos] == 0xe0 {
-            p.expect_bvm()?;
-            continue;
-        }
-        out.push(p.parse_value(symtab)?);
-    }
-    Ok(out)
-}
-
 struct Parser<'a> {
     data: &'a [u8],
     pos: usize,

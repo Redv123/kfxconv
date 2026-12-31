@@ -1483,31 +1483,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-mod panel_tests {
-    /// Panels survive the AZW3 → EPUB → KFX route: the exported EPUB names
-    /// them, and the importer reads them back off the page's own sheets.
-    #[test]
-    #[ignore = "needs the EPUB fixtures under artifacts/"]
-    fn panels_reach_the_spine_from_a_converted_epub() {
-        let book = crate::Book::open(
-            "../artifacts/graphicnovel-azw3/converted-epub/Tetris_ The Games People Play_B01M28OM76.epub",
-        )
-        .unwrap();
-        let counts: Vec<usize> = book.spine().iter().map(|e| e.panels.len()).collect();
-        assert_eq!(counts.iter().sum::<usize>(), 893);
-        // The two densest spreads, matched by count.
-        let mut densest = counts.clone();
-        densest.sort_unstable_by(|a, b| b.cmp(a));
-        assert_eq!(&densest[..2], &[19, 18]);
-
-        let page = book
-            .spine()
-            .iter()
-            .find(|e| e.panels.len() == 19)
-            .expect("the 19-panel spread");
-        assert_eq!(page.panels[0].ordinal, 1);
-        assert!(page.panels[0].image.width > 1.0);
-    }
-}

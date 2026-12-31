@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::pattern::{Arena, DatatypeName, NameClass, NameClassId, Pattern, PatternId};
-use crate::validate::source::epub::xml::tree::{Document, NodeId, NodeKind};
+use crate::validate::source::epub::xml::tree::{Document, NodeId};
 
 /// The RELAX NG structure namespace. An element in any other namespace is an
 /// annotation and is ignored (§4.1).
@@ -718,12 +718,6 @@ fn inherit(doc: &Document, node: NodeId, ctx: &Ctx) -> Ctx {
         ns: attr(doc, node, "ns").or_else(|| ctx.ns.clone()),
         base: ctx.base.clone(),
     }
-}
-
-/// Whether a node is character data, used by the tests below.
-#[allow(dead_code)]
-fn is_text(doc: &Document, node: NodeId) -> bool {
-    matches!(doc.node(node).kind, NodeKind::Text(_))
 }
 
 #[cfg(test)]

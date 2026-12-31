@@ -78,31 +78,15 @@ use positions::*;
 use resources::*;
 use survey::*;
 
-/// KFX export configuration.
-#[derive(Debug, Clone, Default)]
-pub struct KfxConfig {
-    // Future: compression, DRM settings, etc.
-}
-
 /// KFX format exporter.
 ///
 /// Converts books to Amazon's KFX format for Kindle devices.
-pub struct KfxExporter {
-    #[allow(dead_code)]
-    config: KfxConfig,
-}
+#[derive(Default)]
+pub struct KfxExporter;
 
 impl KfxExporter {
-    /// Create a new KfxExporter with default configuration.
     pub fn new() -> Self {
-        Self {
-            config: KfxConfig::default(),
-        }
-    }
-
-    /// Create a new KfxExporter with custom configuration.
-    pub fn with_config(config: KfxConfig) -> Self {
-        Self { config }
+        Self
     }
 
     /// Export with coarse progress reporting; see
@@ -117,12 +101,6 @@ impl KfxExporter {
         let data = build_kfx_container(book, on_progress)?;
         writer.write_all(&data)?;
         Ok(())
-    }
-}
-
-impl Default for KfxExporter {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
