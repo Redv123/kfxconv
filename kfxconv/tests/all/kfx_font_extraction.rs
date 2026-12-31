@@ -37,6 +37,31 @@ fn decompress_fixture() -> Option<tempfile::NamedTempFile> {
 }
 
 #[test]
+fn test_kfx_font_faces_link_their_files() {
+    let Some(tmp) = decompress_fixture() else {
+        return;
+    };
+
+    // Three `font` fragments share one family and the reserved name, and only
+    // their `location` parts them.
+    let mut book = Book::open(tmp.path()).expect("Should open stripped KFX");
+    let faces: Vec<_> = book.font_faces().iter().map(|face| face.to_css()).collect();
+    let family = r#"@font-face { font-family: "cover-Times New Roman";"#;
+    let mut expected = [
+        ("bold", "normal", 0),
+        ("normal", "italic", 1),
+        ("normal", "normal", 2),
+    ]
+    .map(|(weight, style, file)| {
+        format!(
+            "{family} font-weight: {weight}; font-style: {style}; src: url(\"fonts/font_{file:04}.ttf\") }}\n"
+        )
+    });
+    expected.sort();
+    assert_eq!(faces, expected);
+}
+
+#[test]
 fn test_kfx_font_assets_discovered() {
     let Some(tmp) = decompress_fixture() else {
         return;
@@ -57,9 +82,10 @@ fn test_kfx_font_assets_discovered() {
         font_assets
     );
 
-    // Each asset path is `fonts/font_NNNN.otf`, numbered from 0.
+    // Each asset path is `fonts/font_NNNN`, numbered from 0, with the
+    // extension its bytes call for.
     for (i, asset) in font_assets.iter().enumerate() {
-        let expected = format!("fonts/font_{i:04}.otf");
+        let expected = format!("fonts/font_{i:04}.ttf");
         assert_eq!(
             asset.to_string_lossy(),
             expected,
@@ -78,9 +104,9 @@ fn test_kfx_font_assets_loadable() {
 
     // The three faces the fixture embeds.
     let font_paths = [
-        "fonts/font_0000.otf",
-        "fonts/font_0001.otf",
-        "fonts/font_0002.otf",
+        "fonts/font_0000.ttf",
+        "fonts/font_0001.ttf",
+        "fonts/font_0002.ttf",
     ];
 
     for font_path in &font_paths {
@@ -125,15 +151,15 @@ fn test_kfx_font_stable_hashes() {
     // The digest of each face the fixture embeds.
     let expected = [
         (
-            "fonts/font_0000.otf",
+            "fonts/font_0000.ttf",
             "f35ec96c680303b372706d550bf4d70ce44223a7",
         ),
         (
-            "fonts/font_0001.otf",
+            "fonts/font_0001.ttf",
             "d2b42aac1adf8015ad96cbf006dc7dc7b28b13ed",
         ),
         (
-            "fonts/font_0002.otf",
+            "fonts/font_0002.ttf",
             "a85a006557052633a8684213d6554d345ff82925",
         ),
     ];

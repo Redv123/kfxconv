@@ -189,8 +189,9 @@ pub fn normalize_book_with(
     // =========================================================================
     // Generate unified CSS
     // =========================================================================
+    let font_faces = book.font_faces();
     let css_program = book.stylesheet_program();
-    let (css_text, source_style_maps, css_artifact) = match &css_program {
+    let (mut css_text, source_style_maps, css_artifact) = match &css_program {
         Some(program) => {
             // One walk collects both style channels: used named classes and
             // per-node inline declarations. Class attributes reference every
@@ -370,6 +371,14 @@ pub fn normalize_book_with(
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
     };
+
+    // The embedded typefaces, which the class rules name.
+    for face in font_faces {
+        if available_assets.contains(&face.src) {
+            css_text.push_str(&face.to_css());
+            all_assets.insert(face.src);
+        }
+    }
 
     // Declared style program: build each chapter through the shared XHTML
     // DOM + consolidation passes — the same code calibre serializes with, so

@@ -592,8 +592,8 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
                 ("condensed", Some("condensed")),
                 ("expanded", Some("expanded")),
                 ("normal", Some("normal")),
-                ("semi-condensed", Some("semi-condensed")),
-                ("semi-expanded", Some("semi-expanded")),
+                ("semi_condensed", Some("semi-condensed")),
+                ("semi_expanded", Some("semi-expanded")),
             ]),
         },
     ),
@@ -687,7 +687,7 @@ static YJ_PROPERTY_INFO: &[(&str, Prop)] = &[
         },
     ),
     // `language` maps to no CSS declaration. Every spine `<html>` carries the
-    // book-level `xml:lang`.
+    // book-level `xml:lang`, and an element in another language its own.
 
     // ---- writing-mode ----
     (
@@ -1785,9 +1785,14 @@ mod tests {
         assert!(css(&[("baseline_style", "normal")]).is_empty());
     }
 
-    /// The block-level spelling uses CSS's `middle`, not KFX's `center`.
+    /// KFX's own spelling of a value reads back as CSS's: `middle` for a block's
+    /// `center`, a hyphen for an underscore.
     #[test]
-    fn yj_vertical_align_maps_center_to_middle() {
+    fn values_kfx_spells_its_own_way_read_back_as_css() {
+        assert_eq!(
+            css(&[("font_stretch", "semi_condensed")]),
+            vec![("font-stretch".to_string(), "semi-condensed".to_string())]
+        );
         assert_eq!(
             css(&[("yj.vertical_align", "center")]),
             vec![("vertical-align".to_string(), "middle".to_string())]

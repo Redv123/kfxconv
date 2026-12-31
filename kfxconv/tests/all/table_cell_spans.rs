@@ -1,4 +1,4 @@
-//! What a table and a drop cap state survives EPUB → KFX → EPUB.
+//! What a table, a drop cap, a typeface and a language state survives EPUB → KFX → EPUB.
 
 use std::io::{Cursor, Write};
 
@@ -47,6 +47,9 @@ const OPF: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="s.css" media-type="text/css"/>
+    <item id="zed" href="zed.ttf" media-type="font/ttf"/>
+    <item id="bad" href="bad.ttf" media-type="font/ttf"/>
   </manifest>
   <spine><itemref idref="c1"/></spine>
 </package>"#;
@@ -61,7 +64,8 @@ const NAV: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
 /// first body cell spans two rows. Both spans must come back — as must the
 /// column widths, which are the only thing that makes the first column narrow.
 const CHAPTER: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Table</title></head>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Table</title>
+<link rel="stylesheet" type="text/css" href="s.css"/></head>
 <body>
   <h1>Table</h1>
   <table>
@@ -76,7 +80,16 @@ const CHAPTER: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
     <tr><td style="background-color: #cccccc">101</td><td>202</td></tr>
   </table>
   <p><span style="float: left; font-size: 3em">D</span>rop cap over H<sub>2</sub>O</p>
+  <p class="zed">Z</p>
+  <p lang="en-GB">colour</p>
+  <p lang="ja">&#26085;<span lang="ja-JP">&#26412;</span><span lang="zh-Hant">&#38272;</span></p>
+  <p lang="zh-Hant">&#38272;<b lang="zh-TW">&#25142;</b></p>
 </body></html>"#;
+
+/// Two faces of a family its style spells in another case, the second's file no font.
+const CSS: &[u8] = br#"@font-face { font-family: "ZED"; font-weight: bold; font-style: italic; src: url(zed.ttf); }
+@font-face { font-family: "ZED"; src: url(bad.ttf); }
+.zed { font-family: Zed; }"#;
 
 /// Every `colspan=`/`rowspan=` value in the document, in document order.
 fn spans(doc: &str, attr: &str) -> Vec<String> {
@@ -90,9 +103,8 @@ fn spans(doc: &str, attr: &str) -> Vec<String> {
         .collect()
 }
 
-/// EPUB → KFX → EPUB, returning the document holding the table and the
-/// stylesheet.
-fn round_trip() -> (String, String) {
+/// The files of the book taken EPUB → KFX → EPUB.
+fn round_trip_files() -> Vec<(String, String)> {
     let dir = tempfile::tempdir().expect("tempdir");
     let epub = zip_epub(
         dir.path(),
@@ -102,6 +114,9 @@ fn round_trip() -> (String, String) {
             ("OEBPS/content.opf", OPF),
             ("OEBPS/nav.xhtml", NAV),
             ("OEBPS/c1.xhtml", CHAPTER),
+            ("OEBPS/s.css", CSS),
+            ("OEBPS/zed.ttf", b"OTTO\0\0\0\0"),
+            ("OEBPS/bad.ttf", b"scrambled"),
         ],
     );
 
@@ -116,7 +131,12 @@ fn round_trip() -> (String, String) {
         .export(Format::Epub, &mut out)
         .expect("export epub");
 
-    let files = unzip(&out.into_inner());
+    unzip(&out.into_inner())
+}
+
+/// [`round_trip_files`]' document holding the table, and the stylesheet.
+fn round_trip() -> (String, String) {
+    let files = round_trip_files();
     let doc = files
         .iter()
         .find(|(name, body)| name.ends_with(".xhtml") && body.contains("<table"))
@@ -165,6 +185,45 @@ fn backgrounds_drop_caps_and_subscripts_survive_the_round_trip() {
         doc.contains(&format!("<span style=\"{cap}\">D</span>rop cap")),
         "{doc}"
     );
+}
+
+/// A font file is named after its bytes and reached under the name its styles
+/// use; one no reader can open is left out with its `@font-face`.
+#[test]
+fn embedded_fonts_survive_the_epub_kfx_epub_round_trip() {
+    let files = round_trip_files();
+    let file = |ext: &str| {
+        let mut found = files.iter().filter(|(name, _)| name.ends_with(ext));
+        let (name, body) = found.next().expect(ext);
+        assert!(found.next().is_none(), "one {ext}: {files:?}");
+        (name.as_str(), body.as_str())
+    };
+    let (font, bytes) = file(".otf");
+    assert_eq!(bytes, "OTTO\0\0\0\0");
+    let font = font.strip_prefix("OEBPS/").expect("beside the sheet");
+    let (_, css) = file(".css");
+    assert_eq!(css.matches("@font-face").count(), 1, "{css}");
+    let face = format!(
+        "@font-face {{ font-family: \"Zed\"; font-weight: bold; font-style: italic; src: url(\"{font}\") }}"
+    );
+    assert!(css.contains(&face), "{css}");
+    assert!(css.contains("font-family: Zed;"), "{css}");
+    let (_, opf) = file(".opf");
+    assert!(
+        opf.contains(&format!("href=\"{font}\" media-type=\"font/otf\"")),
+        "{opf}"
+    );
+    assert!(!files.iter().any(|(name, _)| name.ends_with(".ttf")));
+}
+
+/// Text in another language than what holds it says so, and no other does: KFX
+/// states one on nearly every style, `zh-tw` and `zh-hant` alike.
+#[test]
+fn foreign_languages_survive_the_round_trip() {
+    let (doc, _) = round_trip();
+    let stated = ["en", "ja", "zh-hant", "zh-hant"];
+    assert_eq!(spans(&doc, " lang"), stated, "{doc}");
+    assert_eq!(spans(&doc, "xml:lang"), stated, "{doc}");
 }
 
 /// A table's `column_format` is the only place KFX states column proportions.

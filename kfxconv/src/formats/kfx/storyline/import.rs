@@ -968,12 +968,10 @@ where
                 // `interleave` for an element without `content_ref`: its text
                 // arrives as bare-string runs among its child elements, its
                 // `style_events` offsetting into the joined space.
-                let interleave =
-                    (elem.content_ref.is_none() && !style_events.is_empty()).then(|| {
-                        InterleaveEvents {
-                            events: style_events,
-                            cursor: 0,
-                        }
+                let interleave = (elem.content_ref.is_none() && !style_events.is_empty())
+                    .then_some(InterleaveEvents {
+                        events: style_events,
+                        cursor: 0,
                     });
                 if interleave.is_some() {
                     interleave_roots.insert(node_id);

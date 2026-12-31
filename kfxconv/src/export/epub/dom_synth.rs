@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::formats::kfx::metadata::{CjkLang, classify_cjk_language, normalize_language_tag};
 use crate::html::optimize::predicates::is_inline_role;
 use crate::model::{Chapter, NodeId as IrNodeId, Role};
 use crate::style::{CssDecl, WhiteSpace, parse_inline_decl};
@@ -306,6 +307,28 @@ impl Builder<'_, '_> {
         self.used_epub_type = true;
     }
 
+    /// State the node's language where it is not the one its element inherits.
+    /// Amazon's styles state one almost everywhere.
+    fn stamp_language(&mut self, id: IrNodeId, el: dom::NodeId) {
+        let Some(lang) = self
+            .ir
+            .node(id)
+            .and_then(|node| self.ir.styles.get(node.style))
+            .and_then(|style| style.language.as_deref())
+            .filter(|lang| !lang.trim().is_empty())
+        else {
+            return;
+        };
+        let inherited = std::iter::successors(self.dom.get(el).parent, |&e| self.dom.get(e).parent)
+            .find_map(|e| self.dom.get(e).get("lang"));
+        if inherited.is_some_and(|inherited| same_language(lang, inherited)) {
+            return;
+        }
+        let lang = normalize_language_tag(lang);
+        self.dom.get_mut(el).set("xml:lang", &lang);
+        self.dom.get_mut(el).set("lang", lang);
+    }
+
     /// Emit an image, or the degradation for one whose bytes aren't there.
     fn emit_image(&mut self, id: IrNodeId, parent: dom::NodeId) {
         let src = self.ir.semantics.src(id);
@@ -371,6 +394,7 @@ impl Builder<'_, '_> {
                 self.stamp_source_element(id, ruby);
                 self.stamp_id(id, ruby);
                 self.stamp_epub_type(id, ruby);
+                self.stamp_language(id, ruby);
                 // Base content wraps in `<rb>`; the annotation children
                 // (`RubyText`) follow as `<rt>` — calibre's rb/rt shape.
                 let children: Vec<IrNodeId> = self.ir.children(id).collect();
@@ -421,6 +445,7 @@ impl Builder<'_, '_> {
                 self.stamp_source_element(id, a);
                 self.stamp_id(id, a);
                 self.stamp_epub_type(id, a);
+                self.stamp_language(id, a);
                 for child in self.ir.children(id).collect::<Vec<_>>() {
                     self.walk(child, a);
                 }
@@ -442,6 +467,7 @@ impl Builder<'_, '_> {
                     self.stamp_id(id, span);
                     self.stamp_epub_type(id, span);
                 }
+                self.stamp_language(id, span);
                 for child in self.ir.children(id).collect::<Vec<_>>() {
                     self.walk(child, span);
                 }
@@ -472,6 +498,7 @@ impl Builder<'_, '_> {
                 self.stamp_source_element(id, el);
                 self.stamp_id(id, el);
                 self.stamp_epub_type(id, el);
+                self.stamp_language(id, el);
                 self.attach_block_style(id, el);
                 if tag != "pre" && loses_spaces(self.ir, id) {
                     let nowrap = self
@@ -602,6 +629,27 @@ impl Builder<'_, '_> {
             Role::CodeBlock => "pre",
             _ => "div",
         }
+    }
+}
+
+/// Whether `a` and `b` name one language to a reader picking glyphs: the CJK
+/// spellings [`classify_cjk_language`] groups, `zh` beside Simplified Chinese,
+/// and a tag beside itself with a region (`en`, `en-US`).
+fn same_language(a: &str, b: &str) -> bool {
+    let family = |tag| match classify_cjk_language(tag) {
+        Some(CjkLang::ZhGeneric) => Some(CjkLang::ZhHans),
+        family => family,
+    };
+    match (family(a), family(b)) {
+        (None, None) => {
+            let (a, b) = (normalize_language_tag(a), normalize_language_tag(b));
+            let extends = |long: &str, short: &str| {
+                long.strip_prefix(short)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+            };
+            extends(&a, &b) || extends(&b, &a)
+        }
+        (a, b) => a == b,
     }
 }
 

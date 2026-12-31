@@ -721,7 +721,7 @@ Embedded fonts appear as `$262` `font` fragments, with the bytes in a `bcRawFont
 
 The descriptor is a direct CSS `@font-face` analogue: five fields, no more. One fragment describes one face, so a family shipped in four weights is four fragments sharing a `font_family` and differing in `font_style` / `font_weight`. Every one of them carries the reserved id `$348` rather than a name (§6.1): a book's faces are told apart by `location` and the descriptor fields, never by fragment name.
 
-Subsetting is visible in the naming rather than declared in a field. Families such as `cover-Charis`, `cover-Roboto-Medium` and `Kafk_9780307829481_epub_cvi_r1-Charis` show the producer prefixing the family with its use site, so the same typeface used on a cover and in body text becomes two independently subsetted faces under two family names. A converter **must** preserve the mangled family name, since the style fragments reference it verbatim.
+Subsetting is visible in the naming rather than declared in a field. Families such as `cover-Charis`, `cover-Roboto-Medium` and `Kafk_9780307829481_epub_cvi_r1-Charis` show the producer prefixing the family with its use site, so the same typeface used on a cover and in body text becomes two independently subsetted faces under two family names. A converter **must** preserve the mangled family name, since the style fragments reference it. The two may differ in case, `ttffont-Ttf` in the `font` fragment beside `ttffont-ttf` in the styles, so a reader **must** match them case-insensitively.
 
 A book's `font_family` may instead be a stack headed by `default` — the name of whatever face the reader has chosen. A named stack pins the typeface; a `default`-headed one defers to the reader's setting.
 

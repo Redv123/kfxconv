@@ -20,14 +20,16 @@ use crate::formats::kfx::schema::schema;
 use crate::formats::kfx::storyline::{SectionTemplate, Styles, parse_storyline_to_ir};
 use crate::formats::kfx::structure::{self, ContentSource};
 use crate::formats::kfx::symbols::KfxSymbol;
+use crate::formats::kfx::yj_properties::convert_yj_properties;
+use crate::formats::mobi::parser::detect_font_type;
 use crate::import::{ChapterId, CssProgram, Importer, SpineEntry};
 use crate::io::{ByteSource, FileSource};
 use crate::model::Chapter;
 use crate::model::{
-    AnchorTarget, CollectionInfo, Contributor, GlobalNodeId, Landmark, Metadata, OrientationLock,
-    PageSpread, PositionMap, SourceText, TocEntry,
+    AnchorTarget, CollectionInfo, Contributor, FontFace, GlobalNodeId, Landmark, Metadata,
+    OrientationLock, PageSpread, PositionMap, SourceText, TocEntry,
 };
-use crate::style::CssDecl;
+use crate::style::{ComputedStyle, CssDecl};
 
 /// Shorthand for getting a KfxSymbol as u32 for field lookups.
 macro_rules! sym {
@@ -50,6 +52,8 @@ pub struct KfxImporter {
 
     /// Font entity map: font path (e.g., "fonts/font_0000.otf") -> EntityLoc.
     font_entities: HashMap<String, EntityLoc>,
+    /// The `font` fragments whose payload is a font file, families as they spell them.
+    font_faces: Vec<FontFace>,
 
     /// Resolved symbol table (static base as declared by the container +
     /// doc-local symbols).
@@ -319,12 +323,45 @@ impl Importer for KfxImporter {
     }
 
     fn bundled_assets(&self) -> Option<Vec<PathBuf>> {
+        let mut fonts: Vec<&String> = self.font_faces.iter().map(|face| &face.src).collect();
+        fonts.sort_unstable();
+        fonts.dedup();
         Some(
             self.images
                 .iter()
-                .map(|img| PathBuf::from(&img.filename))
+                .map(|img| &img.filename)
+                .chain(fonts)
+                .map(PathBuf::from)
                 .collect(),
         )
+    }
+
+    fn font_faces(&mut self) -> Vec<FontFace> {
+        // Amazon's styles name `ttffont-ttf` where the fragment says `ttffont-Ttf`, and
+        // not every reader matches the two. Without the styles the fragment's name stands.
+        let _ = self.index_styles();
+        let mut spelled: HashMap<String, &str> = HashMap::new();
+        for stack in self
+            .styles
+            .values()
+            .filter_map(|fields| get_field(fields, sym!(FontFamily)))
+            .filter_map(|stack| self.symbols.text_of_opt(stack))
+        {
+            for family in stack.split(',').map(|f| f.trim().trim_matches('"')) {
+                let first = spelled.entry(family.to_lowercase()).or_insert(family);
+                *first = family.min(first);
+            }
+        }
+        self.font_faces
+            .iter()
+            .cloned()
+            .map(|mut face| {
+                if let Some(family) = spelled.get(&face.font_family.to_lowercase()) {
+                    face.font_family = family.to_string();
+                }
+                face
+            })
+            .collect()
     }
 
     fn asset_manifest(&mut self) -> Option<Vec<crate::import::AssetInfo>> {
@@ -646,29 +683,19 @@ impl KfxImporter {
         let index_data = source.read_at(index_offset as u64, index_length)?;
         let entities = parse_index_table(&index_data, header.header_len);
 
-        // Build asset paths: bcRawMedia as entity IDs, bcRawFont as fonts/ paths
-        let mut asset_paths: Vec<PathBuf> = entities
+        // Build asset paths: bcRawMedia as entity IDs. `index_fonts` adds the fonts.
+        let asset_paths: Vec<PathBuf> = entities
             .iter()
             .filter(|e| e.type_id == KfxSymbol::Bcrawmedia as u32)
             .map(|e| PathBuf::from(format!("#{}", e.id)))
             .collect();
 
-        let mut font_entities = HashMap::new();
-        for (idx, e) in entities
-            .iter()
-            .filter(|e| e.type_id == KfxSymbol::Bcrawfont as u32)
-            .enumerate()
-        {
-            let font_path = format!("fonts/font_{idx:04}.otf");
-            font_entities.insert(font_path.clone(), *e);
-            asset_paths.push(PathBuf::from(font_path));
-        }
-
         let mut importer = Self {
             source,
             entities,
             asset_paths,
-            font_entities,
+            font_entities: HashMap::new(),
+            font_faces: Vec::new(),
             symbols: Arc::new(symbols),
             metadata: Metadata::default(),
             toc: Vec::new(),
@@ -707,6 +734,7 @@ impl KfxImporter {
             max_workers: 0,
         };
 
+        importer.index_fonts();
         importer.parse_metadata()?;
         importer.detect_fxl();
         importer.parse_navigation()?;
@@ -2120,6 +2148,72 @@ impl KfxImporter {
         Ok(())
     }
 
+    /// List every `bcRawFont` payload that is a font file, named after what its bytes
+    /// are, and link the nameless `font` fragments to them by `location`.
+    fn index_fonts(&mut self) {
+        let mut path_at: HashMap<String, String> = HashMap::new();
+        let payloads = self
+            .entities
+            .iter()
+            .filter(|e| e.type_id == KfxSymbol::Bcrawfont as u32);
+        for (idx, loc) in payloads.enumerate() {
+            let head = self
+                .source
+                .read_at(loc.offset as u64, loc.length.min(64))
+                .unwrap_or_default();
+            // An encrypted payload is no use to any reader.
+            let Some(ext) = detect_font_type(skip_enty_header(&head)) else {
+                continue;
+            };
+            let path = format!("fonts/font_{idx:04}.{ext}");
+            path_at.insert(
+                self.symbols.resolve(loc.id as u64).to_string(),
+                path.clone(),
+            );
+            self.asset_paths.push(PathBuf::from(&path));
+            self.font_entities.insert(path, *loc);
+        }
+
+        let fragments = self
+            .entities
+            .iter()
+            .filter(|e| e.type_id == KfxSymbol::Font as u32);
+        let mut faces: Vec<FontFace> = Vec::new();
+        for loc in fragments {
+            let Ok(ion) = self.parse_entity_ion(*loc) else {
+                continue;
+            };
+            let Some(fields) = ion.unwrap_annotated().as_struct() else {
+                continue;
+            };
+            let text = |symbol| {
+                get_field(fields, symbol).and_then(|value| self.symbols.text_of_opt(value))
+            };
+            let (Some(family), Some(src)) = (
+                text(sym!(FontFamily)),
+                text(sym!(Location)).and_then(|location| path_at.get(location)),
+            ) else {
+                continue;
+            };
+            let css = convert_yj_properties(fields, &self.symbols);
+            let page = ComputedStyle::default();
+            let mut style = page.clone();
+            crate::style::apply_inline_style(&mut style, &css.to_inline(), &page);
+            let face = FontFace {
+                font_stretch: css
+                    .get("font-stretch")
+                    .filter(|stretch| *stretch != "normal")
+                    .map(str::to_string),
+                ..FontFace::new(family, style.font_weight, style.font_style, src)
+            };
+            // A container may list one fragment twice.
+            if !faces.contains(&face) {
+                faces.push(face);
+            }
+        }
+        self.font_faces = faces;
+    }
+
     /// Build the canonical image list through `kfx::resource_index`, resolve
     /// the cover from `metadata` or the first section's full-page image,
     /// rename it `cover.<ext>` and point `metadata.cover_image` at it.
@@ -2189,7 +2283,7 @@ impl KfxImporter {
             .map(|(i, img)| (img.filename.clone(), i))
             .collect();
         // Asset list: exported image filenames (replacing the raw `#id`
-        // bcRawMedia placeholders) + the font paths built in `from_source`.
+        // bcRawMedia placeholders) + the font paths `index_fonts` built.
         let fonts: Vec<PathBuf> = self
             .asset_paths
             .iter()

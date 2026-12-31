@@ -229,6 +229,7 @@ pub(crate) fn parse_font_face_block(input: &mut Parser<'_>) -> Option<FontFace> 
     let mut font_family: Option<String> = None;
     let mut font_weight = FontWeight::NORMAL;
     let mut font_style = FontStyle::Normal;
+    let mut font_stretch: Option<String> = None;
     let mut src: Option<String> = None;
 
     // Parse declarations within the @font-face block
@@ -248,6 +249,13 @@ pub(crate) fn parse_font_face_block(input: &mut Parser<'_>) -> Option<FontFace> 
                     if let Some(s) = parse_font_style(input) {
                         font_style = s;
                     }
+                }
+                "font-stretch" => {
+                    font_stretch = input
+                        .try_parse(|i| i.expect_ident_cloned())
+                        .ok()
+                        .map(|keyword| keyword.to_ascii_lowercase())
+                        .filter(|keyword| keyword != "normal");
                 }
                 "src" => {
                     src = parse_font_face_src(input);
@@ -269,9 +277,10 @@ pub(crate) fn parse_font_face_block(input: &mut Parser<'_>) -> Option<FontFace> 
 
     // Require both font-family and src
     match (font_family, src) {
-        (Some(family), Some(source)) => {
-            Some(FontFace::new(family, font_weight, font_style, source))
-        }
+        (Some(family), Some(source)) => Some(FontFace {
+            font_stretch,
+            ..FontFace::new(family, font_weight, font_style, source)
+        }),
         _ => None,
     }
 }
