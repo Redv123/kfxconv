@@ -28,6 +28,7 @@ pub mod resegment;
 pub mod resource_index;
 pub(crate) mod schema;
 pub(crate) mod serialization;
+pub mod set_metadata;
 pub(crate) mod storyline;
 pub(crate) mod structure;
 pub(crate) mod style_export;

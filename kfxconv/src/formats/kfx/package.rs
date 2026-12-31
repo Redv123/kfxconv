@@ -287,7 +287,7 @@ impl KfxPackage {
 }
 
 /// Set a struct field, appending it when absent.
-fn set_field(fields: &mut Vec<(u64, IonValue)>, key: u64, value: IonValue) {
+pub(crate) fn set_field(fields: &mut Vec<(u64, IonValue)>, key: u64, value: IonValue) {
     match fields.iter_mut().find(|(k, _)| *k == key) {
         Some(slot) => slot.1 = value,
         None => fields.push((key, value)),

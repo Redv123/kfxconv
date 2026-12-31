@@ -226,7 +226,7 @@ enum Command {
         output: Option<String>,
     },
 
-    /// Read and compare KFX containers at the entity level.
+    /// Read, compare and edit KFX containers at the entity level.
     Kfx {
         #[command(subcommand)]
         op: KfxOp,
@@ -263,6 +263,24 @@ enum KfxOp {
         /// Exit non-zero when anything moved.
         #[arg(long)]
         strict: bool,
+    },
+
+    /// Replace the metadata or the cover of a KFX book. Everything else, and so a Kindle's
+    /// reading position and annotations, stays as it is.
+    SetMetadata {
+        /// KFX file to read.
+        input: String,
+        /// KFX file to write (may be the input).
+        output: String,
+        /// JSON file of the new metadata, in the form `info --json` shows it: `title`,
+        /// `title_sort`, `creators` (each a `name`, and a `file_as` to sort it by), `publisher`,
+        /// `date` and `description`. What it leaves out stays as it is, and an empty text is
+        /// removed from the book. A new title or author without its own sort name loses the old one.
+        #[arg(long, value_name = "FILE")]
+        json: Option<std::path::PathBuf>,
+        /// Picture to replace the cover with.
+        #[arg(long, value_name = "FILE")]
+        cover: Option<std::path::PathBuf>,
     },
 
     /// Recompute the Japanese word boundaries (`$696 word_boundary_list`) a container
@@ -2561,7 +2579,7 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// `kfxconv kfx …` — read and compare KFX containers at the entity level.
+/// `kfxconv kfx …` — read, compare and edit KFX containers at the entity level.
 fn kfx_cmd(op: KfxOp) -> Result<(), String> {
     match op {
         KfxOp::Ls {
@@ -2576,6 +2594,12 @@ fn kfx_cmd(op: KfxOp) -> Result<(), String> {
             details,
             strict,
         } => kfx_diff(&a, &b, json, details, strict),
+        KfxOp::SetMetadata {
+            input,
+            output,
+            json,
+            cover,
+        } => kfx_set_metadata(&input, &output, json.as_deref(), cover.as_deref()),
         #[cfg(feature = "ja-segment")]
         KfxOp::Resegment {
             input,
@@ -2583,6 +2607,70 @@ fn kfx_cmd(op: KfxOp) -> Result<(), String> {
             dict,
         } => kfx_resegment(&input, &output, dict.as_deref()),
     }
+}
+
+/// Write `bytes` beside `path` and rename them over it, so a failed write never
+/// leaves half a book where the input was.
+fn replace_file(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let tmp = format!("{path}.partial");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("write {tmp}: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("rename {tmp} -> {path}: {e}"))
+}
+
+/// The `--json` file of `kfx set-metadata`.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct NewMetadata {
+    title: Option<String>,
+    title_sort: Option<String>,
+    creators: Vec<NewCreator>,
+    publisher: Option<String>,
+    date: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewCreator {
+    name: String,
+    file_as: Option<String>,
+}
+
+fn kfx_set_metadata(
+    input: &str,
+    output: &str,
+    json: Option<&std::path::Path>,
+    cover: Option<&std::path::Path>,
+) -> Result<(), String> {
+    use kfxconv::formats::kfx::set_metadata::{MetadataEdit, set_metadata};
+
+    let read = |path: &std::path::Path| {
+        std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+    };
+    let new: NewMetadata = match json {
+        Some(path) => {
+            serde_json::from_slice(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        None => NewMetadata::default(),
+    };
+    let edit = MetadataEdit {
+        title: new.title,
+        title_sort: new.title_sort,
+        creators: new
+            .creators
+            .into_iter()
+            .map(|c| kfxconv::Contributor {
+                file_as: c.file_as,
+                ..kfxconv::Contributor::named(c.name)
+            })
+            .collect(),
+        publisher: new.publisher,
+        date: new.date,
+        description: new.description,
+        cover: cover.map(read).transpose()?,
+    };
+    let out = set_metadata(&read(input.as_ref())?, &edit).map_err(|e| e.to_string())?;
+    replace_file(output, &out)
 }
 
 #[cfg(feature = "ja-segment")]
@@ -2610,11 +2698,7 @@ fn kfx_resegment(input: &str, output: &str, dict: Option<&str>) -> Result<(), St
     };
     let (out, report) = kfxconv::formats::kfx::resegment::resegment(&bytes, dict.as_deref())
         .map_err(|e| e.to_string())?;
-    // Written beside the target and renamed over it, so a failed write never
-    // leaves half a book where the input was.
-    let tmp = format!("{output}.partial");
-    std::fs::write(&tmp, &out).map_err(|e| format!("write {tmp}: {e}"))?;
-    std::fs::rename(&tmp, output).map_err(|e| format!("rename {tmp} -> {output}: {e}"))?;
+    replace_file(output, &out)?;
     println!(
         "{} elements with word boundaries: {} changed, {} kept as they were ({})",
         report.elements,
