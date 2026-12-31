@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Calibre output plugin: writes KFX by handing Calibre's EPUB,
 or a fixed-layout book's own file, to kfxconv. It also registers
-the plugins of read_kfx.py, which add and convert KFX books."""
+the plugins of read_kfx.py, which add and convert KFX books, and of
+write_kfx.py, which puts changed metadata into them."""
 
 import errno
 import html
@@ -124,6 +125,14 @@ def same_picture(a, b):
     return sum(abs(x - y) for x, y in pairs) / len(pairs) < 8
 
 
+def reading(sort, names, automatic):
+    """The sort name `sort`, or None if it is one of `names` or what Calibre's `automatic` makes of one.
+
+    Calibre fills in the sort name of a Japanese name with the name itself, which does not say how to read it.
+    """
+    return None if not sort or any(sort in (name, automatic(name)) for name in names if name) else sort
+
+
 def bundled_kfxconv(plugin_path):
     """Path of the kfxconv in the plugin's zip, unpacked on first use.
 
@@ -214,22 +223,33 @@ class KFXConvOutput(OutputFormatPlugin):
     }
 
     def initialize(self):
-        """Let Calibre add and convert KFX books, unless jhowell's KFX Input does: it supports more kinds of them.
+        """Let Calibre add and convert KFX books and change their metadata, unless jhowell's plugins do.
 
+        KFX Input supports more kinds of books, and KFX Output has a metadata writer.
         Calibre loads one plugin from a zip, so this one registers the others.
         """
         from calibre.customize import PluginInstallationType, ui
 
-        if 'KFX Input' in ui.config['plugins'] and not ui.is_disabled('KFX Input'):
-            return
-        from calibre_plugins.kfxconv_output.read_kfx import KFXConvGather, KFXConvInput, KFXConvMetadataReader
+        def is_enabled(name):
+            return name in ui.config['plugins'] and not ui.is_disabled(name)
 
-        for kind in (KFXConvInput, KFXConvMetadataReader, KFXConvGather):
+        def register(kind):
             plugin = kind(self.plugin_path)
             # It comes and goes with this plugin, and has no Remove button of its own.
             plugin.installation_type = PluginInstallationType.BUILTIN
             plugin.initialize()
             ui._initialized_plugins.append(plugin)
+
+        if not is_enabled('KFX Output'):
+            from calibre_plugins.kfxconv_output.write_kfx import KFXConvMetadataWriter
+
+            register(KFXConvMetadataWriter)
+        if is_enabled('KFX Input'):
+            return
+        from calibre_plugins.kfxconv_output.read_kfx import KFXConvGather, KFXConvInput, KFXConvMetadataReader
+
+        for kind in (KFXConvInput, KFXConvMetadataReader, KFXConvGather):
+            register(kind)
         # Calibre refuses to add the KFX books of a Kindle that connects as a USB drive.
         from calibre.devices.kindle.driver import KINDLE
 
@@ -284,6 +304,7 @@ class KFXConvOutput(OutputFormatPlugin):
         from calibre.customize.ui import plugin_for_output_format
 
         self.check_dictionaries(oeb_book, opts)
+        self.keep_readings(oeb_book)
         kfxconv = bundled_kfxconv(self.plugin_path)
         if not opts.kfx_reflow_fixed_layout and self.convert_fixed_layout(kfxconv, oeb_book, output, opts, log):
             return
@@ -298,6 +319,32 @@ class KFXConvOutput(OutputFormatPlugin):
                 epub_output.convert(oeb_book, epub, input_plugin, opts, log)
             self.report_progress(0.5, 'Running kfxconv...')
             self.run_kfxconv(kfxconv, epub, os.path.abspath(output), opts, log)
+
+    def keep_readings(self, oeb_book):
+        """Sort a book that was a KFX by the readings it had, unless a sort name was set in Calibre."""
+        from calibre.ebooks.metadata import author_to_author_sort, title_sort
+
+        old = getattr(oeb_book, 'kfx_metadata', None)
+        if not old:
+            return
+        metadata = oeb_book.metadata
+        if metadata.title:
+            title = str(metadata.title[0])
+            sort = str(metadata.title_sort[0]) if metadata.title_sort else None
+            if not reading(sort, (title, old['title']), title_sort):
+                own = old.get('title_sort') if title == old['title'] else None
+                metadata.clear('title_sort')
+                metadata.add('title_sort', own or title_sort(title))
+        readings = {c['name']: c.get('file_as') for c in old.get('creators', [])}
+        authors = [c for c in metadata.creator if c.role.lower() in ('aut', '')]
+        for i, author in enumerate(authors):
+            # Calibre gives every author the sort names of them all.
+            sorts = (author.file_as or '').split(' & ')
+            sort = sorts[i] if len(sorts) == len(authors) else None
+            name = str(author)
+            author.file_as = (
+                reading(sort, (name, *readings), author_to_author_sort)
+                or readings.get(name) or author_to_author_sort(name))
 
     def check_dictionaries(self, oeb_book, opts):
         """Stop a Japanese book whose dictionaries folder has no dictionary, and tell the user how to set it up."""

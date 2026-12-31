@@ -146,11 +146,16 @@ class KFXConvInput(EPUBInput):
                 reason = next((line[7:] for line in lines if line.startswith('error: ')), 'see the log')
                 raise ConversionUserFeedBack(
                     'Cannot convert this KFX', f'<p>{html.escape(reason)}</p>', level='error')
-            if read_info(kfxconv, book).get('fixed_layout'):
+            self.metadata = read_info(kfxconv, book)
+            if self.metadata.get('fixed_layout'):
                 log.warning('This is a manga or other fixed-layout book, and calibre does not keep such a layout. '
                             'To keep it, run on the command line: kfxconv convert book.kfx book.epub')
             with open(epub, 'rb') as f:
                 return super().convert(f, options, 'epub', log, accelerators)
+
+    def postprocess_book(self, oeb, opts, log):
+        super().postprocess_book(oeb, opts, log)
+        oeb.kfx_metadata = self.metadata  # for KFXConvOutput.keep_readings
 
 
 class KFXConvMetadataReader(MetadataReaderPlugin):

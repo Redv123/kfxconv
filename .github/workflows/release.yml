@@ -191,6 +191,10 @@ jobs:
                   ebook-convert calibre.kfx back.epub
                   ebook-meta calibre.kfx --get-cover=cover.jpg | grep 人間失格
                   test -s cover.jpg
+                  calibredb add calibre.kfx --with-library library
+                  calibredb set_metadata 1 --field title:Renamed --with-library library
+                  calibredb export 1 --to-dir exported --single-dir --with-library library
+                  ebook-meta exported/*.kfx | grep Renamed
 
             - uses: actions/upload-artifact@v7
               with:
