@@ -10,8 +10,14 @@ default-members = ["kfxconv"]
 # jxr/fuzz is its own nightly-only cargo-fuzz workspace.
 exclude = ["jxr/fuzz"]
 
+# Keeps line numbers in backtraces and leaves out the rest of the debug info, which
+# would fill `target/debug`.
 [profile.dev]
 incremental = true
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"
@@ -20,13 +26,14 @@ strip = "symbols"
 
 # Local iteration: tests and probe builds. Optimised enough that the suite
 # runs fast, without release's thin LTO and single codegen unit, which make
-# every test binary a slow serial link.
+# every test binary a slow serial link. `lto = "off"` because `false` still runs
+# thin LTO between a crate's own codegen units.
 #
-#   cargo test --profile fast -p kfxconv
-#   cargo build --profile fast -p kfxconv --features nbk --bin kfxconv --bin kfx-compare
+#   cargo test --profile fast -p kfxconv --features nbk
 [profile.fast]
 inherits = "dev"
 opt-level = 1
+lto = "off"
 debug = false
 incremental = true
 
